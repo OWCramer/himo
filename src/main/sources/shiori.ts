@@ -82,6 +82,17 @@ async function patch(appId: number, id: string): Promise<Patch> {
   return p
 }
 
+/** Identifies a patch's files: their hashes, or their links when not hashed. */
+function fingerprint(p: Patch): string {
+  return p.files.map((f) => f.sha256 ?? f.url).join(',').slice(0, 64)
+}
+
+/** A listed patch's fingerprint now (it changes when the list's files for it do). */
+export async function shioriFileId(appId: number, id: string): Promise<string | undefined> {
+  const p = (await patches(appId)).find((x) => x.id === id)
+  return p ? fingerprint(p) : undefined
+}
+
 export const shiori: ModSource = {
   id: 'shiori',
 
@@ -129,7 +140,7 @@ export const shiori: ModSource = {
     }
     return {
       sourceId: p.id,
-      fileId: p.files.map((f) => f.sha256 ?? f.url).join(',').slice(0, 64),
+      fileId: fingerprint(p),
       name: p.name,
       version: p.version,
       author: p.by,

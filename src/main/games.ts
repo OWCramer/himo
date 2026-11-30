@@ -5,6 +5,7 @@
 import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder } from '@shared/types'
 import { known } from './catalog'
 import { engineOf, unmetRequirements } from './loaders'
+import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, type GameState } from './mods/staging'
 import { gamebanana } from './sources/gamebanana'
@@ -98,6 +99,7 @@ export function detail(id: string): GameDetail {
     unmet: unmetRequirements(e.folder, state.mods, engine),
     locations,
     misplaced,
+    updates: updatesFor(id, state.mods),
   }
 }
 

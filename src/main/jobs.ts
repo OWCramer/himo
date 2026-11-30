@@ -289,6 +289,16 @@ export function installWithRequirements(gameId: string, source: RemoteSource, mo
   return 'queued'
 }
 
+/** Updates an installed mod to its newest version, in place (order and on/off kept). */
+export function updateMod(gameId: string, key: string): { id: string; done: Promise<boolean> } {
+  const mod = folderOf(gameId).load().mods.find((m) => m.key === key)
+  if (!mod) throw new Error('That mod isn’t installed.')
+  if (mod.loader) return trackedLoader(gameId, mod.loader)
+  if (mod.source === 'link') return trackedLink(gameId, mod.sourceId)
+  if (mod.source === 'local' || mod.source === 'fork') throw new Error('Local files and forks have no updates.')
+  return trackedInstall(gameId, mod.source, mod.sourceId)
+}
+
 /** Installs files the user picked (an archive, or a mod's loose files). */
 export function installFiles(gameId: string, files: string[]): string {
   const name = basename(files[0]!).replace(/\.(zip|7z|rar)(\.\d+)?$/i, '')

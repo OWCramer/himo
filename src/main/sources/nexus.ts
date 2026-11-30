@@ -295,6 +295,15 @@ async function modFiles(domain: string, modId: string): Promise<ModFile[]> {
     }))
 }
 
+/** The current version of each mod, asked for in one request ("<domain>:<mod id>" → version). */
+export async function nexusModVersions(mods: Array<{ domain: string; modId: string }>): Promise<Map<string, string>> {
+  const data = await gql<{ legacyModsByDomain: { nodes: Array<{ modId: number; version?: string; game?: { domainName: string } }> } }>(
+    'query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { modId version game { domainName } } } }',
+    { ids: mods.map((m) => ({ gameDomain: m.domain, modId: Number(m.modId) })) },
+  )
+  return new Map(data.legacyModsByDomain.nodes.filter((n) => n.version).map((n) => [`${n.game?.domainName}:${n.modId}`, n.version!]))
+}
+
 /** nxm://<domain>/mods/<mod>/files/<file>?key=…&expires=…&user_id=… */
 export function parseNxm(url: string): { domain: string; modId: string; fileId: string; key?: string; expires?: string } | null {
   let u: URL

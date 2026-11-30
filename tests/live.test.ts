@@ -144,3 +144,38 @@ describe.skipIf(!live)('live requirements and links', () => {
     expect(games.detail('2527500').unmet).toEqual({})
   }, 240_000)
 })
+
+describe.skipIf(!live)('live mod updates', () => {
+  it('finds a newer version and updates in place, keeping order and on/off', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { readFileSync, writeFileSync } = await import('node:fs')
+    const steam = mkdtempSync(join(tmpdir(), 'himo-steam-'))
+    paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
+    execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
+    process.env.HIMO_STEAM_ROOT = steam
+    const games = await import('../src/main/games')
+    const jobs = await import('../src/main/jobs')
+    const { checkUpdates } = await import('../src/main/modUpdates')
+    await games.scan()
+    expect(await jobs.trackedInstall('1966720', 'thunderstore', 'notnotnotswipez-MoreCompany', '1.9.0').done).toBe(true)
+    let mods = games.detail('1966720').mods
+    const old = mods.find((m) => m.sourceId === 'notnotnotswipez-MoreCompany')!
+    await games.setEnabled('1966720', old.key, false)
+    // A GitHub link whose recorded version is behind.
+    expect(await jobs.trackedLink('1966720', 'https://github.com/BepInEx/BepInEx').done).toBe(true)
+    const state = join(steam, 'steamapps', 'himo', '1966720', 'state.json')
+    const s = JSON.parse(readFileSync(state, 'utf8'))
+    for (const m of s.mods) if (m.source === 'link') m.version = '5.4.20'
+    writeFileSync(state, JSON.stringify(s))
+
+    expect(await checkUpdates(['1966720'])).toBe(2)
+    const updates = games.detail('1966720').updates
+    expect(updates[old.key]?.version).toMatch(/^\d+\.\d+\.\d+$/)
+    expect(await jobs.updateMod('1966720', old.key).done).toBe(true)
+    mods = games.detail('1966720').mods
+    const now = mods.find((m) => m.sourceId === 'notnotnotswipez-MoreCompany')!
+    expect(now.version).not.toBe('1.9.0')
+    expect(now).toMatchObject({ enabled: false, priority: old.priority })
+    expect(games.detail('1966720').updates[now.key]).toBeUndefined()
+  }, 240_000)
+})

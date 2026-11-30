@@ -201,6 +201,13 @@ export interface GameDetail {
   /** Mods in a folder the game won't load them from, and where they should go, by key
    *  (an Unreal game's .pak mods outside Content/Paks). */
   misplaced: Record<string, string>
+  /** Newer versions found for its mods, by key. */
+  updates: Record<string, ModUpdate>
+}
+
+/** A newer version of an installed mod. */
+export interface ModUpdate {
+  version?: string
 }
 
 /** A folder offered when moving a mod. */
@@ -332,6 +339,10 @@ export interface HimoApi {
   forkMod(gameId: string, key: string): Promise<GameDetail>
   /** Moves a mod's files to another folder under the game's (and, if asked, its new mods too). */
   moveMod(gameId: string, key: string, folder: string, remember: boolean): Promise<GameDetail>
+  /** Looks for newer versions of installed mods (one game's, or every modded game's). */
+  checkModUpdates(gameId?: string): Promise<number>
+  updateMod(gameId: string, key: string): Promise<string>
+  updateAll(gameId: string): Promise<number>
   modFolders(gameId: string): Promise<ModFolder[]>
   /** A folder inside the game's, picked in the system's dialog ('' for the game folder). */
   chooseGameFolder(gameId: string): Promise<string | null>
@@ -344,7 +355,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

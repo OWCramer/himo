@@ -9,7 +9,8 @@ import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { findArt, imageType, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
-import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader } from './jobs'
+import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
+import { checkUpdates } from './modUpdates'
 import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
@@ -228,6 +229,18 @@ const api: HimoApi = {
   purge: (id) => gamesApi.purgeGame(id),
   forkMod: (id, key) => gamesApi.forkMod(id, key),
   moveMod: (id, key, folder, remember) => gamesApi.moveMod(id, key, folder, remember),
+  checkModUpdates: async (id) => {
+    const n = await checkUpdates(id ? [id] : undefined)
+    for (const g of id ? [id] : gamesApi.games().map((x) => x.id)) send('game-changed', g)
+    return n
+  },
+  updateMod: async (id, key) => updateMod(id, key).id,
+  updateAll: async (id) => {
+    const keys = Object.keys(gamesApi.detail(id).updates)
+    // One at a time, so a run of updates keeps each mod's place.
+    void (async () => { for (const key of keys) await updateMod(id, key).done.catch(() => false) })()
+    return keys.length
+  },
   modFolders: async (id) => gamesApi.modFolders(id),
   chooseGameFolder: async (id) => {
     const install = gamesApi.steamGame(id).installPath
@@ -312,6 +325,12 @@ void app.whenReady().then(async () => {
   if (first) pendingLinks.push(first)
   await gamesApi.scan().catch(log)
   for (const g of gamesApi.games()) cleanWork(gamesApi.folderOf(g.id).root)
+  // Mod updates: at start, then every six hours.
+  const lookForUpdates = (): void => {
+    void checkUpdates().then(() => { for (const g of gamesApi.games()) if (g.mods > 0) send('game-changed', g.id) }).catch(log)
+  }
+  lookForUpdates()
+  setInterval(lookForUpdates, 6 * 3_600_000).unref()
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

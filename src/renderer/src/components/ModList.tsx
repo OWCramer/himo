@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, Trash2, Undo2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, RefreshCw, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
 import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
@@ -69,6 +69,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
     } catch (e) { toast('error', errorText(e)) }
   }
 
+  async function update(m: InstalledMod) {
+    try {
+      await himo.updateMod(game.id, m.key)
+      toast('info', `Updating ${m.name}.`)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+
   async function installFile() {
     try {
       const job = await himo.installFromFile(game.id)
@@ -85,6 +92,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
           Mods are kept beside the game and linked into its folder, so turning one off or removing it puts the game’s own files back.
         </Empty>
         <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
+      <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
       </Card>
     )
   }
@@ -93,6 +101,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
     <div className="flex flex-col gap-4">
       <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'The game is back to its own files.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
       <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
+      <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
 
       <Card className="overflow-hidden">
         <div className="grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2 text-[11px] font-semibold tracking-wider text-faint uppercase">
@@ -117,6 +126,11 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                 {m.dependency && <Badge>Dependency</Badge>}
                 {conflicts.wins.get(m.key) ? <Badge tone="ok"><Layers className="size-3" />Overrides {conflicts.wins.get(m.key)}</Badge> : null}
                 {conflicts.loses.get(m.key) ? <Badge tone="warn"><Layers className="size-3" />{conflicts.loses.get(m.key)} overridden</Badge> : null}
+                {detail.updates[m.key] && (
+                  <button className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-1.5 py-0.5 text-[11px] font-medium text-accent hover:bg-accent hover:text-white" onClick={() => void update(m)}>
+                    <ArrowUpCircle className="size-3" />Update{detail.updates[m.key]!.version ? ` to ${detail.updates[m.key]!.version}` : ''}
+                  </button>
+                )}
               </div>
               <div className="truncate text-xs text-muted">
                 {[m.author, plural(m.files, 'file'), `in ${detail.locations[m.key] || 'the game’s folder'}`, `installed ${ago(m.installedAt)}`].filter(Boolean).join(' · ')}
@@ -254,5 +268,33 @@ function MoveDialog({ gameId, mod, current, onClose, onMoved }: { gameId: string
         Put this game’s new mods there too, when they don’t say where they go
       </label>
     </Dialog>
+  )
+}
+
+function UpdatesBar({ gameId, count }: { gameId: string; count: number }) {
+  const [checking, setChecking] = useState(false)
+  async function check() {
+    setChecking(true)
+    try {
+      const n = await himo.checkModUpdates(gameId)
+      if (n === 0) toast('success', 'Everything’s up to date.')
+    } catch (e) { toast('error', errorText(e)) } finally { setChecking(false) }
+  }
+  async function all() {
+    try {
+      const n = await himo.updateAll(gameId)
+      toast('info', `Updating ${plural(n, 'mod')}.`)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      {count > 0 ? (
+        <>
+          <span className="flex items-center gap-1.5 font-medium text-accent"><ArrowUpCircle className="size-4" />{plural(count, 'update')}</span>
+          <Button size="sm" variant="primary" onClick={() => void all()}>Update All</Button>
+        </>
+      ) : null}
+      <Button size="sm" variant="ghost" icon={<RefreshCw className="size-3.5" />} busy={checking} onClick={() => void check()} className="ml-auto">Check for Updates</Button>
+    </div>
   )
 }
