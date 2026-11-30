@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, GameLinks, ModDetail, RemoteSource, SiteGame } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, GameLinks, ModDetail, RemoteSource, Requirement, SiteGame } from '@shared/types'
 import type { LayoutHints } from '../mods/layout'
 
 /** One file to download for an install. */
@@ -28,6 +28,8 @@ export interface ResolvedInstall {
   url?: string
   downloads: Download[]
   hints: Omit<LayoutHints, 'source'>
+  /** What the site says the mod needs (kept with it, to warn when one goes missing). */
+  requirements?: Requirement[]
   /** Other mods this one needs (Thunderstore dependencies), installed first. */
   dependencies?: Array<{ modId: string; fileId?: string }>
   /** A Windows installer (.exe) to run instead of unpacking (Shiori patches). */

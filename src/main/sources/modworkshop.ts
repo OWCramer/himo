@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, Requirement, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick } from '../match'
 import { settings } from '../store'
 import { cached, getJson, SourceError } from './http'
@@ -35,6 +35,19 @@ interface MwsMod {
   images?: Array<{ file: string }>
   user?: { name: string }
   tags?: Array<{ id: number; name: string }>
+  dependencies?: Array<{ name?: string | null; url?: string | null; offsite?: boolean; mod_id?: number | null; optional?: boolean; mod?: { id: number; name: string; game_id: number } | null }>
+}
+
+/** A ModWorkshop mod's dependencies: mods for the same game Himo installs; the rest are links. */
+function requirementsOf(m: MwsMod, gameId: number | undefined): Requirement[] {
+  return (m.dependencies ?? []).map((d): Requirement => {
+    if (d.offsite || !d.mod_id) return { name: d.name ?? 'Another mod', url: d.url ?? undefined, optional: d.optional }
+    const name = d.mod?.name ?? d.name ?? `Mod ${d.mod_id}`
+    const same = gameId === undefined || d.mod?.game_id === gameId
+    return same
+      ? { name, source: 'modworkshop', modId: String(d.mod_id), url: `${SITE}/mod/${d.mod_id}`, optional: d.optional }
+      : { name, url: `${SITE}/mod/${d.mod_id}`, optional: d.optional }
+  })
 }
 interface MwsFile { id: number; name: string; file: string; size?: number; version?: string; label?: string; desc?: string; created_at?: string; download_url: string; mod_type?: string }
 interface Page<T> { data: T[]; meta: { current_page: number; last_page: number; total: number } }
@@ -119,11 +132,11 @@ export const modworkshop: ModSource = {
       descriptionFormat: 'markdown',
       images: [m.banner?.file, ...(m.images ?? []).map((i) => i.file)].filter((f): f is string => !!f).map((f) => IMAGES + f),
       files: list.map((f) => ({ id: String(f.id), name: f.label || f.name || f.file, version: f.version || undefined, size: f.size, description: f.desc || undefined, uploaded: f.created_at })),
-      dependencies: [],
+      requirements: requirementsOf(m, game.links.modworkshop),
     }
   },
 
-  async resolve(_game: Game, modId: string, fileId?: string): Promise<ResolvedInstall> {
+  async resolve(game: Game, modId: string, fileId?: string): Promise<ResolvedInstall> {
     const [m, list] = await Promise.all([getJson<MwsMod>(`${API}/mods/${encodeURIComponent(modId)}`), files(modId)])
     const file = fileId ? list.find((f) => String(f.id) === fileId) : list[0]
     if (!file) throw new SourceError('This mod has no files to download (it may link to another site).')
@@ -136,6 +149,7 @@ export const modworkshop: ModSource = {
       url: `${SITE}/mod/${modId}`,
       downloads: [{ host: 'direct', url: file.download_url, name: new URL(file.download_url).searchParams.get('filename') ?? file.file, size: file.size }],
       hints: { modType: file.mod_type, packageName: m.name.replace(/[<>:"/\\|?*]/g, '').trim() },
+      requirements: requirementsOf(m, game.links.modworkshop),
     }
   },
 }

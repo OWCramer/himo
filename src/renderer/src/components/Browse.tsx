@@ -5,7 +5,7 @@ import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModS
 import { errorText, himo } from '../lib/api'
 import { ago, count } from '../lib/format'
 import { Badge, Empty, Input, Segmented, Spinner, cx } from './ui'
-import { ModDrawer } from './ModDrawer'
+import { viewer } from '../lib/viewer'
 
 export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
   const modioKey = useQuery({ queryKey: ['service-key', 'modio'], queryFn: () => himo.hasServiceKey('modio') })
@@ -25,7 +25,6 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
   const [sort, setSort] = useState<NonNullable<BrowseQuery['sort']>>('popular')
-  const [open, setOpen] = useState<ModSummary | null>(null)
 
   useEffect(() => { if (!source || !sources.includes(source)) setSource(sources[0]) }, [sources, source])
   useEffect(() => { const t = setTimeout(() => setDebounced(query), 350); return () => clearTimeout(t) }, [query])
@@ -72,12 +71,11 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
       ) : (
         <>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4">
-            {items.map((m) => <ModCard key={`${m.source}:${m.id}`} mod={m} installed={isInstalled(m)} onOpen={() => setOpen(m)} />)}
+            {items.map((m) => <ModCard key={`${m.source}:${m.id}`} mod={m} installed={isInstalled(m)} onOpen={() => viewer.open({ gameId: game.id, source: m.source, modId: m.id, summary: m })} />)}
           </div>
           <LoadMore hasMore={!!list.hasNextPage} loading={list.isFetchingNextPage} failed={list.isFetchNextPageError} onLoad={() => void list.fetchNextPage()} pages={list.data?.pages.length ?? 0} />
         </>
       )}
-      <ModDrawer game={game} mod={open} installed={open ? isInstalled(open) : false} onClose={() => setOpen(null)} />
     </div>
   )
 }

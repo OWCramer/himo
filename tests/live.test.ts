@@ -127,3 +127,36 @@ describe.skipIf(!live)('live ModWorkshop and links', () => {
     expect(existsSync(join(steam, 'steamapps', 'common', 'Lethal Company', 'winhttp.dll'))).toBe(true)
   }, 240_000)
 })
+
+describe.skipIf(!live)('live requirements and links', () => {
+  it('reads Nexus and ModWorkshop requirements, resolves mod links, and installs BepInEx 6', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { existsSync } = await import('node:fs')
+    const steam = mkdtempSync(join(tmpdir(), 'himo-steam-'))
+    paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
+    execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
+    process.env.HIMO_STEAM_ROOT = steam
+    const games = await import('../src/main/games')
+    await games.scan()
+    const { modworkshop } = await import('../src/main/sources/modworkshop')
+    const stardew = games.toGame('413150')
+    const cp = await nexus.detail(stardew, '1915')
+    expect(cp.requirements).toContainEqual(expect.objectContaining({ source: 'nexus', modId: '2400' }))
+    const menu = await modworkshop.detail(games.toGame('218620'), '58869')
+    expect(menu.requirements[0]).toMatchObject({ source: 'modworkshop', modId: '58342' })
+
+    const { resolveModLink } = await import('../src/main/links')
+    const all = games.games()
+    expect(await resolveModLink('https://www.nexusmods.com/stardewvalley/mods/2400', all)).toEqual({ gameId: '413150', source: 'nexus', modId: '2400' })
+    expect(await resolveModLink('https://modworkshop.net/mod/14924', all)).toEqual({ gameId: '218620', source: 'modworkshop', modId: '14924' })
+    expect(await resolveModLink('https://thunderstore.io/package/notnotnotswipez/MoreCompany/', all)).toEqual({ gameId: '1966720', source: 'thunderstore', modId: 'notnotnotswipez-MoreCompany' })
+    expect(await resolveModLink('https://www.nexusmods.com/skyrim/mods/1', all)).toBeNull() // not installed here
+
+    const { trackedLoader } = await import('../src/main/jobs')
+    expect(await trackedLoader('2527500', 'bepinex6').done).toBe(true)
+    const miside = join(steam, 'steamapps', 'common', 'MiSide')
+    expect(existsSync(join(miside, 'winhttp.dll'))).toBe(true)
+    expect(existsSync(join(miside, 'BepInEx', 'core', 'BepInEx.Unity.IL2CPP.dll'))).toBe(true)
+    expect(games.detail('2527500').unmet).toEqual({})
+  }, 240_000)
+})

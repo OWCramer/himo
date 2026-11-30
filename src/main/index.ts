@@ -9,7 +9,9 @@ import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { findArt, imageType, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
-import { cancel, cleanWork, handleNxm, installFiles, installMod, jobs, onJobs, SOURCES, trackedLink } from './jobs'
+import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader } from './jobs'
+import { loaderNamed, loaderRequirement, withStatus } from './loaders'
+import { resolveModLink } from './links'
 import { serviceKeys } from './keys'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { paths, settings, updateSettings, useCipher } from './store'
@@ -154,6 +156,9 @@ async function screenshots(dir: string): Promise<void> {
   // A game no mod site is linked to, which offers the site picker.
   const unlinked = list.find((g) => !g.links.nexus && !g.links.gamebanana && !g.links.thunderstore)
   if (unlinked) pages.push(['unlinked', `/game/${encodeURIComponent(unlinked.id)}`])
+  // A game with a mod whose requirement is missing (the fake MiSide's plugin without BepInEx).
+  const needs = list.find((g) => Object.keys(gamesApi.detail(g.id).unmet).length > 0)
+  if (needs) pages.push(['needs', `/game/${encodeURIComponent(needs.id)}`])
   pages.push(['downloads', '/downloads'], ['settings', '/settings'])
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
@@ -191,8 +196,22 @@ const api: HimoApi = {
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
   findSiteGames: async (id, source, query) => SOURCES[source].findGames!(gamesApi.toGame(id).name, query),
   browse: async (id, source, query) => SOURCES[source].browse(gamesApi.toGame(id), query),
-  modDetail: async (id, source, modId) => SOURCES[source].detail(gamesApi.toGame(id), modId),
-  install: async (id, source, modId, fileId) => installMod(id, source, modId, fileId),
+  modDetail: async (id, source, modId) => {
+    const detail = await SOURCES[source].detail(gamesApi.toGame(id), modId)
+    const here = gamesApi.detail(id)
+    // A loader named as a plain requirement ("BepInEx", from another site) becomes one Himo
+    // installs; for Unity games whose mods list nothing, the loader the page names.
+    let requirements = detail.requirements.map((r) => {
+      const named = !r.source && !r.loader ? loaderNamed(r.name, here.engine) : null
+      return named ? { ...r, ...loaderRequirement(named), name: r.name, notes: r.notes } : r
+    })
+    const named = source === 'thunderstore' ? null : loaderNamed(`${detail.summary}\n${detail.description}`, here.engine)
+    if (named && !requirements.some((r) => r.loader || r.source === 'thunderstore')) requirements = [loaderRequirement(named), ...requirements]
+    return { ...detail, requirements: withStatus(requirements, here.mods, here.engine) }
+  },
+  install: async (id, source, modId, fileId, requirements) => (requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements) : installMod(id, source, modId, fileId)),
+  installLoader: async (id, loader) => trackedLoader(id, loader).id,
+  resolveModLink: (url, prefer) => resolveModLink(url, gamesApi.games(), prefer),
   installFromFile: async (id) => {
     const result = await dialog.showOpenDialog(window!, {
       title: 'Install a mod from a file',

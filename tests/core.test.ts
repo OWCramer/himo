@@ -260,3 +260,37 @@ describe('ModWorkshop types', () => {
     expect(map('units/mask.texture')).toBe('assets/mod_overrides/Cool Mask/units/mask.texture')
   })
 })
+
+describe('requirements and loaders', async () => {
+  const { engineOf, loaderNeeded, loaderNamed, withStatus, unmetRequirements } = await import('../src/main/loaders')
+  const { requirementFromLink } = await import('../src/main/sources/requirements')
+  it('tells Unity Mono from IL2CPP games, and sees loaders in the folder', () => {
+    const { install } = makeGame({ 'MiSide.exe': 'MZ', 'UnityPlayer.dll': '', 'GameAssembly.dll': '' })
+    expect(engineOf(install)).toEqual({ unity: true, il2cpp: true, bepinex: false, melonloader: false })
+    write(install, { 'winhttp.dll': '', 'BepInEx/core/BepInEx.Core.dll': '' })
+    expect(engineOf(install).bepinex).toBe(true)
+  })
+  it('works out the loader a mod needs from its files', () => {
+    const mono = { unity: true, il2cpp: false, bepinex: false, melonloader: false }
+    expect(loaderNeeded(['BepInEx/plugins/Mod/Mod.dll'], mono)).toBe('bepinex5')
+    expect(loaderNeeded(['BepInEx/plugins/Mod/Mod.dll'], { ...mono, il2cpp: true })).toBe('bepinex6')
+    expect(loaderNeeded(['Mods/Cool.dll'], mono)).toBe('melonloader')
+    expect(loaderNeeded(['Mods/Cool.dll'], { ...mono, unity: false })).toBeNull() // Stardew's Mods/ isn't MelonLoader
+    expect(loaderNeeded(['winhttp.dll', 'BepInEx/core/BepInEx.dll'], mono)).toBeNull() // BepInEx itself
+    expect(loaderNamed('Requires BepInEx 6 to work', { ...mono, il2cpp: true })).toBe('bepinex6')
+  })
+  it('marks requirements installed, off or missing, and lists what enabled mods lack', () => {
+    const { install, folder } = makeGame({ 'Game.exe': 'MZ', 'UnityPlayer.dll': '' })
+    stageMod(folder, 'p', { 'BepInEx/plugins/P/P.dll': 'x' })
+    const smapi = { ...mod('s', 1), source: 'nexus' as const, sourceId: '2400', enabled: false }
+    const plugin = { ...mod('p', 2), requires: [{ name: 'SMAPI', source: 'nexus' as const, modId: '2400' }] }
+    const engine = engineOf(install)
+    expect(withStatus([{ name: 'SMAPI', source: 'nexus', modId: '2400' }], [smapi], engine)[0]?.status).toBe('disabled')
+    const unmet = unmetRequirements(folder, [smapi, plugin], engine)
+    expect(unmet.p?.map((r) => [r.name, r.status])).toEqual([['SMAPI', 'disabled'], ['BepInEx 5', 'missing']])
+  })
+  it('reads GameBanana-style name and link requirements', () => {
+    expect(requirementFromLink('Song Pack', 'https://gamebanana.com/mods/382272')).toEqual({ name: 'Song Pack', source: 'gamebanana', modId: '382272', url: 'https://gamebanana.com/mods/382272' })
+    expect(requirementFromLink('DeltaPatcher', 'https://github.com/x/y/releases').source).toBeUndefined()
+  })
+})

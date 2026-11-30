@@ -5,7 +5,8 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, renameSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import type { InstalledMod, Job, RemoteSource, SourceId } from '@shared/types'
+import { LOADER_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
+import { LOADER_RELEASES } from './loaders'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
 import { addMod, folderOf, toGame } from './games'
@@ -123,7 +124,7 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
 }
 
 /** Downloads `resolved`'s files, unpacks them and adds the mod. */
-async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[]): Promise<void> {
+async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[], loader?: Loader): Promise<void> {
   const folder = folderOf(gameId)
   const game = toGame(gameId)
   const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
@@ -181,6 +182,8 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       installedAt: new Date().toISOString(),
       files,
       dependency: dependency || undefined,
+      requires: resolved.requirements?.length ? resolved.requirements.map(({ status: _s, ...r }) => r) : undefined,
+      loader,
     }
     update(r.job, { status: 'installing', message: 'Deploying' })
     await addMod(gameId, mod, replacing)
@@ -248,6 +251,45 @@ export function trackedLink(gameId: string, url: string): { id: string; done: Pr
     }
   })()
   return { id: r.job.id, done }
+}
+
+/** Installs a mod loader (BepInEx, MelonLoader) from its project's releases, as a mod Himo
+ *  manages: turning it off or removing it takes it out of the game again. */
+export function trackedLoader(gameId: string, loader: Loader): { id: string; done: Promise<boolean> } {
+  const r = start(gameId, `Installing ${LOADER_NAMES[loader]}`)
+  const done = (async () => {
+    try {
+      const { url, prefer } = LOADER_RELEASES[loader]
+      const resolved = { ...(await resolveLink(url, prefer)), name: LOADER_NAMES[loader] }
+      const existing = folderOf(gameId).load().mods.find((m) => m.loader === loader)
+      await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined, undefined, loader)
+      finish(r, { status: 'done' })
+      return true
+    } catch (e) {
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      return false
+    }
+  })()
+  return { id: r.job.id, done }
+}
+
+/**
+ * Installs a mod after the requirements the user kept: loaders and mods on sites Himo knows
+ * first, one at a time (a GitHub link installs as a link), then the mod. Requirements that fail
+ * don't stop it; the installed list shows what's still missing.
+ */
+export function installWithRequirements(gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, requirements: Requirement[]): string {
+  const installable = requirements.filter((q) => q.loader || (q.source && q.modId) || (q.url && /^https:\/\/github\.com\//i.test(q.url)))
+  if (installable.length === 0) return installMod(gameId, source, modId, fileId)
+  void (async () => {
+    for (const q of installable) {
+      if (q.loader) await trackedLoader(gameId, q.loader).done
+      else if (q.source && q.modId) await trackedInstall(gameId, q.source, q.modId).done
+      else if (q.url) await trackedLink(gameId, q.url).done
+    }
+    installMod(gameId, source, modId, fileId)
+  })()
+  return 'queued'
 }
 
 /** Installs files the user picked (an archive, or a mod's loose files). */

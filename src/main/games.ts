@@ -4,6 +4,7 @@
 
 import type { Game, GameDetail, GameLinks, InstalledMod } from '@shared/types'
 import { known } from './catalog'
+import { engineOf, unmetRequirements } from './loaders'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, type GameState } from './mods/staging'
 import { gamebanana } from './sources/gamebanana'
@@ -76,7 +77,14 @@ export function toGame(id: string): Game {
 export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
-  return { game: toGame(id), mods: [...state.mods].sort((a, b) => b.priority - a.priority), deploy: deployState(e.folder, state) }
+  const engine = engineOf(e.steam.installPath)
+  return {
+    game: toGame(id),
+    mods: [...state.mods].sort((a, b) => b.priority - a.priority),
+    deploy: deployState(e.folder, state),
+    engine,
+    unmet: unmetRequirements(e.folder, state.mods, engine),
+  }
 }
 
 export function setLinks(id: string, value: GameLinks): Game {

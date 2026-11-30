@@ -110,7 +110,7 @@ export const shiori: ModSource = {
       descriptionFormat: 'markdown',
       images: [],
       files: [{ id: 'all', name: p.files.length > 1 ? `${p.files.length} parts` : (p.files[0]?.name ?? p.name), size: p.files.reduce((s, f) => s + (f.size ?? 0), 0) || undefined, version: p.version }],
-      dependencies: [],
+      requirements: [],
     }
   },
 

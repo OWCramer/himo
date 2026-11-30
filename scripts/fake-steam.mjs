@@ -24,6 +24,8 @@ const games = [
   [3527290, 'PEAK', 'PEAK', ['PEAK.exe']],
   [524220, 'NieR:Automata™', 'NieRAutomata', ['NieRAutomata.exe']],
   [218620, 'PAYDAY 2', 'PAYDAY 2', ['payday2_win32_release.exe', 'mods/base/mod.txt', 'assets/all_1.bundle']],
+  // A Unity IL2CPP game, with a BepInEx plugin installed but no BepInEx (the installed list says so).
+  [2527500, 'MiSide', 'MiSide', ['MiSide.exe', 'UnityPlayer.dll', 'GameAssembly.dll']],
 ]
 
 for (const [appId, name, dir, files] of games) {
@@ -42,6 +44,13 @@ write(join(himo, 'state.json'), JSON.stringify({
     { key: 'a1b2c3d4', source: 'nexus', sourceId: '12604', fileId: '35407', name: 'SkyUI', version: '5.2SE', author: 'SkyUI Team', url: 'https://www.nexusmods.com/skyrimspecialedition/mods/12604', enabled: true, priority: 1, installedAt: now, files: 2 },
     { key: 'e5f6a7b8', source: 'local', sourceId: 'SkyUI Patch', name: 'SkyUI Patch', enabled: true, priority: 2, installedAt: now, files: 1 },
   ],
+  deployment: null,
+}, null, 2))
+
+const miside = join(apps, 'himo', '2527500')
+write(join(miside, 'mods', 'c9d0e1f2', 'BepInEx', 'plugins', 'MitaOutfits', 'MitaOutfits.dll'), 'plugin')
+write(join(miside, 'state.json'), JSON.stringify({
+  mods: [{ key: 'c9d0e1f2', source: 'gamebanana', sourceId: '500000', name: 'Mita Outfits', author: 'someone', enabled: true, priority: 1, installedAt: now, files: 1 }],
   deployment: null,
 }, null, 2))
 

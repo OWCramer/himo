@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, NexusStatus, SiteGame } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, NexusStatus, Requirement, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick } from '../match'
 import { secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
@@ -140,11 +140,32 @@ function summary(domain: string, m: GqlMod): ModSummary {
 
 /** Every game Nexus Mods has: the one file Nexus publishes for this (data.nexusmods.com),
  *  fetched at most weekly. Matching happens on the PC; nothing is crawled. */
-async function allGames(): Promise<Array<{ name: string; domain_name: string; mods: number }>> {
-  return cached('nexus-games', 7 * 86_400_000, async () => {
-    const list = await getJson<Array<{ name: string; domain_name: string; mods?: number }>>('https://data.nexusmods.com/file/nexus-data/games.json', { headers: appHeaders() }, 60_000)
-    return list.map(({ name, domain_name, mods }) => ({ name, domain_name, mods: mods ?? 0 }))
+async function allGames(): Promise<Array<{ id: number; name: string; domain_name: string; mods: number }>> {
+  return cached('nexus-games-v2', 7 * 86_400_000, async () => {
+    const list = await getJson<Array<{ id: number; name: string; domain_name: string; mods?: number }>>('https://data.nexusmods.com/file/nexus-data/games.json', { headers: appHeaders() }, 60_000)
+    return list.map(({ id, name, domain_name, mods }) => ({ id, name, domain_name, mods: mods ?? 0 }))
   })
+}
+
+interface GqlRequirement { modId: string; modName: string; gameId: string; url?: string; notes?: string; externalRequirement?: boolean }
+
+/** What a Nexus mod lists under Requirements: mods for the same game Himo can install; the rest are links. */
+async function nexusRequirements(domain: string, modId: string): Promise<Requirement[]> {
+  try {
+    const data = await gql<{ legacyModsByDomain: { nodes: Array<{ modRequirements?: { nexusRequirements?: { nodes: GqlRequirement[] } } }> } }>(
+      'query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { modRequirements { nexusRequirements { nodes { modId modName gameId url notes externalRequirement } } } } } }',
+      { ids: [{ gameDomain: domain, modId: Number(modId) }] },
+    )
+    const nodes = data.legacyModsByDomain.nodes[0]?.modRequirements?.nexusRequirements?.nodes ?? []
+    const thisGame = await gameNumber(domain)
+    const games = await allGames()
+    return nodes.map((r): Requirement => {
+      if (r.externalRequirement) return { name: r.modName, url: r.url || undefined, notes: r.notes || undefined }
+      if (Number(r.gameId) === thisGame) return { name: r.modName, source: 'nexus', modId: String(r.modId), url: `https://www.nexusmods.com/${domain}/mods/${r.modId}`, notes: r.notes || undefined }
+      const other = games.find((g) => g.id === Number(r.gameId))?.domain_name
+      return { name: r.modName, url: other ? `https://www.nexusmods.com/${other}/mods/${r.modId}` : r.url || undefined, notes: r.notes || undefined }
+    })
+  } catch { return [] }
 }
 
 async function gameNumber(domain: string): Promise<number> {
@@ -191,16 +212,17 @@ export const nexus: ModSource = {
 
   async detail(game: Game, modId: string): Promise<ModDetail> {
     const domain = domainOf(game)
-    const [data, files] = await Promise.all([
+    const [data, files, requirements] = await Promise.all([
       gql<{ legacyModsByDomain: { nodes: GqlMod[] } }>(
         `query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { ${MOD_FIELDS} description } } }`,
         { ids: [{ gameDomain: domain, modId: Number(modId) }] },
       ),
       modFiles(domain, modId),
+      nexusRequirements(domain, modId),
     ])
     const mod = data.legacyModsByDomain.nodes[0]
     if (!mod) throw new SourceError('Nexus Mods has no such mod (it may be hidden or removed).')
-    return { ...summary(domain, mod), description: mod.description ?? '', descriptionFormat: 'bbcode', images: mod.pictureUrl ? [mod.pictureUrl] : [], files, dependencies: [] }
+    return { ...summary(domain, mod), description: mod.description ?? '', descriptionFormat: 'bbcode', images: mod.pictureUrl ? [mod.pictureUrl] : [], files, requirements }
   },
 
   async resolve(game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
@@ -235,6 +257,7 @@ export const nexus: ModSource = {
       url: `https://www.nexusmods.com/${domain}/mods/${modId}`,
       downloads: [{ host: 'direct', url: first.URI, size: file.size }],
       hints: {},
+      requirements: await nexusRequirements(domain, modId),
     }
   },
 }

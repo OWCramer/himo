@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, SiteGame } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, Requirement, SiteGame } from '@shared/types'
 import { serviceKeys } from '../keys'
 import { AUTO_LINK, pick, searchTerms } from '../match'
 import { settings } from '../store'
@@ -88,6 +88,14 @@ async function modFiles(gameId: number, mod: ModioMod): Promise<ModioFile[]> {
   }
 }
 
+/** A mod's dependencies on mod.io: other mods for the same game. */
+async function modioRequirements(gameId: number, modId: number): Promise<Requirement[]> {
+  try {
+    const r = await get<ModioPage<{ mod_id: number; name: string; profile_url?: string }>>(`/games/${gameId}/mods/${modId}/dependencies`)
+    return r.data.map((d) => ({ name: d.name, source: 'modio' as const, modId: String(d.mod_id), url: d.profile_url }))
+  } catch { return [] }
+}
+
 export const modio: ModSource = {
   id: 'modio',
 
@@ -131,7 +139,7 @@ export const modio: ModSource = {
       descriptionFormat: 'html',
       images: [m.logo?.thumb_1280x720 ?? m.logo?.original, ...(m.media?.images ?? []).map((i) => i.thumb_1280x720 ?? i.original)].filter((u): u is string => !!u),
       files: (await modFiles(g, m)).map(asFile),
-      dependencies: [],
+      requirements: await modioRequirements(g, m.id),
     }
   },
 
@@ -150,6 +158,7 @@ export const modio: ModSource = {
       url: m.profile_url,
       downloads: [{ host: 'direct', url: file.download.binary_url, name: file.filename, size: file.filesize, md5: file.filehash?.md5 }],
       hints: { packageName: m.name },
+      requirements: await modioRequirements(g, m.id),
     }
   },
 }

@@ -142,7 +142,7 @@ export const thunderstore: ModSource = {
       descriptionFormat: 'markdown',
       images: [],
       files: [{ id: p.latest.version_number, name: `${p.name} ${p.latest.version_number}`, version: p.latest.version_number, category: 'Latest' }],
-      dependencies: p.latest.dependencies,
+      requirements: p.latest.dependencies.map(parseDependency).map((d) => ({ name: d.modId.replace(/^[^-]+-/, '').replaceAll('_', ' '), source: 'thunderstore' as const, modId: d.modId, url: `${SITE}/package/${d.modId.replace('-', '/')}/` })),
     }
   },
 

@@ -4,6 +4,7 @@
 
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick, searchTerms } from '../match'
+import { requirementFromLink } from './requirements'
 import { settings } from '../store'
 import { getJson, SourceError } from './http'
 import type { ModSource, ResolvedInstall } from './types'
@@ -31,6 +32,8 @@ interface GbRecord {
   /** "show", or "warn" (suggestive) / "hide" (nudity): GameBanana's own 18+ marking. */
   _sInitialVisibility?: string
   _aFiles?: GbFile[]
+  /** [name, link] pairs the author lists as needed. */
+  _aRequirements?: Array<[string, string]>
 }
 interface GbFile { _idRow: number; _sFile: string; _nFilesize?: number; _sDownloadUrl: string; _sMd5Checksum?: string; _tsDateAdded?: number; _sDescription?: string; _sVersion?: string }
 interface GbList { _aMetadata: { _nRecordCount: number; _nPerpage: number; _bIsComplete: boolean }; _aRecords: GbRecord[] }
@@ -113,7 +116,7 @@ export const gamebanana: ModSource = {
         description: f._sDescription || undefined,
         uploaded: f._tsDateAdded ? new Date(f._tsDateAdded * 1000).toISOString() : undefined,
       })),
-      dependencies: [],
+      requirements: (r._aRequirements ?? []).map(([name, url]) => requirementFromLink(name, url)),
     }
   },
 
@@ -131,6 +134,7 @@ export const gamebanana: ModSource = {
       url: r._sProfileUrl,
       downloads: [{ host: 'direct', url: file._sDownloadUrl, name: file._sFile, size: file._nFilesize, md5: file._sMd5Checksum }],
       hints: {},
+      requirements: (r._aRequirements ?? []).map(([name, url]) => requirementFromLink(name, url)),
     }
   },
 }

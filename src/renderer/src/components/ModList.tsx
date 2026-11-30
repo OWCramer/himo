@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, Trash2, Undo2, Upload } from 'lucide-react'
-import { SOURCE_NAMES, type GameDetail, type InstalledMod } from '@shared/types'
+import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
+import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
 import { ago, plural } from '../lib/format'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
@@ -56,6 +57,17 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
     setOrder(null)
   }
 
+  /** A loader installs at once; a mod opens in the drawer to install; anything else opens its page. */
+  async function fixRequirement(r: Requirement) {
+    try {
+      if (r.loader) {
+        await himo.installLoader(game.id, r.loader)
+        toast('info', `Installing ${r.name}. See Downloads.`)
+      } else if (r.source && r.modId) viewer.open({ gameId: game.id, source: r.source, modId: r.modId })
+      else if (r.url) await followLink(r.url, game.id)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+
   async function installFile() {
     try {
       const job = await himo.installFromFile(game.id)
@@ -108,6 +120,17 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
               <div className="truncate text-xs text-muted">
                 {[m.author, plural(m.files, 'file'), `installed ${ago(m.installedAt)}`].filter(Boolean).join(' · ')}
               </div>
+              {(detail.unmet[m.key] ?? []).map((r) => (
+                <div key={r.loader ?? r.modId ?? r.url ?? r.name} className="mt-1 flex items-center gap-2 text-xs text-warn">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">Needs {r.name}{r.status === 'disabled' ? ', which is turned off' : ''}</span>
+                  {r.status === 'missing' && (r.loader || (r.source && r.modId) || r.url) && (
+                    <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => void fixRequirement(r)}>
+                      {r.loader ? 'Install' : r.source && r.modId ? 'Open' : 'Open page'}
+                    </button>
+                  )}
+                </div>
+              ))}
             </div>
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}

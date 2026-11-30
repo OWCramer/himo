@@ -99,7 +99,7 @@ export const workshop: ModSource = {
       // Preview type 0 is an image (1 is a YouTube video).
       images: [i.preview_url, ...(i.previews ?? []).filter((p) => (p.preview_type ?? 0) === 0).map((p) => p.url)].filter((u): u is string => !!u),
       files: [],
-      dependencies: [],
+      requirements: [],
       installVia: 'steam',
     }
   },

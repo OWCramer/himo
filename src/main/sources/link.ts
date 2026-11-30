@@ -15,7 +15,8 @@ import type { ResolvedInstall } from './types'
  */
 interface Release { tag_name: string; name?: string; assets: Array<{ name: string; browser_download_url: string; size: number }> }
 
-export async function resolveLink(raw: string): Promise<ResolvedInstall> {
+/** `prefer` picks a release file by name when a release has several builds (BepInEx's). */
+export async function resolveLink(raw: string, prefer?: RegExp): Promise<ResolvedInstall> {
   const url = raw.trim()
   let parsed: URL
   try { parsed = new URL(url) } catch { throw new SourceError('That isn’t a link.') }
@@ -29,7 +30,7 @@ export async function resolveLink(raw: string): Promise<ResolvedInstall> {
     // The archive for Windows (the build Steam games run, under Proton and Wine too), 64-bit
     // first; never source code or debug symbols.
     const fit = (name: string): number =>
-      (isArchive(name) ? 10 : 0) + (/win/i.test(name) ? 4 : 0) - (/linux|mac|osx|darwin|android|ios/i.test(name) ? 8 : 0) +
+      (prefer?.test(name) ? 100 : 0) + (isArchive(name) ? 10 : 0) + (/win/i.test(name) ? 4 : 0) - (/linux|mac|osx|darwin|android|ios/i.test(name) ? 8 : 0) +
       (/x64|x86_64|amd64|win64/i.test(name) ? 1 : 0) - (/x86(?!_64)|win32|32bit/i.test(name) ? 1 : 0)
     const assets = release.assets.filter((a) => !/source|src|symbols|\.pdb|\.sha256|\.sig$/i.test(a.name))
     const asset = [...assets].sort((a, b) => fit(b.name) - fit(a.name))[0]

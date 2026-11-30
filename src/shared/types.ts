@@ -103,14 +103,55 @@ export interface ModFile {
   uploaded?: string
 }
 
+/** A mod loader Himo can install from its project's own releases. */
+export type Loader = 'bepinex5' | 'bepinex6' | 'melonloader'
+
+export const LOADER_NAMES: Record<Loader, string> = {
+  bepinex5: 'BepInEx 5',
+  bepinex6: 'BepInEx 6 (IL2CPP)',
+  melonloader: 'MelonLoader',
+}
+
+/** Something a mod needs: another mod, a mod loader, or something from another site. */
+export interface Requirement {
+  name: string
+  /** Where Himo installs it from, when it can (the same game, on a site Himo knows). */
+  source?: RemoteSource
+  modId?: string
+  /** A mod loader Himo installs itself. */
+  loader?: Loader
+  /** A page to open when Himo can't install it. */
+  url?: string
+  optional?: boolean
+  notes?: string
+  /** For the game being looked at: whether it's there (and on). */
+  status?: 'installed' | 'disabled' | 'missing'
+}
+
+/** What a game's folder says about how it's modded. */
+export interface GameEngine {
+  unity: boolean
+  /** A Unity IL2CPP build (GameAssembly.dll), which needs BepInEx 6 rather than 5. */
+  il2cpp: boolean
+  bepinex: boolean
+  melonloader: boolean
+}
+
+/** Where a link inside Himo leads, when it's a mod Himo can show itself. */
+export interface ModTarget {
+  gameId: string
+  source: RemoteSource
+  modId: string
+}
+
 export interface ModDetail extends ModSummary {
   /** Shown sanitised: GameBanana writes HTML, Nexus BBCode, Thunderstore Markdown. */
   description: string
   descriptionFormat: 'html' | 'bbcode' | 'markdown'
   images: string[]
   files: ModFile[]
-  /** Thunderstore dependency strings (Namespace-Name-1.2.3). */
-  dependencies: string[]
+  /** What it needs, from the site's own list (and, for Unity games, the loader its page names). */
+  requirements: Requirement[]
   /** Steam Workshop items are installed by Steam: Himo opens the item there to subscribe. */
   installVia?: 'steam'
 }
@@ -135,6 +176,10 @@ export interface InstalledMod {
   forkedFrom?: string
   /** Installed as a dependency of another Thunderstore package. */
   dependency?: boolean
+  /** What its site said it needs, when it was installed. */
+  requires?: Requirement[]
+  /** The mod loader this is, when Himo installed one. */
+  loader?: Loader
 }
 
 export interface Conflict {
@@ -157,6 +202,9 @@ export interface GameDetail {
   game: Game
   mods: InstalledMod[]
   deploy: DeployState
+  engine: GameEngine
+  /** Requirements that aren't met, by mod key (missing or turned off). */
+  unmet: Record<string, Requirement[]>
 }
 
 export type JobStatus = 'queued' | 'waiting' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed' | 'cancelled'
@@ -245,7 +293,11 @@ export interface HimoApi {
   findSiteGames(gameId: string, source: LinkableSite, query?: string): Promise<SiteGame[]>
   browse(gameId: string, source: RemoteSource, query: BrowseQuery): Promise<BrowseResult>
   modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
-  install(gameId: string, source: RemoteSource, modId: string, fileId?: string): Promise<string>
+  /** Installs a mod, after the requirements given (the ones the user kept ticked). */
+  install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[]): Promise<string>
+  installLoader(gameId: string, loader: Loader): Promise<string>
+  /** A mod site's link, as a mod Himo can open itself (null: open it in the browser). */
+  resolveModLink(url: string, preferGameId?: string): Promise<ModTarget | null>
   installFromFile(gameId: string): Promise<string | null>
   /** A download link: a file, Google Drive, MEGA, Dropbox, WeTransfer, or a GitHub release. */
   installFromUrl(gameId: string, url: string): Promise<string>
@@ -283,7 +335,7 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'hasServiceKey', 'setServiceKey', 'installFromUrl', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'hasServiceKey', 'setServiceKey', 'installFromUrl', 'installLoader', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
   'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 

@@ -10,6 +10,7 @@ import { GamePage } from './pages/Game'
 import { DownloadsPage } from './pages/Downloads'
 import { AccountPage } from './pages/Account'
 import { SettingsPage } from './pages/Settings'
+import { ModDrawer } from './components/ModDrawer'
 
 const mac = himo.platform === 'darwin'
 
@@ -34,6 +35,7 @@ export function App() {
           </Routes>
         </div>
       </main>
+      <ModDrawer />
       <Toasts />
     </div>
   )
