@@ -21,12 +21,3 @@ export function known(appId: number): { links: GameLinks; profile: GameProfile }
   const { nexus, gamebanana, thunderstore, modRoot, loader, note } = entry
   return { links: { nexus, gamebanana, thunderstore }, profile: { modRoot, loader, note } }
 }
-
-/** Games' names as sites write them: lowercase, without ™/®, punctuation or spacing. */
-export function normalizeName(name: string): string {
-  return name
-    .replace(/[™®©]/g, '') // Before NFKD, which spells ™ as "TM".
-    .normalize('NFKD')
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '')
-}

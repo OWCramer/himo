@@ -35,6 +35,8 @@ export function SettingsPage() {
 
         <NexusSection />
 
+        <ArtworkSection />
+
         <Section title="Mods">
           <Row label="Deploy automatically" detail="Put changes into the game as soon as a mod is installed, turned on or off, or moved.">
             <Switch label="Deploy automatically" checked={settings.autoDeploy} onChange={(autoDeploy) => void set({ autoDeploy })} />
@@ -119,6 +121,47 @@ function NexusSection() {
                 </button>
               </>
             )}
+          </>
+        )}
+      </div>
+    </Section>
+  )
+}
+
+function ArtworkSection() {
+  const has = useQuery({ queryKey: ['steamgriddb'], queryFn: () => himo.hasSteamGridDbKey() })
+  const client = useQueryClient()
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function save(value: string | null) {
+    setBusy(true)
+    try {
+      client.setQueryData(['steamgriddb'], await himo.setSteamGridDbKey(value))
+      setKey('')
+      if (value) toast('success', 'SteamGridDB connected. Games without artwork get another look as they appear.')
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Section title="Artwork">
+      <div className="flex flex-col gap-3 px-4 py-3.5">
+        <div className="text-sm text-muted">
+          Himo shows your own Steam artwork first, then Steam’s. For games Steam has none for, it can use <b>SteamGridDB</b>’s community artwork with your free API key.
+        </div>
+        {has.data ? (
+          <div className="flex items-center gap-3">
+            <CheckCircle2 className="size-5 text-ok" />
+            <div className="flex-1 text-sm">SteamGridDB connected</div>
+            <Button variant="ghost" busy={busy} onClick={() => void save(null)}>Disconnect</Button>
+          </div>
+        ) : (
+          <>
+            <div className="flex gap-2">
+              <Input icon={<KeyRound className="size-4" />} type="password" placeholder="Paste your SteamGridDB API key" value={key} onChange={(e) => setKey(e.target.value)} className="flex-1" />
+              <Button busy={busy} disabled={!key.trim()} onClick={() => void save(key)}>Save</Button>
+            </div>
+            <button className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline" onClick={() => void himo.openUrl('https://www.steamgriddb.com/profile/preferences/api')}>
+              Get a SteamGridDB API key <ExternalLink className="size-3" />
+            </button>
           </>
         )}
       </div>

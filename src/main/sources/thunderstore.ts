@@ -2,8 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary } from '@shared/types'
-import { normalizeName } from '../catalog'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
+import { AUTO_LINK, pick } from '../match'
 import { settings } from '../store'
 import { cached, getJson, SourceError } from './http'
 import type { ModSource, ResolvedInstall } from './types'
@@ -58,6 +58,20 @@ export function parseDependency(dep: string): { modId: string; version?: string 
   return m ? { modId: m[1]!, version: m[2] } : { modId: dep }
 }
 
+/** Every Thunderstore community (a game), fetched at most weekly. */
+function communities(): Promise<Array<{ identifier: string; name: string }>> {
+  return cached('thunderstore-communities', 7 * 86_400_000, async () => {
+    const found: Array<{ identifier: string; name: string }> = []
+    let next: string | null = `${SITE}/api/experimental/community/`
+    for (let i = 0; next && i < 50; i++) {
+      const page: { pagination: { next_link: string | null }; results: Array<{ identifier: string; name: string }> } = await getJson(next)
+      found.push(...page.results.map(({ identifier, name }) => ({ identifier, name })))
+      next = page.pagination.next_link
+    }
+    return found
+  })
+}
+
 async function getPackage(modId: string): Promise<Package> {
   const [ns, name] = split(modId)
   return getJson<Package>(`${SITE}/api/experimental/package/${encodeURIComponent(ns)}/${encodeURIComponent(name)}/`)
@@ -66,20 +80,14 @@ async function getPackage(modId: string): Promise<Package> {
 export const thunderstore: ModSource = {
   id: 'thunderstore',
 
+  async findGames(steamName: string, query?: string): Promise<SiteGame[]> {
+    const all = await communities()
+    return pick(query?.trim() || steamName, all.map((c) => ({ id: c.identifier, name: c.name, url: `${SITE}/c/${c.identifier}/` })))
+  },
+
   async match(game) {
-    const all = await cached('thunderstore-communities', 7 * 86_400_000, async () => {
-      const found: Array<{ identifier: string; name: string }> = []
-      let next: string | null = `${SITE}/api/experimental/community/`
-      for (let i = 0; next && i < 50; i++) {
-        const page: { pagination: { next_link: string | null }; results: Array<{ identifier: string; name: string }> } = await getJson(next)
-        found.push(...page.results.map(({ identifier, name }) => ({ identifier, name })))
-        next = page.pagination.next_link
-      }
-      return found
-    })
-    const wanted = normalizeName(game.name)
-    const hit = all.find((c) => normalizeName(c.name) === wanted)
-    return hit ? { thunderstore: hit.identifier } : {}
+    const [best] = await thunderstore.findGames!(game.name)
+    return best && best.score >= AUTO_LINK ? { thunderstore: best.id } : {}
   },
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {

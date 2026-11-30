@@ -20,6 +20,9 @@ const games = [
   [1966720, 'Lethal Company', 'Lethal Company', ['Lethal Company.exe']],
   [367520, 'Hollow Knight', 'Hollow Knight', ['hollow_knight.exe']],
   [402180, 'Sakura Swim Club', 'Sakura Swim Club', ['Sakura Swim Club.exe', 'game/script.rpa']],
+  // Steam keeps PEAK's artwork in hashed folders; NieR's name has a colon and a ™.
+  [3527290, 'PEAK', 'PEAK', ['PEAK.exe']],
+  [524220, 'NieR:Automata™', 'NieRAutomata', ['NieRAutomata.exe']],
 ]
 
 for (const [appId, name, dir, files] of games) {

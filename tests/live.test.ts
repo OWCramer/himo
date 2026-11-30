@@ -83,3 +83,18 @@ describe.skipIf(!live)('live install', () => {
     expect(existsSync(join(install, 'Lethal Company.exe'))).toBe(true)
   }, 180_000)
 })
+
+describe.skipIf(!live)('live matching', () => {
+  it('links names with punctuation, ™ and versions, and only suggests sequels', async () => {
+    paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
+    expect(await nexus.match!({ appId: 524220, name: 'NieR:Automata™' })).toEqual({ nexus: 'nierautomata' })
+    expect(await nexus.match!({ appId: 1113560, name: 'NieR Replicant™ ver.1.22474487139...' })).toEqual({ nexus: 'nierreplicant' })
+    expect(await gamebanana.match!({ appId: 524220, name: 'NieR:Automata™' })).toEqual({ gamebanana: 7911 })
+    expect(await gamebanana.match!({ appId: 1113560, name: 'NieR Replicant™ ver.1.22474487139...' })).toEqual({ gamebanana: 25387 })
+    expect(await thunderstore.match!({ appId: 1966720, name: 'Lethal Company' })).toEqual({ thunderstore: 'lethal-company' })
+    // Not linked by itself (the base game's page is a different game), but offered first.
+    const silksong = await nexus.findGames!('Hollow Knight: Silksong')
+    for (const s of silksong) console.log('  silksong candidate:', s.name, s.score.toFixed(2))
+    expect(silksong[0]?.name).toMatch(/Hollow Knight/)
+  }, 120_000)
+})

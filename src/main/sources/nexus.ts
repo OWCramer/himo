@@ -2,7 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, NexusStatus } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, NexusStatus, SiteGame } from '@shared/types'
+import { AUTO_LINK, pick } from '../match'
 import { secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
 import { NeedsBrowser, type ModSource, type ResolvedInstall } from './types'
@@ -137,6 +138,15 @@ function summary(domain: string, m: GqlMod): ModSummary {
   }
 }
 
+/** Every game Nexus Mods has: the one file Nexus publishes for this (data.nexusmods.com),
+ *  fetched at most weekly. Matching happens on the PC; nothing is crawled. */
+async function allGames(): Promise<Array<{ name: string; domain_name: string; mods: number }>> {
+  return cached('nexus-games', 7 * 86_400_000, async () => {
+    const list = await getJson<Array<{ name: string; domain_name: string; mods?: number }>>('https://data.nexusmods.com/file/nexus-data/games.json', { headers: appHeaders() }, 60_000)
+    return list.map(({ name, domain_name, mods }) => ({ name, domain_name, mods: mods ?? 0 }))
+  })
+}
+
 async function gameNumber(domain: string): Promise<number> {
   return cached(`nexus-game-${domain}`, 30 * 86_400_000, async () => {
     const data = await gql<{ game: { id: number } | null }>('query($d: String!){ game(domainName: $d){ id } }', { d: domain })
@@ -153,13 +163,14 @@ function domainOf(game: Game): string {
 export const nexus: ModSource = {
   id: 'nexus',
 
+  async findGames(steamName: string, query?: string): Promise<SiteGame[]> {
+    const games = await allGames()
+    return pick(query?.trim() || steamName, games.map((g) => ({ id: g.domain_name, name: g.name, mods: g.mods, url: `https://www.nexusmods.com/${g.domain_name}` })))
+  },
+
   async match(game) {
-    const data = await gql<{ games: { nodes: Array<{ domainName: string }> } }>(
-      'query($n: String!){ games(count: 1, filter: { name: [{ value: $n, op: EQUALS }] }){ nodes { domainName } } }',
-      { n: game.name.replace(/[™®]/g, '').trim() },
-    )
-    const domain = data.games.nodes[0]?.domainName
-    return domain ? { nexus: domain } : {}
+    const [best] = await nexus.findGames!(game.name)
+    return best && best.score >= AUTO_LINK ? { nexus: best.id } : {}
   },
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {

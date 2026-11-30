@@ -2,8 +2,8 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary } from '@shared/types'
-import { normalizeName } from '../catalog'
+import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
+import { AUTO_LINK, pick, searchTerms } from '../match'
 import { settings } from '../store'
 import { getJson, SourceError } from './http'
 import type { ModSource, ResolvedInstall } from './types'
@@ -68,11 +68,21 @@ async function profile(modId: string): Promise<GbRecord> {
 export const gamebanana: ModSource = {
   id: 'gamebanana',
 
+  async findGames(steamName: string, query?: string): Promise<SiteGame[]> {
+    // GameBanana's search finds nothing for "NieR:Automata" but both NieR games for "NieR":
+    // try the name, then its main title and first words, until something turns up.
+    const found = new Map<number, GbRecord>()
+    for (const term of query?.trim() ? [query.trim()] : searchTerms(steamName)) {
+      const list = await getJson<GbList>(`${API}/Util/Search/Results?_sModelName=Game&_sSearchString=${encodeURIComponent(term)}&_nPage=1`)
+      for (const r of list._aRecords) if (r._sModelName === 'Game') found.set(r._idRow, r)
+      if (found.size >= 5) break
+    }
+    return pick(query?.trim() || steamName, [...found.values()].map((r) => ({ id: String(r._idRow), name: r._sName, url: r._sProfileUrl })))
+  },
+
   async match(game) {
-    const list = await getJson<GbList>(`${API}/Util/Search/Results?_sModelName=Game&_sSearchString=${encodeURIComponent(game.name)}&_nPage=1`)
-    const wanted = normalizeName(game.name)
-    const hit = list._aRecords.find((r) => r._sModelName === 'Game' && normalizeName(r._sName) === wanted)
-    return hit ? { gamebanana: hit._idRow } : {}
+    const [best] = await gamebanana.findGames!(game.name)
+    return best && best.score >= AUTO_LINK ? { gamebanana: Number(best.id) } : {}
   },
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {

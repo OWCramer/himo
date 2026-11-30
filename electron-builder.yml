@@ -7,6 +7,7 @@ directories:
 files:
   - out/**
   - resources/icon.png
+  - resources/icon-glyph.png
   - '!**/*.{map,md,ts}'
 # 7-Zip has to run from outside app.asar.
 asarUnpack:
@@ -24,7 +25,8 @@ publish:
   releaseType: release
 
 win:
-  icon: resources/icon.png
+  # Windows and Linux icons are the ribbon alone; macOS's sit on a tile.
+  icon: resources/icon-glyph.png
   target:
     - target: nsis
       arch: [x64, arm64]
@@ -52,7 +54,7 @@ mac:
   x64ArchFiles: '**/node_modules/7zip-bin/**'
 
 linux:
-  icon: resources/icon.png
+  icon: resources/icon-glyph.png
   category: Game
   maintainer: OWCramer
   synopsis: One mod manager for your Steam games

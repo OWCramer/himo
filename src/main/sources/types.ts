@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { BrowseQuery, BrowseResult, Game, GameLinks, ModDetail, RemoteSource } from '@shared/types'
+import type { BrowseQuery, BrowseResult, Game, GameLinks, ModDetail, RemoteSource, SiteGame } from '@shared/types'
 import type { LayoutHints } from '../mods/layout'
 
 /** One file to download for an install. */
@@ -41,7 +41,9 @@ export class NeedsBrowser extends Error {
 
 export interface ModSource {
   id: RemoteSource
-  /** Fills in this source's link for a game Himo doesn't know, by its name. */
+  /** The site's games that match a Steam game's name (or `query`), best first. */
+  findGames?(steamName: string, query?: string): Promise<SiteGame[]>
+  /** This site's link for a game Himo doesn't know: its best match, if that's the same name. */
   match?(game: Pick<Game, 'appId' | 'name'>): Promise<Partial<GameLinks>>
   browse(game: Game, query: BrowseQuery): Promise<BrowseResult>
   detail(game: Game, modId: string): Promise<ModDetail>

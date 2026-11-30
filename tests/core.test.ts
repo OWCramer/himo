@@ -3,8 +3,9 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { archiveType, isLaterPart } from '../src/main/archive'
-import { normalizeName } from '../src/main/catalog'
+
 import { dropboxFile, resolveHost, safeFileName } from '../src/main/download/downloader'
+import { words } from '../src/main/match'
 import { base64Url, splitKey } from '../src/main/download/mega'
 import { deploy, deployState, purge } from '../src/main/mods/deploy'
 import { planLayout } from '../src/main/mods/layout'
@@ -206,11 +207,30 @@ describe('links and names', () => {
   })
 
   it('normalises game names for matching', () => {
-    expect(normalizeName('ELDEN RING™')).toBe(normalizeName('Elden Ring'))
+    expect(words('ELDEN RING™')).toBe(words('Elden Ring'))
   })
 
   it('splits MEGA keys', () => {
     const { key, nonce, metaMac } = splitKey(base64Url('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
     expect([key.length, nonce.length, metaMac.length]).toEqual([16, 8, 8])
+  })
+})
+
+describe('matching names', async () => {
+  const { score, searchTerms, AUTO_LINK } = await import('../src/main/match')
+  it('links names that differ only in punctuation, ™ and editions', () => {
+    expect(score('NieR:Automata™', 'NieR: Automata')).toBe(1)
+    expect(score('NieR Replicant™ ver.1.22474487139...', 'NieR Replicant')).toBeGreaterThanOrEqual(AUTO_LINK)
+    expect(score('The Elder Scrolls V: Skyrim Special Edition', 'The Elder Scrolls V: Skyrim')).toBeGreaterThanOrEqual(AUTO_LINK)
+    expect(score("Baldur's Gate 3", 'Baldurs Gate 3')).toBe(1)
+    expect(score('Pokémon Legends', 'Pokemon Legends')).toBe(1)
+  })
+  it('only suggests a name that is the start of another game’s', () => {
+    expect(score('Hollow Knight: Silksong', 'Hollow Knight')).toBeLessThan(AUTO_LINK)
+    expect(score('Hollow Knight: Silksong', 'Hollow Knight')).toBeGreaterThan(0.5)
+    expect(score('Stardew Valley', 'Terraria')).toBeLessThan(0.35)
+  })
+  it('searches by the main title when the full name finds nothing', () => {
+    expect(searchTerms('NieR:Automata™')).toEqual(['nier automata', 'nier'])
   })
 })

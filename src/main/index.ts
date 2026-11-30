@@ -2,11 +2,12 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
+import { findArt, imageType, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, jobs, onJobs, SOURCES } from './jobs'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
@@ -78,20 +79,16 @@ app.on('second-instance', (_event, argv) => {
 })
 app.on('open-url', (event, url) => { event.preventDefault(); void handleLink(url) })
 
-/** Steam's own artwork for a game: its local cache first, then Steam's CDN. */
-function artHandler(request: Request): Promise<Response> | Response {
+/** A game's artwork (see art.ts): the user's custom art, Steam's cache, Steam's CDN, SteamGridDB. */
+async function artHandler(request: Request): Promise<Response> {
   const url = new URL(request.url)
-  const kind = url.hostname // capsule | header | hero
-  const appId = url.pathname.replace(/\//g, '')
-  if (!/^\d+$/.test(appId)) return new Response(null, { status: 404 })
-  const file = { capsule: 'library_600x900.jpg', header: 'header.jpg', hero: 'library_hero.jpg' }[kind] ?? 'header.jpg'
-  for (const g of gamesApi.games().filter((x) => String(x.appId) === appId)) {
-    const steamRoot = gamesApi.steamGame(g.id).steamRoot
-    for (const candidate of [join(steamRoot, 'appcache', 'librarycache', appId, file), join(steamRoot, 'appcache', 'librarycache', `${appId}_${file}`)]) {
-      if (existsSync(candidate)) return net.fetch(`file://${candidate}`)
-    }
-  }
-  return net.fetch(`https://shared.steamstatic.com/store_item_assets/steam/apps/${appId}/${file}`)
+  const kind = url.hostname as ArtKind
+  const appId = Number(url.pathname.replace(/\//g, ''))
+  if (!['capsule', 'header', 'hero'].includes(kind) || !Number.isInteger(appId) || appId <= 0) return new Response(null, { status: 404 })
+  const roots = [...new Set(gamesApi.games().map((g) => gamesApi.steamGame(g.id).steamRoot))]
+  const file = await findArt(kind, appId, roots).catch(() => null)
+  if (!file) return new Response(null, { status: 404 })
+  return new Response(readFileSync(file), { headers: { 'Content-Type': imageType(file), 'Cache-Control': 'max-age=86400' } })
 }
 
 /** The window buttons on Windows and Linux: no background of their own, symbols in the theme's ink. */
@@ -114,7 +111,7 @@ function createWindow(): void {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     ...(process.platform === 'darwin' ? {} : { titleBarOverlay: titleBarOverlay() }),
     autoHideMenuBar: true,
-    icon: join(__dirname, '../../resources/icon.png'),
+    icon: join(__dirname, `../../resources/${process.platform === 'darwin' ? 'icon' : 'icon-glyph'}.png`),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       contextIsolation: true,
@@ -153,6 +150,9 @@ async function screenshots(dir: string): Promise<void> {
   const pages: Array<[string, string]> = [['library', '/']]
   if (modded) pages.push(['game', `/game/${encodeURIComponent(modded.id)}`])
   if (browse) pages.push(['browse', `/game/${encodeURIComponent(browse.id)}?tab=browse`])
+  // A game no mod site is linked to, which offers the site picker.
+  const unlinked = list.find((g) => !g.links.nexus && !g.links.gamebanana && !g.links.thunderstore)
+  if (unlinked) pages.push(['unlinked', `/game/${encodeURIComponent(unlinked.id)}`])
   pages.push(['downloads', '/downloads'], ['settings', '/settings'])
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
@@ -188,6 +188,7 @@ const api: HimoApi = {
   listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
   getGame: async (id) => gamesApi.detail(id),
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
+  findSiteGames: async (id, source, query) => SOURCES[source].findGames!(gamesApi.toGame(id).name, query),
   browse: async (id, source, query) => SOURCES[source].browse(gamesApi.toGame(id), query),
   modDetail: async (id, source, modId) => SOURCES[source].detail(gamesApi.toGame(id), modId),
   install: async (id, source, modId, fileId) => installMod(id, source, modId, fileId),
@@ -231,6 +232,8 @@ const api: HimoApi = {
     return nexusStatus()
   },
   nexusSignIn: () => nexusSignIn(openUrl),
+  hasSteamGridDbKey: async () => !!steamGridDbKey.get(),
+  setSteamGridDbKey: (key) => steamGridDbKey.set(key?.trim() || null),
   account: async () => account.accountState(),
   signIn: (provider) => account.signIn(provider),
   signOut: () => account.signOut(),

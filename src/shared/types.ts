@@ -52,6 +52,18 @@ export interface Game {
   enabled: number
 }
 
+/** A game as a mod site lists it, offered when linking a Steam game to that site. */
+export interface SiteGame {
+  /** Nexus domain, GameBanana game id, Thunderstore community. */
+  id: string
+  name: string
+  /** How many mods the site has for it, when it says. */
+  mods?: number
+  url: string
+  /** How closely its name matches the Steam game's (1 is the same name). */
+  score: number
+}
+
 export interface ModSummary {
   source: RemoteSource
   id: string
@@ -214,6 +226,8 @@ export interface HimoApi {
   listGames(refresh?: boolean): Promise<Game[]>
   getGame(gameId: string): Promise<GameDetail>
   setLinks(gameId: string, links: GameLinks): Promise<Game>
+  /** The site's games whose names match `query` (the Steam name by default), best first. */
+  findSiteGames(gameId: string, source: 'nexus' | 'gamebanana' | 'thunderstore', query?: string): Promise<SiteGame[]>
   browse(gameId: string, source: RemoteSource, query: BrowseQuery): Promise<BrowseResult>
   modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
   install(gameId: string, source: RemoteSource, modId: string, fileId?: string): Promise<string>
@@ -232,6 +246,8 @@ export interface HimoApi {
   nexusStatus(): Promise<NexusStatus>
   setNexusKey(key: string | null): Promise<NexusStatus>
   nexusSignIn(): Promise<NexusStatus>
+  hasSteamGridDbKey(): Promise<boolean>
+  setSteamGridDbKey(key: string | null): Promise<boolean>
   account(): Promise<AccountState>
   signIn(provider: SignInProvider): Promise<void>
   signOut(): Promise<AccountState>
@@ -245,9 +261,9 @@ export interface HimoApi {
 }
 
 export const API_METHODS = [
-  'listGames', 'getGame', 'setLinks', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
+  'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
   'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 

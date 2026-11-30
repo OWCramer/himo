@@ -88,7 +88,7 @@ export function setLinks(id: string, value: GameLinks): Game {
 /** Finds Nexus, GameBanana and Thunderstore pages for games Himo doesn't know, by name. Each game is
  *  asked about once (the answer, found or not, is kept), a few at a time. */
 async function matchMissing(): Promise<void> {
-  const tried = readJson<Record<string, number>>(join(paths.cache, 'matched.json'), {})
+  const tried = readJson<Record<string, number>>(join(paths.cache, 'matched-v2.json'), {})
   for (const [id, e] of entries) {
     if (tried[id] && Date.now() - tried[id]! < 30 * 86_400_000) continue
     const current = links(e, id)
@@ -99,7 +99,7 @@ async function matchMissing(): Promise<void> {
       try { Object.assign(found, await source.match!({ appId: e.steam.appId, name: e.steam.name })) } catch { /* try again next time */ }
     }
     tried[id] = Date.now()
-    writeJson(join(paths.cache, 'matched.json'), tried)
+    writeJson(join(paths.cache, 'matched-v2.json'), tried)
     if (Object.keys(found).length > 0) {
       setGameLinks(id, { ...found, ...(settings().links[id] ?? {}) })
       notify('game-changed', id)
