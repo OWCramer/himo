@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Download, Heart, Search, SearchX } from 'lucide-react'
 import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModSummary, type RemoteSource } from '@shared/types'
 import { errorText, himo } from '../lib/api'
 import { ago, count } from '../lib/format'
-import { Badge, Button, Empty, Input, Segmented, Spinner, cx } from './ui'
+import { Badge, Empty, Input, Segmented, Spinner, cx } from './ui'
 import { ModDrawer } from './ModDrawer'
 
 export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
@@ -37,7 +37,8 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
     return <Empty icon={<SearchX className="size-10" />} title="No mod sites linked">Himo didn’t find this game on Nexus Mods, GameBanana or Thunderstore. Use <b>Link sites</b> above to point it at the right pages.</Empty>
   }
 
-  const items = list.data?.pages.flatMap((p) => p.items) ?? []
+  // Lists can shift between pages (a mod updated meanwhile); show each mod once.
+  const items = [...new Map((list.data?.pages.flatMap((p) => p.items) ?? []).map((m) => [`${m.source}:${m.id}`, m])).values()]
   const unavailable = list.data?.pages[0]?.unavailable
   const isInstalled = (m: ModSummary) => installed.some((i) => i.source === m.source && i.sourceId === m.id)
 
@@ -68,11 +69,7 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
           <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4">
             {items.map((m) => <ModCard key={`${m.source}:${m.id}`} mod={m} installed={isInstalled(m)} onOpen={() => setOpen(m)} />)}
           </div>
-          {list.hasNextPage && (
-            <div className="mt-6 flex justify-center">
-              <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>Load more</Button>
-            </div>
-          )}
+          <LoadMore hasMore={!!list.hasNextPage} loading={list.isFetchingNextPage} failed={list.isFetchNextPageError} onLoad={() => void list.fetchNextPage()} pages={list.data?.pages.length ?? 0} />
         </>
       )}
       <ModDrawer game={game} mod={open} installed={open ? isInstalled(open) : false} onClose={() => setOpen(null)} />
@@ -105,5 +102,34 @@ function ModCard({ mod, installed, onOpen }: { mod: ModSummary; installed: boole
         </div>
       </div>
     </button>
+  )
+}
+
+/**
+ * Infinite scrolling: the next page loads as this nears the bottom of the window. It keeps loading
+ * while it's still in view, because a page can come back short (18+ mods filtered out of it).
+ */
+function LoadMore({ hasMore, loading, failed, onLoad, pages }: { hasMore: boolean; loading: boolean; failed: boolean; onLoad: () => void; pages: number }) {
+  const ref = useRef<HTMLDivElement>(null)
+  const [visible, setVisible] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const observer = new IntersectionObserver(([entry]) => setVisible(!!entry?.isIntersecting), {
+      root: document.getElementById('scroller'),
+      rootMargin: '0px 0px 800px 0px',
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+  useEffect(() => {
+    if (visible && hasMore && !loading && !failed) onLoad()
+  }, [visible, hasMore, loading, failed, pages, onLoad])
+  return (
+    <div ref={ref} className="flex h-20 items-center justify-center">
+      {loading ? <Spinner /> : failed ? (
+        <button className="text-sm text-accent hover:underline" onClick={onLoad}>Couldn’t load more. Try again</button>
+      ) : !hasMore && pages > 1 ? <span className="text-sm text-faint">That’s everything.</span> : null}
+    </div>
   )
 }

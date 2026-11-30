@@ -24,7 +24,7 @@ export function App() {
         {/* The window's title bar: drag here to move it (its buttons are drawn over the right end). */}
         <div className="drag absolute inset-x-0 top-0 z-10 h-10" />
         <UpdateBanner />
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div id="scroller" className="min-h-0 flex-1 overflow-y-auto">
           <Routes>
             <Route path="/" element={<LibraryPage />} />
             <Route path="/game/:id" element={<GamePage />} />

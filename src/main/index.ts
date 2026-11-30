@@ -160,6 +160,16 @@ async function screenshots(dir: string): Promise<void> {
     const image = await window!.webContents.capturePage()
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
+    if (name === 'browse') {
+      // Infinite scrolling: at the bottom, the next page should load by itself.
+      const count = 'document.querySelectorAll("main button.group").length'
+      const before = await window!.webContents.executeJavaScript(count)
+      await window!.webContents.executeJavaScript('document.getElementById("scroller").scrollTo(0, 1e7)')
+      await wait(5000)
+      const after = await window!.webContents.executeJavaScript(count)
+      writeFileSync(join(dir, 'browse-scrolled.txt'), `${before} mods, then ${after} after scrolling to the bottom\n`)
+      if (!(after > before)) log(new Error(`Infinite scrolling didn't load more mods (${before} → ${after}).`))
+    }
   }
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
   // over the page aren't part of the page's own picture.
