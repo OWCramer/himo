@@ -1,0 +1,148 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { randomUUID } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
+import { dirname, join, relative, sep } from 'node:path'
+import type { GameProfile, InstalledMod } from '@shared/types'
+import { readJson, writeJson } from '../store'
+import { planLayout, type LayoutHints } from './layout'
+
+/**
+ * A game's Himo folder, in the same Steam library (so on the same drive) as the game, which
+ * hardlinks need:
+ *
+ *     <library>/steamapps/himo/<appid>/state.json      the mods and the last deploy
+ *     <library>/steamapps/himo/<appid>/mods/<key>/     each mod's files, laid out as in the game
+ *     <library>/steamapps/himo/<appid>/backup/         game files a mod replaced
+ *     <library>/steamapps/himo/<appid>/downloads/      partial downloads
+ *
+ * Every mod is a plain folder, so it can be opened, edited or forked as it is.
+ */
+export interface DeployedFile {
+  /** Path under the game's root, as written there. */
+  path: string
+  mod: string
+  method: 'hardlink' | 'copy'
+  ino: string
+  size: number
+  mtimeMs: number
+}
+
+export interface Deployment {
+  at: string
+  /** What was deployed, to tell whether the mods have changed since. */
+  signature: string
+  files: DeployedFile[]
+  /** Game files moved to backup/ (paths under the game's root). */
+  backups: string[]
+  /** Folders deploy created in the game, removed again when empty. */
+  dirs: string[]
+}
+
+export interface GameState {
+  mods: InstalledMod[]
+  deployment: Deployment | null
+}
+
+export class GameFolder {
+  constructor(
+    readonly root: string,
+    readonly install: string,
+  ) {}
+
+  static for(library: string, appId: number, install: string): GameFolder {
+    return new GameFolder(join(library, 'steamapps', 'himo', String(appId)), install)
+  }
+
+  get stateFile(): string { return join(this.root, 'state.json') }
+  get backupDir(): string { return join(this.root, 'backup') }
+  get downloadsDir(): string { return join(this.root, 'downloads') }
+  modDir(key: string): string { return join(this.root, 'mods', key) }
+
+  load(): GameState {
+    return readJson<GameState>(this.stateFile, { mods: [], deployment: null })
+  }
+
+  save(state: GameState): void {
+    writeJson(this.stateFile, state)
+  }
+
+  /** The enabled mods, lowest priority first (later ones win). */
+  enabledInOrder(state: GameState): InstalledMod[] {
+    return state.mods.filter((m) => m.enabled).sort((a, b) => a.priority - b.priority)
+  }
+
+  signature(state: GameState): string {
+    return this.enabledInOrder(state).map((m) => `${m.key}:${m.files}:${m.installedAt}`).join('|')
+  }
+
+  /** Files of a mod's folder, relative to it with forward slashes. */
+  files(key: string): string[] {
+    const base = this.modDir(key)
+    const out: string[] = []
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) walk(path)
+        else if (entry.isFile()) out.push(relative(base, path).split(sep).join('/'))
+      }
+    }
+    if (existsSync(base)) walk(base)
+    return out
+  }
+
+  /**
+   * Moves an unpacked archive's files into a new mod folder, placed as they go in the game.
+   * Returns the new folder's key and the number of files.
+   */
+  stage(unpacked: string, profile: GameProfile, hints: LayoutHints, key = newKey()): { key: string; files: number } {
+    const { root, map } = planLayout(unpacked, this.install, profile, hints)
+    const target = this.modDir(key)
+    const temp = target + '.incoming'
+    rmSync(temp, { recursive: true, force: true })
+    let count = 0
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, entry.name)
+        if (entry.isDirectory()) { walk(path); continue }
+        if (!entry.isFile()) continue
+        const rel = relative(root, path).split(sep).join('/')
+        const to = map(rel)
+        if (!to) continue
+        const dest = join(temp, ...to.split('/'))
+        mkdirSync(dirname(dest), { recursive: true })
+        try { renameSync(path, dest) } catch { copyFileSync(path, dest) }
+        count++
+      }
+    }
+    walk(root)
+    if (count === 0) {
+      rmSync(temp, { recursive: true, force: true })
+      throw new Error('The download had no files to install.')
+    }
+    rmSync(target, { recursive: true, force: true })
+    renameSync(temp, target)
+    return { key, files: count }
+  }
+
+  /** A real copy of a mod's folder (not hardlinks: editing the fork mustn't change the original). */
+  fork(key: string): string {
+    const copy = newKey()
+    cpSync(this.modDir(key), this.modDir(copy), { recursive: true })
+    return copy
+  }
+
+  removeMod(key: string): void {
+    rmSync(this.modDir(key), { recursive: true, force: true })
+  }
+
+  size(key: string): number {
+    return this.files(key).reduce((sum, f) => sum + statSync(join(this.modDir(key), ...f.split('/'))).size, 0)
+  }
+}
+
+export function newKey(): string {
+  return randomUUID().slice(0, 8)
+}

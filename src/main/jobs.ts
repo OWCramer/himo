@@ -1,0 +1,261 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { randomUUID } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, renameSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import type { InstalledMod, Job, RemoteSource, SourceId } from '@shared/types'
+import { extract, isArchive, isLaterPart } from './archive'
+import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
+import { addMod, folderOf, toGame } from './games'
+import { newKey } from './mods/staging'
+import { runInstaller, snapshot } from './installer'
+import { gamebanana } from './sources/gamebanana'
+import { nexus } from './sources/nexus'
+import { shiori } from './sources/shiori'
+import { thunderstore } from './sources/thunderstore'
+import { NeedsBrowser, type Download, type ModSource, type ResolvedInstall } from './sources/types'
+
+export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, shiori }
+
+interface Running { job: Job; abort: AbortController }
+
+const running = new Map<string, Running>()
+/** Jobs waiting for the user to click something in the browser, by what they're waiting for. */
+const waiting = new Map<string, { id: string; resume: (extra: Record<string, string>) => void }>()
+
+let publish: (jobs: Job[]) => void = () => {}
+let openUrl: (url: string) => void = () => {}
+export function onJobs(fn: (jobs: Job[]) => void, open: (url: string) => void): void { publish = fn; openUrl = open }
+
+export function jobs(): Job[] {
+  return [...running.values()].map((r) => r.job).sort((a, b) => b.startedAt.localeCompare(a.startedAt))
+}
+
+let lastPublish = 0
+function update(job: Job, patch: Partial<Job>, force = true): void {
+  Object.assign(job, patch)
+  // Downloads report often; the window needs ten updates a second at most.
+  const now = Date.now()
+  if (!force && now - lastPublish < 100) return
+  lastPublish = now
+  publish(jobs())
+}
+
+export function cancel(id: string): void {
+  const r = running.get(id)
+  if (!r) return
+  r.abort.abort()
+  for (const [key, w] of waiting) if (w.id === id) waiting.delete(key)
+  update(r.job, { status: 'cancelled' })
+}
+
+/** Finished jobs stay listed for a while so the user sees what happened. */
+function finish(r: Running, patch: Partial<Job>): void {
+  update(r.job, patch)
+  setTimeout(() => { running.delete(r.job.id); publish(jobs()) }, patch.status === 'done' ? 8000 : 60_000)
+}
+
+/** Starts installing a mod from a source. Returns the job's id at once. */
+export function installMod(gameId: string, source: RemoteSource, modId: string, fileId?: string, extra: Record<string, string> = {}, dependency = false): string {
+  return trackedInstall(gameId, source, modId, fileId, extra, dependency).id
+}
+
+/** Like installMod, with a promise that settles when the job ends (true when it installed). */
+export function trackedInstall(gameId: string, source: RemoteSource, modId: string, fileId?: string, extra: Record<string, string> = {}, dependency = false): { id: string; done: Promise<boolean> } {
+  const r = start(gameId, `Installing ${modId}`)
+  const done = (async () => {
+    try {
+      await installInner(r, gameId, source, modId, fileId, extra, dependency)
+      finish(r, { status: 'done' })
+      return true
+    } catch (e) {
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      return false
+    }
+  })()
+  return { id: r.job.id, done }
+}
+
+function start(gameId: string, title: string): Running {
+  const job: Job = { id: randomUUID(), gameId, title, status: 'queued', written: 0, total: 0, startedAt: new Date().toISOString() }
+  const r = { job, abort: new AbortController() }
+  running.set(job.id, r)
+  publish(jobs())
+  return r
+}
+
+async function installInner(r: Running, gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, extra: Record<string, string>, dependency: boolean): Promise<void> {
+  const game = toGame(gameId)
+  const adapter = SOURCES[source]
+  let resolved: ResolvedInstall
+  try {
+    resolved = await adapter.resolve(game, modId, fileId, extra)
+  } catch (e) {
+    if (!(e instanceof NeedsBrowser)) throw e
+    openUrl(e.url)
+    if (!e.waitKey) throw new Error(e.message)
+    update(r.job, { status: 'waiting', message: e.message })
+    const more = await new Promise<Record<string, string>>((resume, fail) => {
+      waiting.set(e.waitKey, { id: r.job.id, resume })
+      r.abort.signal.addEventListener('abort', () => fail(new Error('Cancelled')))
+    })
+    update(r.job, { status: 'queued', message: undefined })
+    resolved = await adapter.resolve(game, modId, fileId, { ...extra, ...more })
+  }
+  update(r.job, { title: resolved.name })
+
+  // Thunderstore dependencies first, unless a version of each is already installed.
+  for (const dep of resolved.dependencies ?? []) {
+    const have = folderOf(gameId).load().mods.some((m) => m.source === source && m.sourceId.toLowerCase() === dep.modId.toLowerCase())
+    if (have) continue
+    await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, {}, true)
+    update(r.job, { title: resolved.name })
+  }
+
+  const existing = folderOf(gameId).load().mods.find((m) => m.source === source && m.sourceId === resolved.sourceId)
+  await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency)
+}
+
+/** Downloads `resolved`'s files, unpacks them and adds the mod. */
+async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[]): Promise<void> {
+  const folder = folderOf(gameId)
+  const game = toGame(gameId)
+  const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
+  const parts = join(work, 'parts')
+  const unpacked = join(work, 'unpacked')
+  mkdirSync(parts, { recursive: true })
+  mkdirSync(unpacked, { recursive: true })
+  try {
+    const got: string[] = []
+    if (localFiles) {
+      for (const f of localFiles) { const to = join(parts, basename(f)); copyFileSync(f, to); got.push(to) }
+    } else {
+      const totals = resolved.downloads.map((d) => d.size ?? 0)
+      for (const [n, d] of resolved.downloads.entries()) {
+        const before = totals.slice(0, n).reduce((a, b) => a + b, 0)
+        const all = totals.reduce((a, b) => a + b, 0)
+        const partial = join(folder.downloadsDir, `${source}-${resolved.sourceId}-${resolved.fileId ?? 'x'}-${n}.part`.replace(/[^\w.-]/g, '_'))
+        const result = await fetchWithMirrors(d, partial, (w, t) => update(r.job, { status: 'downloading', written: before + w, total: all || t }, false), r.abort.signal)
+        update(r.job, { status: 'downloading', message: 'Checking the download' })
+        if (d.sha256 && (await hashFile(result.file, 'sha256')) !== d.sha256.toLowerCase()) { unlinkSync(result.file); throw new Error(`${result.name} didn't match its checksum, so it wasn't installed.`) }
+        if (d.md5 && (await hashFile(result.file, 'md5')) !== d.md5.toLowerCase()) { unlinkSync(result.file); throw new Error(`${result.name} didn't match its checksum, so it wasn't installed.`) }
+        const named = join(parts, safeFileName(d.name) ?? result.name)
+        renameSync(result.file, named)
+        got.push(named)
+      }
+    }
+
+    update(r.job, { status: 'extracting', message: undefined, written: 0, total: 1 })
+    const key = newKey()
+    let files: number
+
+    if (resolved.installer && process.platform === 'win32') {
+      files = await runWindowsInstaller(r, gameId, got, key)
+    } else {
+      for (const path of got.filter((p) => !isLaterPart(basename(p)))) {
+        if (isArchive(basename(path))) await extract(path, unpacked, (f) => update(r.job, { written: f, total: 1 }, false), r.abort.signal)
+        else renameSync(path, join(unpacked, basename(path))) // A loose .esp, .pak, .dll or .rpa.
+      }
+      update(r.job, { status: 'installing' })
+      files = folder.stage(unpacked, game.profile, { source, packageName: resolved.hints.packageName, into: resolved.hints.into, strip: resolved.hints.strip }, key).files
+    }
+
+    const mod: InstalledMod = {
+      key,
+      source,
+      sourceId: resolved.sourceId,
+      fileId: resolved.fileId,
+      name: resolved.name,
+      version: resolved.version,
+      author: resolved.author,
+      url: resolved.url,
+      enabled: true,
+      priority: 0,
+      installedAt: new Date().toISOString(),
+      files,
+      dependency: dependency || undefined,
+    }
+    update(r.job, { status: 'installing', message: 'Deploying' })
+    await addMod(gameId, mod, replacing)
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+async function fetchWithMirrors(d: Download, partial: string, progress: (w: number, t: number) => void, signal: AbortSignal) {
+  let last: Error = new DownloadError("This file can't be downloaded here.")
+  for (const s of [{ host: d.host, url: d.url }, ...(d.mirrors ?? [])]) {
+    const host = resolveHost(s.host, s.url)
+    if (host === 'page') continue
+    try {
+      return await download(host, s.url, partial, progress, signal, d.headers)
+    } catch (e) {
+      if (signal.aborted) throw e
+      last = e as Error
+      if (existsSync(partial)) unlinkSync(partial) // A mirror is a different file; don't resume into it.
+    }
+  }
+  throw last
+}
+
+/**
+ * Shiori's Windows patch installers write into the game themselves. Himo snapshots the folder,
+ * runs the installer, and moves every file it added into the new mod's folder, so the patch is
+ * managed (and removed) like any other. Files it changed in place can only be put back by
+ * Steam's Verify Integrity.
+ */
+async function runWindowsInstaller(r: Running, gameId: string, got: string[], key: string): Promise<number> {
+  const folder = folderOf(gameId)
+  const exe = got.find((p) => p.toLowerCase().endsWith('.exe'))
+  if (!exe) throw new Error('The installer is missing from the download.')
+  update(r.job, { status: 'installing', message: `Running ${basename(exe)}` })
+  const before = snapshot(folder.install)
+  await runInstaller(exe, folder.install, r.abort.signal)
+  const after = snapshot(folder.install)
+  const added = [...after.keys()].filter((k) => !before.has(k))
+  if (added.length === 0) throw new Error(`${basename(exe)} finished without adding files to the game.`)
+  const target = folder.modDir(key)
+  for (const rel of added) {
+    const dest = join(target, ...rel.split('/'))
+    mkdirSync(join(dest, '..'), { recursive: true })
+    renameSync(join(folder.install, ...rel.split('/')), dest)
+  }
+  return added.length
+}
+
+/** Installs files the user picked (an archive, or a mod's loose files). */
+export function installFiles(gameId: string, files: string[]): string {
+  const name = basename(files[0]!).replace(/\.(zip|7z|rar)(\.\d+)?$/i, '')
+  const r = start(gameId, name)
+  void (async () => {
+    try {
+      const size = files.reduce((s, f) => s + statSync(f).size, 0)
+      update(r.job, { total: size })
+      await stageDownloads(r, gameId, 'local', { sourceId: name, name, downloads: [], hints: {} }, undefined, undefined, files)
+      finish(r, { status: 'done' })
+    } catch (e) {
+      finish(r, { status: 'failed', error: (e as Error).message })
+    }
+  })()
+  return r.job.id
+}
+
+/** An nxm:// link from Nexus's "Mod Manager Download" button: resumes the job waiting for it,
+ *  or starts one (the user began on the website). */
+export function handleNxm(link: { domain: string; modId: string; fileId: string; key?: string; expires?: string }, gameFor: (domain: string) => string | undefined): string | null {
+  const extra: Record<string, string> = {}
+  if (link.key) extra.key = link.key
+  if (link.expires) extra.expires = link.expires
+  const waitKey = `nexus:${link.domain}:${link.modId}:${link.fileId}`
+  const w = waiting.get(waitKey)
+  if (w) { waiting.delete(waitKey); w.resume(extra); return w.id }
+  const gameId = gameFor(link.domain)
+  if (!gameId) return null
+  return installMod(gameId, 'nexus', link.modId, link.fileId, extra)
+}
+
+export function cleanWork(root: string): void {
+  try { for (const n of readdirSync(root)) if (n.startsWith('.work-')) rmSync(join(root, n), { recursive: true, force: true }) } catch { /* no folder yet */ }
+}

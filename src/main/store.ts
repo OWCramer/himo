@@ -1,0 +1,74 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { GameLinks, Settings } from '@shared/types'
+
+/** The app's data folder (set from Electron's userData at start). */
+export const paths = {
+  data: '',
+  get settings() { return join(this.data, 'settings.json') },
+  get secrets() { return join(this.data, 'secrets.json') },
+  get cache() { return join(this.data, 'cache') },
+  get log() { return join(this.data, 'error.log') },
+}
+
+export function readJson<T>(file: string, fallback: T): T {
+  try { return JSON.parse(readFileSync(file, 'utf8')) as T } catch { return fallback }
+}
+
+/** Writes through a temporary file, so a crash never leaves half a file. */
+export function writeJson(file: string, value: unknown): void {
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file + '.tmp', JSON.stringify(value, null, 2))
+  renameSync(file + '.tmp', file)
+}
+
+const DEFAULTS: Settings = { theme: 'system', showAdult: false, autoDeploy: true, handleNxm: true, links: {} }
+
+let current: Settings | null = null
+
+export function settings(): Settings {
+  current ??= { ...DEFAULTS, ...readJson<Partial<Settings>>(paths.settings, {}) }
+  return current
+}
+
+export function updateSettings(patch: Partial<Settings>): Settings {
+  current = { ...settings(), ...patch }
+  writeJson(paths.settings, current)
+  return current
+}
+
+export function setGameLinks(gameId: string, links: GameLinks): void {
+  updateSettings({ links: { ...settings().links, [gameId]: links } })
+}
+
+/** Encrypts and decrypts with the OS's keychain (DPAPI, Keychain, libsecret). Set from main. */
+export interface Cipher {
+  available(): boolean
+  encrypt(text: string): string
+  decrypt(data: string): string
+}
+
+let cipher: Cipher | null = null
+export function useCipher(c: Cipher): void { cipher = c }
+
+/** API keys and the account session. Never synced and never sent anywhere but their own site. */
+export const secrets = {
+  get(name: string): string | undefined {
+    const stored = readJson<Record<string, string>>(paths.secrets, {})[name]
+    if (stored === undefined) return undefined
+    try { return cipher?.available() ? cipher.decrypt(stored) : undefined } catch { return undefined }
+  },
+  set(name: string, value: string | null): void {
+    const all = readJson<Record<string, string>>(paths.secrets, {})
+    if (value === null) delete all[name]
+    else {
+      if (!cipher?.available()) throw new Error("This computer has no keychain Himo can use, so it can't keep keys safely.")
+      all[name] = cipher.encrypt(value)
+    }
+    writeJson(paths.secrets, all)
+  },
+}

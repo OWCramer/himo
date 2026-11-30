@@ -1,0 +1,109 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useInfiniteQuery } from '@tanstack/react-query'
+import { Download, Heart, Search, SearchX } from 'lucide-react'
+import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModSummary, type RemoteSource } from '@shared/types'
+import { errorText, himo } from '../lib/api'
+import { ago, count } from '../lib/format'
+import { Badge, Button, Empty, Input, Segmented, Spinner, cx } from './ui'
+import { ModDrawer } from './ModDrawer'
+
+export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
+  const sources = useMemo(() => {
+    const all: RemoteSource[] = []
+    if (game.links.shiori) all.push('shiori')
+    if (game.links.thunderstore) all.push('thunderstore')
+    if (game.links.nexus) all.push('nexus')
+    if (game.links.gamebanana) all.push('gamebanana')
+    return all
+  }, [game.links])
+  const [source, setSource] = useState<RemoteSource | undefined>(sources[0])
+  const [query, setQuery] = useState('')
+  const [debounced, setDebounced] = useState('')
+  const [sort, setSort] = useState<NonNullable<BrowseQuery['sort']>>('popular')
+  const [open, setOpen] = useState<ModSummary | null>(null)
+
+  useEffect(() => { if (!source || !sources.includes(source)) setSource(sources[0]) }, [sources, source])
+  useEffect(() => { const t = setTimeout(() => setDebounced(query), 350); return () => clearTimeout(t) }, [query])
+
+  const list = useInfiniteQuery({
+    queryKey: ['browse', game.id, source, debounced, sort],
+    enabled: !!source,
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => himo.browse(game.id, source!, { query: debounced, sort, page: pageParam }),
+    getNextPageParam: (last, pages) => (last.hasMore ? pages.length : undefined),
+  })
+
+  if (sources.length === 0) {
+    return <Empty icon={<SearchX className="size-10" />} title="No mod sites linked">Himo didn’t find this game on Nexus Mods, GameBanana or Thunderstore. Use <b>Link sites</b> above to point it at the right pages.</Empty>
+  }
+
+  const items = list.data?.pages.flatMap((p) => p.items) ?? []
+  const unavailable = list.data?.pages[0]?.unavailable
+  const isInstalled = (m: ModSummary) => installed.some((i) => i.source === m.source && i.sourceId === m.id)
+
+  return (
+    <div>
+      <div className="mb-5 flex flex-wrap items-center gap-3">
+        <Segmented value={source ?? sources[0]!} onChange={setSource} options={sources.map((s) => ({ value: s, label: SOURCE_NAMES[s] }))} />
+        <Input icon={<Search className="size-4" />} placeholder={`Search ${SOURCE_NAMES[source ?? sources[0]!]}`} value={query} onChange={(e) => setQuery(e.target.value)} className="w-72" />
+        {source !== 'shiori' && (
+          <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="h-9 rounded-lg border border-line bg-surface px-2 text-sm outline-none">
+            <option value="popular">Most downloaded</option>
+            <option value="updated">Recently updated</option>
+            <option value="new">Newest</option>
+          </select>
+        )}
+      </div>
+
+      {list.isLoading ? (
+        <div className="flex justify-center py-20"><Spinner /></div>
+      ) : list.error ? (
+        <Empty title="Couldn’t load mods">{errorText(list.error)}</Empty>
+      ) : unavailable ? (
+        <Empty title="Nothing here">{unavailable}</Empty>
+      ) : items.length === 0 ? (
+        <Empty title="No mods found">{debounced ? 'Try other words.' : 'This site has no mods for the game yet.'}</Empty>
+      ) : (
+        <>
+          <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4">
+            {items.map((m) => <ModCard key={`${m.source}:${m.id}`} mod={m} installed={isInstalled(m)} onOpen={() => setOpen(m)} />)}
+          </div>
+          {list.hasNextPage && (
+            <div className="mt-6 flex justify-center">
+              <Button busy={list.isFetchingNextPage} onClick={() => void list.fetchNextPage()}>Load more</Button>
+            </div>
+          )}
+        </>
+      )}
+      <ModDrawer game={game} mod={open} installed={open ? isInstalled(open) : false} onClose={() => setOpen(null)} />
+    </div>
+  )
+}
+
+function ModCard({ mod, installed, onOpen }: { mod: ModSummary; installed: boolean; onOpen: () => void }) {
+  return (
+    <button onClick={onOpen} className="group flex flex-col overflow-hidden rounded-xl border border-line bg-surface text-left shadow-sm transition-all hover:-translate-y-0.5 hover:shadow-md">
+      <div className={cx('relative aspect-video w-full overflow-hidden bg-surface-2', mod.source === 'thunderstore' && 'flex items-center justify-center')}>
+        {mod.thumbnail
+          ? <img src={mod.thumbnail} alt="" loading="lazy" className={cx(mod.source === 'thunderstore' ? 'size-24 rounded-lg' : 'size-full object-cover')} />
+          : <div className="flex size-full items-center justify-center p-4 text-center text-sm font-semibold text-faint">{mod.name}</div>}
+        <div className="absolute top-2 right-2 flex gap-1">
+          {mod.adult && <Badge tone="warn">18+</Badge>}
+          {installed && <Badge tone="ok">Installed</Badge>}
+        </div>
+      </div>
+      <div className="flex flex-1 flex-col gap-1 p-3">
+        <div className="line-clamp-1 font-semibold">{mod.name}</div>
+        <div className="line-clamp-2 min-h-[2.5em] text-xs text-muted">{mod.summary}</div>
+        <div className="mt-auto flex items-center gap-3 pt-2 text-xs text-faint">
+          <span className="truncate">{mod.author}</span>
+          <span className="ml-auto flex shrink-0 items-center gap-3">
+            {mod.downloads !== undefined && <span className="flex items-center gap-1"><Download className="size-3" />{count(mod.downloads)}</span>}
+            {mod.likes !== undefined && <span className="flex items-center gap-1"><Heart className="size-3" />{count(mod.likes)}</span>}
+            {mod.updated && <span>{ago(mod.updated)}</span>}
+          </span>
+        </div>
+      </div>
+    </button>
+  )
+}

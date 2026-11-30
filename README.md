@@ -1,0 +1,69 @@
+# Himo 紐
+
+One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses and installs mods from **Nexus Mods**, **GameBanana**, **Thunderstore** and the **[Shiori patch list](https://github.com/OWCramer/shiori-patches)**, keeps them beside each game, and links them into its folder, so turning a mod off or removing it puts the game’s own files back.
+
+*Himo* (紐) is the ribbon sewn into a book to keep your place: the sibling of a *shiori* (栞), the bookmark. Himo is where Shiori Patches is headed.
+
+## What it does
+
+- **Finds your games.** Every Steam library on the computer. On macOS, also the Windows games in CrossOver and Whisky bottles; on Linux, Flatpak Steam and Proton games.
+- **Matches them to mod sites.** A curated list for well-known games ([`data/games.json`](data/games.json)), then by Steam name. **Link sites** fixes a wrong match.
+- **Browses and installs.** Search, sort, descriptions, screenshots and file choice for each site, in one place.
+  - **Nexus Mods:** browsing needs no account. Downloading needs your [personal API key](https://next.nexusmods.com/settings/api-keys) in Settings. Premium accounts download straight away; free accounts click *Slow download* on the page Himo opens, and the `nxm://` link brings the download back. The site’s *Mod Manager Download* buttons work too.
+  - **GameBanana:** no key needed, and each file is checked against GameBanana’s MD5.
+  - **Thunderstore:** installs each package’s dependencies first (BepInEx included), laid out the way r2modman does.
+  - **Shiori:** your VN patches, with plain links, Google Drive, MEGA, Dropbox and WeTransfer; SHA-256 checked. Shiori’s Windows patch installers run on Windows.
+- **Stages, then deploys with hardlinks.** Each mod is a plain folder beside the game (the same drive, which hardlinks need). Deploying links the enabled mods’ files into the game; game files they replace are moved to a backup first. Drives that can’t hardlink (FAT, exFAT) get copies.
+- **Settles conflicts by order.** Drag mods up and down; the higher one wins a file both have. Each mod shows what it overrides.
+- **Notices Steam.** If an update or Verify Files replaces a mod’s file, the game’s page says so and Deploy puts it back. Purge returns the game to Steam’s files.
+- **Forks.** Make an editable copy of any mod, turned on in place of the original; the start of the [AI Modder](ROADMAP.md).
+- **Accounts.** Sign in with Steam, GitHub or Google to keep each game’s setup (which mods, from where, on or off, in what order) and your settings. On another PC, *Restore* installs the same mods. Mod files and API keys never leave the PC.
+- **Updates itself** from GitHub releases: the Windows installer and the Linux AppImage in place. The macOS build isn’t signed yet, so it opens the release page instead.
+
+## Installing
+
+From the [latest release](https://github.com/OWCramer/himo/releases/latest):
+
+| | |
+|---|---|
+| Windows | `Himo-Setup-<version>-x64.exe` (or `-arm64`). Per user, no admin prompt. Not code-signed yet: SmartScreen may ask (**More info → Run anyway**). |
+| macOS | `Himo-<version>-mac.dmg` (Apple silicon and Intel). Not notarized yet: the first time, right-click Himo → **Open**. |
+| Linux | `Himo-<version>-x86_64.AppImage` (or `arm64`): `chmod +x` it and run it. It updates itself. Or the `.deb`. |
+
+So that the browser hands `nxm://` and `himo://` links to the AppImage, let it integrate with the desktop (AppImageLauncher or `--appimage-extract-and-run` once), or use the `.deb`, which registers them.
+
+## Building
+
+Node 24 or newer.
+
+```bash
+npm install
+npm run dev          # the app with hot reload
+npm test             # unit tests (HIMO_LIVE=1 npm test also calls the real mod sites)
+npm run typecheck
+npm run dist         # installers for this OS into dist/
+```
+
+`node scripts/fake-steam.mjs <folder>` makes a fake Steam library. Run Himo with `HIMO_STEAM_ROOT=<folder>` to use it, and `HIMO_SCREENSHOTS=<dir>` to screenshot each page and quit: CI does this on all three systems on every push.
+
+Accounts need a Supabase project; see [docs/accounts.md](docs/accounts.md). Without one, Himo builds and works without accounts.
+
+## How it’s put together
+
+```
+src/main/        Electron main process: everything that touches disk or network
+  steam/         Steam libraries and app manifests (KeyValues), bottles, Proton
+  sources/       Nexus Mods (GraphQL + REST), GameBanana (apiv11), Thunderstore, Shiori
+  download/      Resumable downloads; Google Drive, MEGA (decrypted, MAC-checked), WeTransfer
+  mods/          layout.ts (where an archive's files go), staging.ts, deploy.ts (hardlinks)
+  account.ts     Supabase sign-in and sync     updates.ts   electron-updater
+src/preload/     The typed bridge (HimoApi in src/shared/types.ts)
+src/renderer/    React + Tailwind UI
+supabase/        Database (row-level security) and the Steam sign-in edge function
+```
+
+Each game’s Himo folder sits in its Steam library: `steamapps/himo/<appid>/` holds `state.json`, `mods/<key>/`, `backup/` and `downloads/`.
+
+## Licence
+
+MPL-2.0, like Shiori.

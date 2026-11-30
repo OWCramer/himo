@@ -1,0 +1,247 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, shell } from 'electron'
+import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
+import * as account from './account'
+import * as gamesApi from './games'
+import { cancel, cleanWork, handleNxm, installFiles, installMod, jobs, onJobs, SOURCES } from './jobs'
+import { nexusKey, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
+import { paths, settings, updateSettings, useCipher } from './store'
+import * as updates from './updates'
+
+// The smoke test keeps its settings and cache apart from the user's.
+if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
+paths.data = app.getPath('userData')
+mkdirSync(paths.data, { recursive: true })
+
+function log(error: unknown): void {
+  try { appendFileSync(paths.log, `${new Date().toISOString()}\n${error instanceof Error ? error.stack : String(error)}\n\n`) } catch { /* nowhere to write */ }
+}
+process.on('uncaughtException', log)
+process.on('unhandledRejection', log)
+
+// One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
+if (!app.requestSingleInstanceLock()) app.quit()
+
+protocol.registerSchemesAsPrivileged([{ scheme: 'himo-art', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+
+let window: BrowserWindow | null = null
+const pendingLinks: string[] = []
+
+function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): void {
+  window?.webContents.send(`event:${event}`, payload)
+}
+
+function openUrl(url: string): void {
+  // Web pages, and steam:// to start a game. Nothing else leaves the app.
+  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$)/i.test(url)) void shell.openExternal(url)
+}
+
+function registerProtocols(): void {
+  const register = (scheme: string): void => {
+    if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(scheme, process.execPath, [resolve(process.argv[1])])
+    else app.setAsDefaultProtocolClient(scheme)
+  }
+  register('himo')
+  // Nexus sends its "Mod Manager Download" links to one app; the user can hand them back.
+  if (settings().handleNxm !== false) register('nxm')
+}
+
+async function handleLink(url: string): Promise<void> {
+  if (!window) { pendingLinks.push(url); return }
+  if (window.isMinimized()) window.restore()
+  window.focus()
+  if (url.startsWith('nxm:')) {
+    const link = parseNxm(url)
+    if (!link) return send('toast', { kind: 'error', message: 'That Nexus Mods link wasn’t one Himo understands.' })
+    const started = handleNxm(link, (domain) => gamesApi.games().find((g) => g.links.nexus === domain)?.id)
+    if (!started) send('toast', { kind: 'error', message: `None of your installed games is linked to Nexus Mods’ “${link.domain}”.` })
+    else send('navigate', '/downloads')
+  } else if (url.startsWith('himo://auth/')) {
+    await account.handleAuthCallback(url)
+    send('navigate', '/account')
+  }
+}
+
+function linkFrom(argv: string[]): string | undefined {
+  return argv.find((a) => /^(nxm|himo):\/\//i.test(a))
+}
+
+app.on('second-instance', (_event, argv) => {
+  const link = linkFrom(argv)
+  if (link) void handleLink(link)
+  else if (window) { if (window.isMinimized()) window.restore(); window.focus() }
+})
+app.on('open-url', (event, url) => { event.preventDefault(); void handleLink(url) })
+
+/** Steam's own artwork for a game: its local cache first, then Steam's CDN. */
+function artHandler(request: Request): Promise<Response> | Response {
+  const url = new URL(request.url)
+  const kind = url.hostname // capsule | header | hero
+  const appId = url.pathname.replace(/\//g, '')
+  if (!/^\d+$/.test(appId)) return new Response(null, { status: 404 })
+  const file = { capsule: 'library_600x900.jpg', header: 'header.jpg', hero: 'library_hero.jpg' }[kind] ?? 'header.jpg'
+  for (const g of gamesApi.games().filter((x) => String(x.appId) === appId)) {
+    const steamRoot = gamesApi.steamGame(g.id).steamRoot
+    for (const candidate of [join(steamRoot, 'appcache', 'librarycache', appId, file), join(steamRoot, 'appcache', 'librarycache', `${appId}_${file}`)]) {
+      if (existsSync(candidate)) return net.fetch(`file://${candidate}`)
+    }
+  }
+  return net.fetch(`https://shared.steamstatic.com/store_item_assets/steam/apps/${appId}/${file}`)
+}
+
+function createWindow(): void {
+  window = new BrowserWindow({
+    width: 1280,
+    height: 820,
+    minWidth: 900,
+    minHeight: 600,
+    show: false,
+    title: 'Himo',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16131a' : '#faf8f5',
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    autoHideMenuBar: true,
+    icon: join(__dirname, '../../resources/icon.png'),
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  })
+  window.on('ready-to-show', () => window?.show())
+  // Links in mod descriptions open in the user's browser, never inside Himo.
+  window.webContents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' } })
+  window.webContents.on('will-navigate', (event, url) => {
+    if (!url.startsWith(process.env.ELECTRON_RENDERER_URL ?? 'file://')) { event.preventDefault(); openUrl(url) }
+  })
+  if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void window.loadFile(join(__dirname, '../renderer/index.html'))
+  window.webContents.once('did-finish-load', () => {
+    for (const link of pendingLinks.splice(0)) void handleLink(link)
+    if (process.env.HIMO_SCREENSHOTS) void screenshots(process.env.HIMO_SCREENSHOTS)
+  })
+  window.on('closed', () => { window = null })
+}
+
+/** The smoke test: opens each page, saves a picture of it, and quits (with code 1 if the app logged an error). */
+async function screenshots(dir: string): Promise<void> {
+  mkdirSync(dir, { recursive: true })
+  const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  await wait(3000)
+  const list = gamesApi.games()
+  const modded = list.find((g) => g.mods > 0) ?? list[0]
+  const browse = list.find((g) => g.links.thunderstore) ?? list[0]
+  const pages: Array<[string, string]> = [['library', '/']]
+  if (modded) pages.push(['game', `/game/${encodeURIComponent(modded.id)}`])
+  if (browse) pages.push(['browse', `/game/${encodeURIComponent(browse.id)}?tab=browse`])
+  pages.push(['downloads', '/downloads'], ['settings', '/settings'])
+  for (const [name, route] of pages) {
+    await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
+    await wait(name === 'browse' ? 6000 : 2500)
+    const image = await window!.webContents.capturePage()
+    const { writeFileSync } = await import('node:fs')
+    writeFileSync(join(dir, `${name}.png`), image.toPNG())
+  }
+  app.exit(existsSync(paths.log) ? 1 : 0)
+}
+
+const api: HimoApi = {
+  listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
+  getGame: async (id) => gamesApi.detail(id),
+  setLinks: async (id, links) => gamesApi.setLinks(id, links),
+  browse: async (id, source, query) => SOURCES[source].browse(gamesApi.toGame(id), query),
+  modDetail: async (id, source, modId) => SOURCES[source].detail(gamesApi.toGame(id), modId),
+  install: async (id, source, modId, fileId) => installMod(id, source, modId, fileId),
+  installFromFile: async (id) => {
+    const result = await dialog.showOpenDialog(window!, {
+      title: 'Install a mod from a file',
+      properties: ['openFile', 'multiSelections'],
+      filters: [{ name: 'Mods', extensions: ['zip', '7z', 'rar', 'esp', 'esm', 'esl', 'pak', 'dll', 'rpa', 'xp3', '*'] }],
+    })
+    return result.canceled || result.filePaths.length === 0 ? null : installFiles(id, result.filePaths)
+  },
+  setEnabled: (id, key, enabled) => gamesApi.setEnabled(id, key, enabled),
+  reorder: (id, keys) => gamesApi.reorder(id, keys),
+  uninstall: (id, key) => gamesApi.uninstall(id, key),
+  deploy: (id) => gamesApi.deployGame(id),
+  purge: (id) => gamesApi.purgeGame(id),
+  forkMod: (id, key) => gamesApi.forkMod(id, key),
+  openFolder: async (id, which, key) => {
+    const folder = gamesApi.folderOf(id)
+    const path = which === 'game' ? folder.install : which === 'mod' && key ? folder.modDir(key) : folder.root
+    mkdirSync(path, { recursive: true })
+    await shell.openPath(path)
+  },
+  openUrl: async (url) => openUrl(url),
+  jobs: async () => jobs(),
+  cancelJob: async (id) => cancel(id),
+  getSettings: async () => settings(),
+  setSettings: async (patch) => {
+    const next = updateSettings(patch)
+    if ('theme' in patch) nativeTheme.themeSource = next.theme
+    if ('handleNxm' in patch) {
+      if (next.handleNxm) registerProtocols()
+      else app.removeAsDefaultProtocolClient('nxm')
+    }
+    account.scheduleSync()
+    return next
+  },
+  nexusStatus: () => nexusStatus(),
+  setNexusKey: async (key) => {
+    nexusKey.set(key?.trim() || null)
+    return nexusStatus()
+  },
+  account: async () => account.accountState(),
+  signIn: (provider) => account.signIn(provider),
+  signOut: () => account.signOut(),
+  syncNow: () => account.syncNow(),
+  restorePlan: () => account.restorePlan(),
+  restore: (appIds) => account.restore(appIds),
+  version: async () => app.getVersion(),
+  checkForUpdates: () => updates.check(),
+  installUpdate: async () => updates.installNow(),
+}
+
+for (const method of API_METHODS) {
+  ipcMain.handle(method, async (_event, ...args: unknown[]) => {
+    try {
+      return await (api[method] as (...a: unknown[]) => Promise<unknown>)(...args)
+    } catch (e) {
+      log(e)
+      // Only the message crosses to the window; Electron prefixes it otherwise.
+      throw new Error((e as Error).message)
+    }
+  })
+}
+
+void app.whenReady().then(async () => {
+  useCipher({
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
+    decrypt: (data) => safeStorage.decryptString(Buffer.from(data, 'base64')),
+  })
+  setNexusAppVersion(app.getVersion())
+  nativeTheme.themeSource = settings().theme
+  protocol.handle('himo-art', artHandler)
+  registerProtocols()
+  onJobs((list) => send('jobs', list), openUrl)
+  gamesApi.onGamesChanged((event, id) => {
+    if (event === 'game-changed' && id) { send('game-changed', id); account.scheduleSync() }
+    else send('games-changed', undefined)
+  })
+  account.initAccount((s) => send('account', s), openUrl)
+  updates.initUpdates((s) => send('update', s))
+  createWindow()
+  const first = linkFrom(process.argv)
+  if (first) pendingLinks.push(first)
+  await gamesApi.scan().catch(log)
+  for (const g of gamesApi.games()) cleanWork(gamesApi.folderOf(g.id).root)
+})
+
+app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+app.on('activate', () => { if (!window) createWindow() })

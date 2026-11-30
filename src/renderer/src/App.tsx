@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useState } from 'react'
+import { NavLink, Route, Routes, useNavigate } from 'react-router'
+import { CircleUserRound, Download, Library, Settings as SettingsIcon, Sparkles, X } from 'lucide-react'
+import type { HimoEvents, UpdateState } from '@shared/types'
+import { himo, useAccount, useGames, useHimoEvent, useJobs, useLiveUpdates } from './lib/api'
+import { GameArt } from './components/GameArt'
+import { Button, cx, IconButton, Ribbon } from './components/ui'
+import { LibraryPage } from './pages/Library'
+import { GamePage } from './pages/Game'
+import { DownloadsPage } from './pages/Downloads'
+import { AccountPage } from './pages/Account'
+import { SettingsPage } from './pages/Settings'
+
+const mac = himo.platform === 'darwin'
+
+export function App() {
+  useLiveUpdates()
+  const navigate = useNavigate()
+  useHimoEvent('navigate', useCallback((to: string) => navigate(to), [navigate]))
+  return (
+    <div className="flex h-full">
+      <Sidebar />
+      <main className="relative flex min-w-0 flex-1 flex-col">
+        {mac && <div className="drag absolute inset-x-0 top-0 z-10 h-7" />}
+        <UpdateBanner />
+        <div className="min-h-0 flex-1 overflow-y-auto">
+          <Routes>
+            <Route path="/" element={<LibraryPage />} />
+            <Route path="/game/:id" element={<GamePage />} />
+            <Route path="/downloads" element={<DownloadsPage />} />
+            <Route path="/account" element={<AccountPage />} />
+            <Route path="/settings" element={<SettingsPage />} />
+          </Routes>
+        </div>
+      </main>
+      <Toasts />
+    </div>
+  )
+}
+
+function Sidebar() {
+  const { data: games } = useGames()
+  const { data: jobs } = useJobs()
+  const { data: account } = useAccount()
+  const active = jobs?.filter((j) => !['done', 'failed', 'cancelled'].includes(j.status)).length ?? 0
+  const modded = (games ?? []).filter((g) => g.mods > 0)
+  const item = ({ isActive }: { isActive: boolean }) =>
+    cx('flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')
+  return (
+    <aside className={cx('flex w-60 shrink-0 flex-col border-r border-line bg-surface-2/60', mac ? 'pt-10' : 'pt-4')}>
+      <div className={cx('flex items-center gap-2 px-5 pb-4', mac && 'drag')}>
+        <Ribbon className="size-6 text-accent" />
+        <span className="text-lg font-bold tracking-tight">Himo</span>
+        <span className="text-sm text-faint">紐</span>
+      </div>
+      <nav className="flex flex-col gap-0.5 px-3">
+        <NavLink to="/" end className={item}><Library className="size-4" /> Library</NavLink>
+        <NavLink to="/downloads" className={item}>
+          <Download className="size-4" /> Downloads
+          {active > 0 && <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white">{active}</span>}
+        </NavLink>
+        {account?.configured && (
+          <NavLink to="/account" className={item}>
+            {account.user?.avatar ? <img src={account.user.avatar} alt="" className="size-4 rounded-full" /> : <CircleUserRound className="size-4" />}
+            {account.user ? account.user.name : 'Account'}
+          </NavLink>
+        )}
+        <NavLink to="/settings" className={item}><SettingsIcon className="size-4" /> Settings</NavLink>
+      </nav>
+      {modded.length > 0 && (
+        <>
+          <div className="mt-6 px-6 pb-1.5 text-[11px] font-semibold tracking-wider text-faint uppercase">Modded</div>
+          <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4">
+            {modded.map((g) => (
+              <NavLink key={g.id} to={`/game/${encodeURIComponent(g.id)}`} className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')}>
+                <GameArt appId={g.appId} name="" kind="header" className="h-6 w-12 shrink-0 rounded" />
+                <span className="truncate">{g.name}</span>
+                <span className="ml-auto text-xs text-faint">{g.enabled}</span>
+              </NavLink>
+            ))}
+          </div>
+        </>
+      )}
+    </aside>
+  )
+}
+
+function UpdateBanner() {
+  const [update, setUpdate] = useState<UpdateState | null>(null)
+  const [dismissed, setDismissed] = useState(false)
+  useHimoEvent('update', setUpdate)
+  if (!update || dismissed || !(update.status === 'ready' || (update.status === 'available' && update.manual))) return null
+  return (
+    <div className="flex items-center gap-3 border-b border-line bg-accent-soft px-6 py-2.5 text-sm">
+      <Sparkles className="size-4 text-accent" />
+      <span className="flex-1">
+        {update.status === 'ready' ? `Himo ${update.version} is ready. It installs when you restart.` : `Himo ${update.version} is available.`}
+      </span>
+      {update.status === 'ready'
+        ? <Button size="sm" variant="primary" onClick={() => void himo.installUpdate()}>Restart Now</Button>
+        : <Button size="sm" variant="primary" onClick={() => void himo.openUrl(update.url ?? 'https://github.com/OWCramer/himo/releases/latest')}>Download</Button>}
+      <IconButton label="Dismiss" onClick={() => setDismissed(true)}><X className="size-4" /></IconButton>
+    </div>
+  )
+}
+
+type Toast = HimoEvents['toast'] & { id: number }
+
+let pushToast: (t: HimoEvents['toast']) => void = () => {}
+/** Shows a short message in the corner (errors stay until closed). */
+export function toast(kind: Toast['kind'], message: string): void { pushToast({ kind, message }) }
+
+function Toasts() {
+  const [toasts, setToasts] = useState<Toast[]>([])
+  const add = useCallback((t: HimoEvents['toast']) => {
+    const id = Date.now() + Math.random()
+    setToasts((all) => [...all.slice(-3), { ...t, id }])
+    if (t.kind !== 'error') setTimeout(() => setToasts((all) => all.filter((x) => x.id !== id)), 4000)
+  }, [])
+  useEffect(() => { pushToast = add }, [add])
+  useHimoEvent('toast', add)
+  return (
+    <div className="pointer-events-none fixed right-5 bottom-5 z-50 flex w-80 flex-col gap-2">
+      {toasts.map((t) => (
+        <div key={t.id} className={cx('pointer-events-auto flex items-start gap-2 rounded-xl border bg-surface p-3 text-sm shadow-lg', t.kind === 'error' ? 'border-danger/40' : 'border-line')}>
+          <span className={cx('mt-1.5 size-2 shrink-0 rounded-full', t.kind === 'error' ? 'bg-danger' : t.kind === 'success' ? 'bg-ok' : 'bg-accent')} />
+          <span className="selectable flex-1">{t.message}</span>
+          <button className="text-faint hover:text-text" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}><X className="size-3.5" /></button>
+        </div>
+      ))}
+    </div>
+  )
+}

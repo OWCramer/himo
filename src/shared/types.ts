@@ -1,0 +1,271 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+/** Where a mod came from. `local` is a file the user picked; `fork` is a copy they edit. */
+export type SourceId = 'nexus' | 'gamebanana' | 'thunderstore' | 'shiori' | 'local' | 'fork'
+export type RemoteSource = Exclude<SourceId, 'local' | 'fork'>
+
+export const SOURCE_NAMES: Record<SourceId, string> = {
+  nexus: 'Nexus Mods',
+  gamebanana: 'GameBanana',
+  thunderstore: 'Thunderstore',
+  shiori: 'Shiori',
+  local: 'Local file',
+  fork: 'Fork',
+}
+
+/** Which site lists a game's mods: a Nexus domain, a GameBanana game id, a Thunderstore community. */
+export interface GameLinks {
+  nexus?: string
+  gamebanana?: number
+  thunderstore?: string
+  /** The game has patches in the Shiori list. */
+  shiori?: boolean
+}
+
+/** How a game takes mods: where an archive's files go when they don't say. */
+export interface GameProfile {
+  /** Folder under the game's root that mods go into by default ("Data", "Mods"). */
+  modRoot?: string
+  /** BepInEx games (most Thunderstore games): plugins go to BepInEx/plugins/<package>/. */
+  loader?: 'bepinex'
+  /** Something the user should know (a mod loader to install first, files kept elsewhere). */
+  note?: string
+}
+
+export interface Game {
+  /** `<appid>`, or `<appid>@<bottle>` for a copy in a CrossOver/Whisky bottle. */
+  id: string
+  appId: number
+  name: string
+  installPath: string
+  library: string
+  buildId: string
+  /** Proton (Linux) or a Wine bottle (macOS): the Windows build runs. */
+  windowsBuild: boolean
+  /** The CrossOver or Whisky bottle the game is in, on macOS. */
+  bottle?: string
+  links: GameLinks
+  profile: GameProfile
+  mods: number
+  enabled: number
+}
+
+export interface ModSummary {
+  source: RemoteSource
+  id: string
+  name: string
+  author: string
+  summary: string
+  thumbnail?: string
+  downloads?: number
+  likes?: number
+  updated?: string
+  version?: string
+  url: string
+  adult?: boolean
+}
+
+export interface ModFile {
+  id: string
+  name: string
+  version?: string
+  size?: number
+  /** "Main", "Optional", "Update"…; the main files are offered first. */
+  category?: string
+  description?: string
+  uploaded?: string
+}
+
+export interface ModDetail extends ModSummary {
+  /** Shown sanitised: GameBanana writes HTML, Nexus BBCode, Thunderstore Markdown. */
+  description: string
+  descriptionFormat: 'html' | 'bbcode' | 'markdown'
+  images: string[]
+  files: ModFile[]
+  /** Thunderstore dependency strings (Namespace-Name-1.2.3). */
+  dependencies: string[]
+}
+
+export interface InstalledMod {
+  /** Folder name under the game's staging folder. */
+  key: string
+  source: SourceId
+  /** The mod's id at its source (a Nexus mod id, a Thunderstore Namespace-Name…). */
+  sourceId: string
+  fileId?: string
+  name: string
+  version?: string
+  author?: string
+  url?: string
+  enabled: boolean
+  /** Higher wins a conflict. */
+  priority: number
+  installedAt: string
+  files: number
+  /** The key of the mod this was forked from. */
+  forkedFrom?: string
+  /** Installed as a dependency of another Thunderstore package. */
+  dependency?: boolean
+}
+
+export interface Conflict {
+  path: string
+  winner: string
+  losers: string[]
+}
+
+export interface DeployState {
+  /** The enabled mods' files are in the game folder as they are now. */
+  inSync: boolean
+  deployedFiles: number
+  method: 'hardlink' | 'copy' | 'mixed' | 'none'
+  conflicts: Conflict[]
+  /** Files Steam (or something else) replaced since the last deploy. */
+  replaced: number
+}
+
+export interface GameDetail {
+  game: Game
+  mods: InstalledMod[]
+  deploy: DeployState
+}
+
+export type JobStatus = 'queued' | 'waiting' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed' | 'cancelled'
+
+export interface Job {
+  id: string
+  gameId: string
+  title: string
+  status: JobStatus
+  written: number
+  total: number
+  /** What the user has to do for a waiting job (click "Slow download" on Nexus). */
+  message?: string
+  error?: string
+  startedAt: string
+}
+
+export interface BrowseQuery {
+  query?: string
+  sort?: 'popular' | 'updated' | 'new'
+  page?: number
+}
+
+export interface BrowseResult {
+  items: ModSummary[]
+  hasMore: boolean
+  /** Why this source can't list mods here (the game isn't linked, no key…). */
+  unavailable?: string
+}
+
+export interface Settings {
+  theme: 'system' | 'light' | 'dark'
+  showAdult: boolean
+  /** Deploy as soon as a mod is installed, enabled or reordered. */
+  autoDeploy: boolean
+  /** Himo opens Nexus Mods' "Mod Manager Download" links (nxm://), instead of Vortex or MO2. */
+  handleNxm: boolean
+  /** Per-game links the user set (or Himo matched), by game id. */
+  links: Record<string, GameLinks>
+}
+
+export interface NexusStatus {
+  hasKey: boolean
+  name?: string
+  premium?: boolean
+  error?: string
+}
+
+export type SignInProvider = 'steam' | 'github' | 'google'
+
+export interface AccountState {
+  /** The build carries a Supabase project. */
+  configured: boolean
+  user?: { id: string; name: string; provider: string; avatar?: string }
+  lastSync?: string
+  syncing: boolean
+  error?: string
+}
+
+/** A game's setup as an account stores it: enough to install the same mods on another PC. */
+export interface SyncedSetup {
+  appId: number
+  name: string
+  links: GameLinks
+  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'name' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
+  updatedAt: string
+}
+
+export interface RestorePlan {
+  appId: number
+  name: string
+  installed: boolean
+  toInstall: SyncedSetup['mods']
+  /** Local and forked mods can't come from another PC. */
+  skipped: string[]
+}
+
+/** Everything the window can ask of the main process. */
+export interface HimoApi {
+  listGames(refresh?: boolean): Promise<Game[]>
+  getGame(gameId: string): Promise<GameDetail>
+  setLinks(gameId: string, links: GameLinks): Promise<Game>
+  browse(gameId: string, source: RemoteSource, query: BrowseQuery): Promise<BrowseResult>
+  modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
+  install(gameId: string, source: RemoteSource, modId: string, fileId?: string): Promise<string>
+  installFromFile(gameId: string): Promise<string | null>
+  setEnabled(gameId: string, key: string, enabled: boolean): Promise<GameDetail>
+  reorder(gameId: string, keys: string[]): Promise<GameDetail>
+  uninstall(gameId: string, key: string): Promise<GameDetail>
+  deploy(gameId: string): Promise<GameDetail>
+  purge(gameId: string): Promise<GameDetail>
+  openFolder(gameId: string, which: 'game' | 'staging' | 'mod', key?: string): Promise<void>
+  openUrl(url: string): Promise<void>
+  jobs(): Promise<Job[]>
+  cancelJob(jobId: string): Promise<void>
+  getSettings(): Promise<Settings>
+  setSettings(patch: Partial<Omit<Settings, 'links'>>): Promise<Settings>
+  nexusStatus(): Promise<NexusStatus>
+  setNexusKey(key: string | null): Promise<NexusStatus>
+  account(): Promise<AccountState>
+  signIn(provider: SignInProvider): Promise<void>
+  signOut(): Promise<AccountState>
+  syncNow(): Promise<AccountState>
+  restorePlan(): Promise<RestorePlan[]>
+  restore(appIds: number[]): Promise<number>
+  forkMod(gameId: string, key: string): Promise<GameDetail>
+  checkForUpdates(): Promise<UpdateState>
+  installUpdate(): Promise<void>
+  version(): Promise<string>
+}
+
+export const API_METHODS = [
+  'listGames', 'getGame', 'setLinks', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
+  'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
+] as const satisfies ReadonlyArray<keyof HimoApi>
+
+/** The app's own updates (electron-updater, from GitHub Releases). */
+export interface UpdateState {
+  status: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error'
+  version?: string
+  progress?: number
+  /** macOS without a Developer ID signature can't update itself: the release page opens instead. */
+  manual?: boolean
+  url?: string
+  error?: string
+}
+
+/** What the main process pushes to the window. */
+export interface HimoEvents {
+  jobs: Job[]
+  'game-changed': string
+  'games-changed': void
+  account: AccountState
+  toast: { kind: 'info' | 'error' | 'success'; message: string }
+  update: UpdateState
+  navigate: string
+}

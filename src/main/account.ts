@@ -1,0 +1,211 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
+import type { AccountState, RestorePlan, SignInProvider, SyncedSetup } from '@shared/types'
+import { folderOf, games, setEnabled, toGame } from './games'
+import { trackedInstall } from './jobs'
+import { secrets, settings, updateSettings } from './store'
+
+/**
+ * Accounts and sync, through Supabase. The app signs in with PKCE in the user's browser and
+ * comes back on himo://auth/callback; Steam sign-in goes through the steam-auth edge function
+ * (Steam only speaks OpenID 2.0). The session is kept in the OS keychain.
+ *
+ * What syncs is each game's setup (which mods, from where, enabled, in what order) and the
+ * settings; never mod files, API keys or local paths. Restoring re-downloads the mods.
+ */
+const URL_ = import.meta.env.MAIN_VITE_SUPABASE_URL as string | undefined
+const KEY = import.meta.env.MAIN_VITE_SUPABASE_ANON_KEY as string | undefined
+export const CALLBACK = 'himo://auth/callback'
+
+let client: SupabaseClient | null = null
+let session: Session | null = null
+const state: AccountState = { configured: !!(URL_ && KEY), syncing: false }
+let publish: (s: AccountState) => void = () => {}
+let openUrl: (url: string) => void = () => {}
+
+export function initAccount(onChange: (s: AccountState) => void, open: (url: string) => void): void {
+  publish = onChange
+  openUrl = open
+  if (!URL_ || !KEY) return
+  client = createClient(URL_, KEY, {
+    auth: {
+      flowType: 'pkce',
+      persistSession: true,
+      autoRefreshToken: true,
+      detectSessionInUrl: false,
+      storage: {
+        getItem: (k) => secrets.get(`sb:${k}`) ?? null,
+        setItem: (k, v) => secrets.set(`sb:${k}`, v),
+        removeItem: (k) => secrets.set(`sb:${k}`, null),
+      },
+    },
+  })
+  client.auth.onAuthStateChange((_event, s) => {
+    session = s
+    describeUser()
+    publish(accountState())
+  })
+  void client.auth.getSession().then(({ data }) => {
+    session = data.session
+    describeUser()
+    publish(accountState())
+  })
+}
+
+function describeUser(): void {
+  const u = session?.user
+  if (!u) { delete state.user; return }
+  const meta = u.user_metadata as Record<string, string | undefined>
+  const provider = meta.provider ?? u.app_metadata.provider ?? 'email'
+  state.user = {
+    id: u.id,
+    name: meta.full_name ?? meta.name ?? meta.user_name ?? meta.preferred_username ?? u.email ?? 'Signed in',
+    provider,
+    avatar: meta.avatar_url ?? meta.picture,
+  }
+}
+
+export function accountState(): AccountState {
+  return { ...state }
+}
+
+export async function signIn(provider: SignInProvider): Promise<void> {
+  if (!client || !URL_) throw new Error('This build of Himo has no account service set up.')
+  if (provider === 'steam') {
+    openUrl(`${URL_}/functions/v1/steam-auth/start`)
+    return
+  }
+  const { data, error } = await client.auth.signInWithOAuth({ provider, options: { redirectTo: CALLBACK, skipBrowserRedirect: true } })
+  if (error || !data.url) throw new Error(error?.message ?? 'Couldn’t start signing in.')
+  openUrl(data.url)
+}
+
+/** himo://auth/callback?code=… (GitHub, Google) or ?token_hash=… (Steam, through the edge function). */
+export async function handleAuthCallback(url: string): Promise<void> {
+  if (!client) return
+  const params = new URL(url).searchParams
+  const fail = params.get('error_description') ?? params.get('error')
+  try {
+    if (fail) throw new Error(fail)
+    const code = params.get('code')
+    const tokenHash = params.get('token_hash')
+    const result = code
+      ? await client.auth.exchangeCodeForSession(code)
+      : tokenHash ? await client.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' }) : null
+    if (result?.error) throw result.error
+    state.error = undefined
+    await syncNow()
+  } catch (e) {
+    state.error = `Couldn’t sign in: ${(e as Error).message}`
+    publish(accountState())
+  }
+}
+
+export async function signOut(): Promise<AccountState> {
+  await client?.auth.signOut()
+  session = null
+  delete state.user
+  delete state.lastSync
+  publish(accountState())
+  return accountState()
+}
+
+function setupOf(gameId: string): SyncedSetup {
+  const game = toGame(gameId)
+  const mods = folderOf(gameId).load().mods
+  return {
+    appId: game.appId,
+    name: game.name,
+    links: { nexus: game.links.nexus, gamebanana: game.links.gamebanana, thunderstore: game.links.thunderstore },
+    mods: mods.map(({ source, sourceId, fileId, name, version, enabled, priority, url, dependency }) => ({ source, sourceId, fileId, name, version, enabled, priority, url, dependency })),
+    updatedAt: new Date().toISOString(),
+  }
+}
+
+/** Uploads every game's setup that has mods, and the settings. */
+export async function syncNow(): Promise<AccountState> {
+  if (!client || !session) return accountState()
+  state.syncing = true
+  publish(accountState())
+  try {
+    const rows = games()
+      .filter((g) => !g.bottle && g.mods > 0)
+      .map((g) => ({ user_id: session!.user.id, app_id: g.appId, data: setupOf(g.id), updated_at: new Date().toISOString() }))
+    if (rows.length > 0) {
+      const { error } = await client.from('game_setups').upsert(rows, { onConflict: 'user_id,app_id' })
+      if (error) throw error
+    }
+    const { links, ...rest } = settings()
+    const { error } = await client.from('user_settings').upsert({ user_id: session.user.id, data: { ...rest, links }, updated_at: new Date().toISOString() })
+    if (error) throw error
+    state.lastSync = new Date().toISOString()
+    state.error = undefined
+  } catch (e) {
+    state.error = `Sync failed: ${(e as Error).message}`
+  } finally {
+    state.syncing = false
+    publish(accountState())
+  }
+  return accountState()
+}
+
+let pending: NodeJS.Timeout | null = null
+/** Called whenever a game's mods change; uploads a few seconds later. */
+export function scheduleSync(): void {
+  if (!session) return
+  if (pending) clearTimeout(pending)
+  pending = setTimeout(() => { pending = null; void syncNow() }, 5000)
+}
+
+/** What restoring would install: each synced game, and the mods it has that this PC doesn't. */
+export async function restorePlan(): Promise<RestorePlan[]> {
+  if (!client || !session) throw new Error('Sign in first.')
+  const { data, error } = await client.from('game_setups').select('app_id, data')
+  if (error) throw error
+  // Settings follow the account too (but never replace links the user set on this PC).
+  const remote = await client.from('user_settings').select('data').maybeSingle()
+  if (remote.data?.data) {
+    const s = remote.data.data as Partial<ReturnType<typeof settings>>
+    updateSettings({ theme: s.theme ?? settings().theme, showAdult: s.showAdult ?? settings().showAdult, autoDeploy: s.autoDeploy ?? settings().autoDeploy })
+  }
+  const local = games()
+  return (data ?? []).map((row) => {
+    const setup = row.data as SyncedSetup
+    const game = local.find((g) => g.appId === setup.appId && !g.bottle)
+    const have = game ? folderOf(game.id).load().mods : []
+    const portable = setup.mods.filter((m) => m.source !== 'local' && m.source !== 'fork')
+    return {
+      appId: setup.appId,
+      name: setup.name,
+      installed: !!game,
+      toInstall: portable.filter((m) => !m.dependency && !have.some((h) => h.source === m.source && h.sourceId === m.sourceId)),
+      skipped: setup.mods.filter((m) => m.source === 'local' || m.source === 'fork').map((m) => m.name),
+    }
+  })
+}
+
+/** Installs the synced mods of these games (those Steam has installed), one at a time and
+ *  lowest priority first so the order comes out as it was, then turns off the ones that were
+ *  off. Returns how many mods were queued. */
+export async function restore(appIds: number[]): Promise<number> {
+  const plan = await restorePlan()
+  let queued = 0
+  for (const p of plan.filter((x) => appIds.includes(x.appId) && x.installed)) {
+    const game = games().find((g) => g.appId === p.appId && !g.bottle)!
+    const mods = [...p.toInstall].sort((a, b) => a.priority - b.priority)
+    queued += mods.length
+    void (async () => {
+      for (const m of mods) {
+        if (m.source === 'local' || m.source === 'fork') continue
+        const { done } = trackedInstall(game.id, m.source, m.sourceId, m.fileId)
+        if (!(await done) || m.enabled) continue
+        const installed = folderOf(game.id).load().mods.find((x) => x.source === m.source && x.sourceId === m.sourceId)
+        if (installed) await setEnabled(game.id, installed.key, false)
+      }
+    })()
+  }
+  return queued
+}

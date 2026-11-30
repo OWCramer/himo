@@ -1,0 +1,29 @@
+{
+  "$comment": "Games Himo knows how to mod, by Steam app id. Games not here are matched to Nexus, GameBanana and Thunderstore by their Steam name; mods go in the game's root unless the archive says otherwise.",
+  "games": {
+    "22380": { "name": "Fallout: New Vegas", "nexus": "newvegas", "modRoot": "Data" },
+    "72850": { "name": "The Elder Scrolls V: Skyrim", "nexus": "skyrim", "modRoot": "Data" },
+    "489830": { "name": "The Elder Scrolls V: Skyrim Special Edition", "nexus": "skyrimspecialedition", "modRoot": "Data", "note": "Plugins (.esp) need turning on in the game's launcher or plugins.txt; Himo doesn't manage load order yet." },
+    "377160": { "name": "Fallout 4", "nexus": "fallout4", "modRoot": "Data", "note": "Plugins (.esp) need turning on in the game's launcher or plugins.txt; Himo doesn't manage load order yet." },
+    "22330": { "name": "The Elder Scrolls IV: Oblivion", "nexus": "oblivion", "modRoot": "Data" },
+    "1716740": { "name": "Starfield", "nexus": "starfield", "modRoot": "Data" },
+    "413150": { "name": "Stardew Valley", "nexus": "stardewvalley", "modRoot": "Mods", "note": "Most mods need SMAPI: install it from Nexus (mod 2400) first, then launch the game through it." },
+    "1091500": { "name": "Cyberpunk 2077", "nexus": "cyberpunk2077" },
+    "292030": { "name": "The Witcher 3: Wild Hunt", "nexus": "witcher3" },
+    "1245620": { "name": "ELDEN RING", "nexus": "eldenring", "note": "Most mods need Mod Engine 2 and the game started without Easy Anti-Cheat." },
+    "1086940": { "name": "Baldur's Gate 3", "nexus": "baldursgate3", "note": "Most .pak mods go in the game's AppData Mods folder and its modsettings.lsx, which Himo doesn't manage yet." },
+    "582010": { "name": "Monster Hunter: World", "nexus": "monsterhunterworld" },
+    "2246340": { "name": "Monster Hunter Wilds", "nexus": "monsterhunterwilds" },
+    "367520": { "name": "Hollow Knight", "nexus": "hollowknight", "gamebanana": 8609 },
+    "261550": { "name": "Mount & Blade II: Bannerlord", "nexus": "mountandblade2bannerlord", "modRoot": "Modules" },
+    "892970": { "name": "Valheim", "nexus": "valheim", "thunderstore": "valheim", "loader": "bepinex" },
+    "1966720": { "name": "Lethal Company", "thunderstore": "lethal-company", "loader": "bepinex" },
+    "632360": { "name": "Risk of Rain 2", "thunderstore": "riskofrain2", "loader": "bepinex" },
+    "2881650": { "name": "Content Warning", "thunderstore": "content-warning", "loader": "bepinex" },
+    "3241660": { "name": "R.E.P.O.", "thunderstore": "repo", "loader": "bepinex" },
+    "1366540": { "name": "Dyson Sphere Program", "nexus": "dysonsphereprogram", "thunderstore": "dyson-sphere-program", "loader": "bepinex" },
+    "493520": { "name": "GTFO", "thunderstore": "gtfo", "loader": "bepinex" },
+    "3146520": { "name": "WEBFISHING", "thunderstore": "webfishing" },
+    "450540": { "name": "Hot Dogs, Horseshoes & Hand Grenades", "thunderstore": "h3vr", "loader": "bepinex" }
+  }
+}

@@ -1,0 +1,25 @@
+# Himo's Supabase project (accounts and sync). See docs/accounts.md.
+project_id = "himo"
+
+[auth]
+site_url = "himo://auth/callback"
+additional_redirect_urls = ["himo://auth/callback"]
+
+# No email sign-up: Steam users are addressed as <steamid>@steam.himo.invalid, and nobody else may
+# claim one of those addresses first. Sign-in is Steam, GitHub or Google only.
+[auth.email]
+enable_signup = false
+
+[auth.external.github]
+enabled = true
+client_id = "env(SUPABASE_AUTH_GITHUB_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_GITHUB_SECRET)"
+
+[auth.external.google]
+enabled = true
+client_id = "env(SUPABASE_AUTH_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_GOOGLE_SECRET)"
+
+[functions.steam-auth]
+# Browsers arrive from Steam without a Supabase JWT.
+verify_jwt = false

@@ -1,0 +1,141 @@
+@import 'tailwindcss';
+
+/* Himo's palette: warm paper and ink, with the red of a bookmark ribbon. The app's theme
+   setting drives prefers-color-scheme (Electron's nativeTheme), so dark mode is a media query. */
+:root {
+  --bg: #f6f2ec;
+  --surface: #fffdf9;
+  --surface-2: #efe9e1;
+  --surface-3: #e6dfd5;
+  --line: #e0d8cc;
+  --text: #221d26;
+  --muted: #6e6676;
+  --faint: #9a92a2;
+  --accent: #c2344b;
+  --accent-hover: #a82a3f;
+  --accent-soft: #f6dfe2;
+  --ok: #2c8a57;
+  --ok-soft: #dcefe3;
+  --warn: #a86a12;
+  --warn-soft: #f7ead2;
+  --danger: #c0392b;
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #121015;
+    --surface: #1b181f;
+    --surface-2: #231f28;
+    --surface-3: #2d2833;
+    --line: #322c39;
+    --text: #f2eef5;
+    --muted: #a59dae;
+    --faint: #77707f;
+    --accent: #e55a70;
+    --accent-hover: #ef7083;
+    --accent-soft: #3a1f27;
+    --ok: #4fbf82;
+    --ok-soft: #173326;
+    --warn: #e0a548;
+    --warn-soft: #3a2c14;
+    --danger: #ef6a5b;
+    color-scheme: dark;
+  }
+}
+
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-line: var(--line);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-faint: var(--faint);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-accent-soft: var(--accent-soft);
+  --color-ok: var(--ok);
+  --color-ok-soft: var(--ok-soft);
+  --color-warn: var(--warn);
+  --color-warn-soft: var(--warn-soft);
+  --color-danger: var(--danger);
+  --font-sans: ui-sans-serif, system-ui, -apple-system, 'Segoe UI Variable Text', 'Segoe UI', Roboto, 'Noto Sans', 'Noto Sans JP', sans-serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  overflow: hidden;
+}
+
+input,
+textarea,
+.selectable {
+  user-select: text;
+}
+
+.drag {
+  -webkit-app-region: drag;
+}
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--surface-3);
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Mod descriptions from the sites, sanitised: readable defaults for their HTML. */
+.prose-mod {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.prose-mod h1,
+.prose-mod h2,
+.prose-mod h3 {
+  font-weight: 650;
+  margin: 1.2em 0 0.5em;
+  line-height: 1.3;
+}
+.prose-mod h1 { font-size: 1.35em; }
+.prose-mod h2 { font-size: 1.2em; }
+.prose-mod h3 { font-size: 1.05em; }
+.prose-mod p { margin: 0.6em 0; }
+.prose-mod a { color: var(--accent); text-decoration: underline; text-underline-offset: 2px; }
+.prose-mod img { max-width: 100%; height: auto; border-radius: 8px; margin: 0.5em 0; }
+.prose-mod ul { list-style: disc; padding-left: 1.4em; margin: 0.5em 0; }
+.prose-mod ol { list-style: decimal; padding-left: 1.4em; margin: 0.5em 0; }
+.prose-mod blockquote { border-left: 3px solid var(--line); padding-left: 0.9em; color: var(--muted); margin: 0.6em 0; }
+.prose-mod code { background: var(--surface-2); padding: 0.1em 0.35em; border-radius: 4px; font-size: 0.9em; }
+.prose-mod pre { background: var(--surface-2); padding: 0.8em; border-radius: 8px; overflow-x: auto; }
+.prose-mod pre code { background: none; padding: 0; }
+.prose-mod table { border-collapse: collapse; margin: 0.6em 0; }
+.prose-mod td, .prose-mod th { border: 1px solid var(--line); padding: 0.3em 0.6em; }
+.prose-mod details { background: var(--surface-2); border-radius: 8px; padding: 0.4em 0.8em; margin: 0.5em 0; }
+.prose-mod summary { cursor: pointer; color: var(--muted); }
+.prose-mod hr { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
+.prose-mod .center { text-align: center; }

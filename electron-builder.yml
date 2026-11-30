@@ -1,0 +1,67 @@
+appId: io.github.owcramer.himo
+productName: Himo
+copyright: Copyright © 2026 OWCramer
+directories:
+  output: dist
+  buildResources: resources
+files:
+  - out/**
+  - resources/icon.png
+  - '!**/*.{map,md,ts}'
+# 7-Zip has to run from outside app.asar.
+asarUnpack:
+  - node_modules/7zip-bin/**
+# Nexus Mods' "Mod Manager Download" links, and Himo's own (sign-in callbacks).
+protocols:
+  - name: Nexus Mods download
+    schemes: [nxm]
+  - name: Himo
+    schemes: [himo]
+publish:
+  provider: github
+  owner: OWCramer
+  repo: himo
+  releaseType: release
+
+win:
+  icon: resources/icon.png
+  target:
+    - target: nsis
+      arch: [x64, arm64]
+  artifactName: Himo-Setup-${version}-${arch}.${ext}
+nsis:
+  # Per user, no admin prompt, like Shiori Patches; electron-updater updates it in place.
+  oneClick: true
+  perMachine: false
+  deleteAppDataOnUninstall: false
+
+mac:
+  icon: resources/icon.png
+  category: public.app-category.games
+  target:
+    # The zip is what electron-updater reads; the dmg is for people.
+    - target: dmg
+      arch: [universal]
+    - target: zip
+      arch: [universal]
+  artifactName: Himo-${version}-mac.${ext}
+  # Unsigned until there's a Developer ID: Gatekeeper asks first (right-click → Open).
+  identity: null
+  mergeASARs: false
+  # 7-Zip ships one binary per architecture; the universal app carries both.
+  x64ArchFiles: '**/node_modules/7zip-bin/**'
+
+linux:
+  icon: resources/icon.png
+  category: Game
+  maintainer: OWCramer
+  synopsis: One mod manager for your Steam games
+  target:
+    - target: AppImage
+      arch: [x64, arm64]
+    - target: deb
+      arch: [x64, arm64]
+  artifactName: Himo-${version}-${arch}.${ext}
+  mimeTypes:
+    - x-scheme-handler/nxm
+    - x-scheme-handler/himo

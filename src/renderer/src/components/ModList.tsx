@@ -1,0 +1,151 @@
+import { useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderOpen, GitFork, GripVertical, Layers, Package, Trash2, Undo2, Upload } from 'lucide-react'
+import { SOURCE_NAMES, type GameDetail, type InstalledMod } from '@shared/types'
+import { errorText, himo } from '../lib/api'
+import { ago, plural } from '../lib/format'
+import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Switch } from './ui'
+import { toast } from '../App'
+
+export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
+  const { game, mods, deploy } = detail
+  const client = useQueryClient()
+  const [busy, setBusy] = useState<string | null>(null)
+  const [dragging, setDragging] = useState<string | null>(null)
+  const [order, setOrder] = useState<string[] | null>(null)
+  const [removing, setRemoving] = useState<InstalledMod | null>(null)
+
+  const shown = useMemo(() => (order ? order.map((k) => mods.find((m) => m.key === k)!).filter(Boolean) : mods), [order, mods])
+
+  const conflicts = useMemo(() => {
+    const wins = new Map<string, number>()
+    const loses = new Map<string, number>()
+    for (const c of deploy.conflicts) {
+      wins.set(c.winner, (wins.get(c.winner) ?? 0) + 1)
+      for (const l of c.losers) loses.set(l, (loses.get(l) ?? 0) + 1)
+    }
+    return { wins, loses }
+  }, [deploy.conflicts])
+
+  async function run(label: string, work: () => Promise<GameDetail>, success?: string) {
+    setBusy(label)
+    try {
+      client.setQueryData(['game', game.id], await work())
+      if (success) toast('success', success)
+    } catch (e) {
+      toast('error', errorText(e))
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  function drop(target: string) {
+    if (!dragging || dragging === target) return
+    const keys = shown.map((m) => m.key)
+    keys.splice(keys.indexOf(dragging), 1)
+    keys.splice(keys.indexOf(target), 0, dragging)
+    setOrder(keys)
+  }
+
+  async function finishDrag() {
+    const keys = order
+    setDragging(null)
+    if (!keys || keys.join() === mods.map((m) => m.key).join()) { setOrder(null); return }
+    await run('reorder', () => himo.reorder(game.id, keys))
+    setOrder(null)
+  }
+
+  async function installFile() {
+    try {
+      const job = await himo.installFromFile(game.id)
+      if (job) toast('info', 'Installing — see Downloads for progress.')
+    } catch (e) { toast('error', errorText(e)) }
+  }
+
+  if (mods.length === 0) {
+    return (
+      <Card>
+        <Empty icon={<Package className="size-10" />} title="No mods yet" action={
+          <div className="flex gap-2"><Button variant="primary" onClick={onBrowse}>Browse Mods</Button><Button icon={<FileUp className="size-4" />} onClick={installFile}>Install from File…</Button></div>
+        }>
+          Mods are kept beside the game and linked into its folder, so turning one off or removing it puts the game’s own files back.
+        </Empty>
+      </Card>
+    )
+  }
+
+  return (
+    <div className="flex flex-col gap-4">
+      <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'The game is back to its own files.')} onInstallFile={installFile} />
+
+      <Card className="overflow-hidden">
+        <div className="grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2 text-[11px] font-semibold tracking-wider text-faint uppercase">
+          <span /><span>On</span><span>Mod · higher wins conflicts</span><span className="pr-2">Actions</span>
+        </div>
+        {shown.map((m) => (
+          <div
+            key={m.key}
+            draggable
+            onDragStart={(e) => { setDragging(m.key); setOrder(mods.map((x) => x.key)); e.dataTransfer.effectAllowed = 'move' }}
+            onDragOver={(e) => { e.preventDefault(); drop(m.key) }}
+            onDragEnd={() => void finishDrag()}
+            className={cx('group grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2.5 last:border-b-0 transition-colors', dragging === m.key ? 'bg-accent-soft' : 'hover:bg-surface-2/60', !m.enabled && 'opacity-60')}
+          >
+            <GripVertical className="size-4 cursor-grab text-faint" />
+            <Switch checked={m.enabled} label={m.enabled ? 'Turn off' : 'Turn on'} disabled={!!busy} onChange={(v) => run(m.key, () => himo.setEnabled(game.id, m.key, v))} />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-medium">{m.name}</span>
+                {m.version && <span className="text-xs text-faint">{m.version}</span>}
+                <Badge tone={m.source === 'fork' ? 'accent' : 'neutral'}>{SOURCE_NAMES[m.source]}</Badge>
+                {m.dependency && <Badge>Dependency</Badge>}
+                {conflicts.wins.get(m.key) ? <Badge tone="ok"><Layers className="size-3" />Overrides {conflicts.wins.get(m.key)}</Badge> : null}
+                {conflicts.loses.get(m.key) ? <Badge tone="warn"><Layers className="size-3" />{conflicts.loses.get(m.key)} overridden</Badge> : null}
+              </div>
+              <div className="truncate text-xs text-muted">
+                {[m.author, plural(m.files, 'file'), `installed ${ago(m.installedAt)}`].filter(Boolean).join(' · ')}
+              </div>
+            </div>
+            <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+              {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
+              <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
+              <IconButton label="Fork: make an editable copy" onClick={() => run(m.key, () => himo.forkMod(game.id, m.key), `Forked ${m.name}. The copy is on and the original is off.`)}><GitFork className="size-4" /></IconButton>
+              <IconButton label="Uninstall" className="hover:text-danger" onClick={() => setRemoving(m)}><Trash2 className="size-4" /></IconButton>
+            </div>
+          </div>
+        ))}
+      </Card>
+
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Uninstall ${removing?.name ?? ''}?`} footer={
+        <>
+          <Button onClick={() => setRemoving(null)}>Cancel</Button>
+          <Button variant="primary" className="!bg-danger" busy={busy === 'remove'} onClick={async () => { const m = removing!; setRemoving(null); await run('remove', () => himo.uninstall(game.id, m.key), `Uninstalled ${m.name}.`) }}>Uninstall</Button>
+        </>
+      }>
+        <p className="text-sm text-muted">Its files come out of the game, any game files it replaced go back, and its copy beside the game is deleted.{removing?.source === 'fork' ? ' This is a fork: your edits go with it.' : ''}</p>
+      </Dialog>
+    </div>
+  )
+}
+
+function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile }: { detail: GameDetail; busy: string | null; onDeploy: () => void; onPurge: () => void; onInstallFile: () => void }) {
+  const { deploy, game } = detail
+  const state = deploy.replaced > 0
+    ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: `Steam replaced ${plural(deploy.replaced, 'mod file')} (an update or Verify Files). Deploy again to put the mods back.` }
+    : !deploy.inSync
+      ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: 'Changes aren’t in the game yet.' }
+      : deploy.deployedFiles > 0
+        ? { tone: 'ok' as const, icon: <CheckCircle2 className="size-4" />, text: `${plural(deploy.deployedFiles, 'file')} in the game${deploy.method === 'copy' ? ' (copied: this drive can’t hardlink)' : ''}${deploy.conflicts.length ? ` · ${plural(deploy.conflicts.length, 'conflict')} settled by order` : ''}` }
+        : { tone: 'neutral' as const, icon: <CheckCircle2 className="size-4" />, text: 'The game has only its own files.' }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <div className={cx('flex flex-1 items-center gap-2 text-sm', state.tone === 'warn' ? 'text-warn' : state.tone === 'ok' ? 'text-ok' : 'text-muted')}>
+        {state.icon}<span>{state.text}</span>
+      </div>
+      <Button icon={<FileUp className="size-4" />} onClick={onInstallFile}>Install from File…</Button>
+      <Button icon={<FolderOpen className="size-4" />} onClick={() => void himo.openFolder(game.id, 'staging')}>Mods Folder</Button>
+      <Button icon={<Undo2 className="size-4" />} busy={busy === 'purge'} disabled={deploy.deployedFiles === 0} onClick={onPurge}>Purge</Button>
+      <Button variant={deploy.inSync ? 'secondary' : 'primary'} icon={<Upload className="size-4" />} busy={busy === 'deploy'} onClick={onDeploy}>Deploy</Button>
+    </div>
+  )
+}

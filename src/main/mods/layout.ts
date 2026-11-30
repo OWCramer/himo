@@ -1,0 +1,133 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import { existsSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import type { GameProfile, SourceId } from '@shared/types'
+
+/** What the source says about where a mod's files go. */
+export interface LayoutHints {
+  source: SourceId
+  /** Thunderstore's Namespace-Name: the folder BepInEx plugins get. */
+  packageName?: string
+  /** Shiori's install rules: "root" or Ren'Py's "game", and a wrapper folder to step into. */
+  into?: string
+  strip?: string
+}
+
+/** Maps a file's path inside the unpacked archive to its path under the game's root (or null to skip). */
+export type Layout = (relative: string) => string | null
+
+const BEPINEX_DIRS = ['plugins', 'patchers', 'config', 'core', 'monomod']
+
+function children(dir: string): string[] {
+  try {
+    return readdirSync(dir).filter((n) => !n.startsWith('.') && n !== '__MACOSX' && n.toLowerCase() !== 'thumbs.db')
+  } catch { return [] }
+}
+
+function has(dir: string, name: string): string | undefined {
+  return children(dir).find((n) => n.toLowerCase() === name.toLowerCase())
+}
+
+function isDir(path: string): boolean {
+  try { return statSync(path).isDirectory() } catch { return false }
+}
+
+/** Steps into lone wrapper folders (MyMod-v2/), but not into one the game itself has. */
+function contentRoot(unpacked: string, install: string, keep: string[]): string {
+  let root = unpacked
+  while (true) {
+    const items = children(root)
+    if (items.length !== 1 || !isDir(join(root, items[0]!))) return root
+    const name = items[0]!
+    if (has(install, name) || keep.some((k) => k.toLowerCase() === name.toLowerCase())) return root
+    root = join(root, name)
+  }
+}
+
+/**
+ * Decides where an unpacked mod's files go, the way people expect a mod manager to:
+ * an archive whose top folders the game has (Data/, BepInEx/, mods/) goes in at the root;
+ * BepInEx plugins get their own folder under BepInEx/plugins; otherwise the game's mod
+ * folder (Bethesda's Data, Stardew's Mods) or the root.
+ * Returns the folder inside `unpacked` the mod starts at, and the mapping.
+ */
+export function planLayout(unpacked: string, install: string, profile: GameProfile, hints: LayoutHints): { root: string; map: Layout } {
+  const bepinex = profile.loader === 'bepinex' || hints.source === 'thunderstore'
+  const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : [])]
+  let root = contentRoot(unpacked, install, keep)
+  if (hints.strip) {
+    const inner = has(root, hints.strip)
+    if (inner && isDir(join(root, inner))) root = join(root, inner)
+  }
+  const top = children(root)
+  const join2 = (prefix: string, rel: string): string => (prefix ? `${prefix}/${rel}` : rel)
+  const skip = (rel: string): boolean => rel.split('/').some((p) => p.startsWith('.') || p === '__MACOSX')
+
+  if (bepinex) {
+    // BepInEx itself (BepInExPack): its contents go to the game's root, beside the .exe.
+    const pack = top.find((n) => /^bepinexpack/i.test(n) && isDir(join(root, n)) && has(join(root, n), 'BepInEx'))
+    if (pack) {
+      root = join(root, pack)
+      return { root, map: (rel) => (skip(rel) ? null : rel) }
+    }
+    // A BepInEx loader without the BepInExPack folder: it goes beside the game's .exe.
+    if (top.some((n) => /^(winhttp\.dll|doorstop_config\.ini)$/i.test(n))) {
+      return { root, map: (rel) => (skip(rel) ? null : rel) }
+    }
+    // Plugins, as r2modman lays them out: each package's plugins and patchers in a folder of
+    // its own (so packages never collide), config shared, anything loose with the plugins.
+    const pkg = hints.packageName ?? 'mod'
+    const place = (dir: string, rest: string[]): string =>
+      dir === 'plugins' || dir === 'patchers' || dir === 'monomod' ? `BepInEx/${dir}/${pkg}/${rest.join('/')}` : `BepInEx/${dir}/${rest.join('/')}`
+    return {
+      root,
+      map: (rel) => {
+        if (skip(rel)) return null
+        const parts = rel.split('/')
+        if (parts[0]!.toLowerCase() === 'bepinex' && parts.length > 2) {
+          const dir = BEPINEX_DIRS.find((d) => d === parts[1]!.toLowerCase()) ?? parts[1]!
+          return place(dir, parts.slice(2))
+        }
+        const dir = BEPINEX_DIRS.find((d) => d === parts[0]!.toLowerCase())
+        if (dir && parts.length > 1) return place(dir, parts.slice(1))
+        return `BepInEx/plugins/${pkg}/${rel}`
+      },
+    }
+  }
+
+  // Ren'Py patches from the Shiori list: into game/ when the game has it and the patch doesn't.
+  if (hints.source === 'shiori') {
+    const intoGame = hints.into === 'game' ? !has(root, 'game') : hints.into === 'root' ? false : !has(root, 'game') && !!has(install, 'game')
+    if (intoGame && !top.some((n) => has(install, n) && n.toLowerCase() !== 'game')) {
+      return { root, map: (rel) => (skip(rel) ? null : `game/${rel}`) }
+    }
+    return { root, map: (rel) => (skip(rel) ? null : rel) }
+  }
+
+  // The archive mirrors the game's folders: it goes in at the root.
+  const matchesRoot = top.some((n) => has(install, n) && isDir(join(root, n)))
+  if (matchesRoot || !profile.modRoot) return { root, map: (rel) => (skip(rel) ? null : rel) }
+
+  // Otherwise into the game's mod folder (Data/, Mods/), with the case the game uses.
+  const modRoot = has(install, profile.modRoot) ?? profile.modRoot
+  return { root, map: (rel) => (skip(rel) ? null : join2(modRoot, rel)) }
+}
+
+/** `relative` under `root`, matching existing names whatever their case (Windows games on Linux). */
+export function resolveCaseInsensitive(root: string, relative: string): string {
+  let current = root
+  for (const part of relative.split('/').filter(Boolean)) {
+    if (part === '.') continue
+    if (part === '..') throw new Error(`${relative} points outside the game's folder.`)
+    let next = join(current, part)
+    if (!existsSync(next) && isDir(current)) {
+      const match = readdirSync(current).find((n) => n.toLowerCase() === part.toLowerCase())
+      if (match) next = join(current, match)
+    }
+    current = next
+  }
+  return current
+}

@@ -1,0 +1,216 @@
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { archiveType, isLaterPart } from '../src/main/archive'
+import { normalizeName } from '../src/main/catalog'
+import { dropboxFile, resolveHost, safeFileName } from '../src/main/download/downloader'
+import { base64Url, splitKey } from '../src/main/download/mega'
+import { deploy, deployState, purge } from '../src/main/mods/deploy'
+import { planLayout } from '../src/main/mods/layout'
+import { GameFolder } from '../src/main/mods/staging'
+import type { GameState } from '../src/main/mods/staging'
+import { parseNxm } from '../src/main/sources/nexus'
+import { parseDependency } from '../src/main/sources/thunderstore'
+import { libraries, readManifest } from '../src/main/steam/library'
+import { parseVdf, str } from '../src/main/steam/vdf'
+import type { InstalledMod } from '../src/shared/types'
+
+let root: string
+beforeEach(() => { root = mkdtempSync(join(tmpdir(), 'himo-')) })
+afterEach(() => rmSync(root, { recursive: true, force: true }))
+
+function write(base: string, files: Record<string, string>): void {
+  for (const [rel, text] of Object.entries(files)) {
+    const path = join(base, ...rel.split('/'))
+    mkdirSync(dirname(path), { recursive: true })
+    writeFileSync(path, text)
+  }
+}
+
+function read(base: string, rel: string): string {
+  return readFileSync(join(base, ...rel.split('/')), 'utf8')
+}
+
+function makeGame(files: Record<string, string> = { 'game.exe': 'MZ', 'Data/Skyrim.esm': 'vanilla', 'Data/Textures/sky.dds': 'vanilla sky' }) {
+  const library = join(root, 'lib')
+  const install = join(library, 'steamapps', 'common', 'Game')
+  write(install, files)
+  return { library, install, folder: GameFolder.for(library, 4242, install) }
+}
+
+function mod(key: string, priority: number, enabled = true): InstalledMod {
+  return { key, source: 'local', sourceId: key, name: key, enabled, priority, installedAt: '2026-01-01', files: 1 }
+}
+
+function stageMod(folder: GameFolder, key: string, files: Record<string, string>, modRoot?: string): number {
+  const unpacked = join(root, `unpacked-${key}`)
+  write(unpacked, files)
+  return folder.stage(unpacked, { modRoot }, { source: 'local' }, key).files
+}
+
+describe('vdf', () => {
+  it('parses nested blocks and ignores key case', () => {
+    const v = parseVdf('"AppState"\n{\n\t"appid"\t"10"\n\t"MountedConfig"\n\t{\n\t\t"BetaKey"\t"uncut"\n\t}\n}\n// comment')
+    expect(str(v, 'appstate', 'APPID')).toBe('10')
+    expect(str(v, 'AppState', 'mountedconfig', 'betakey')).toBe('uncut')
+  })
+
+  it('reads libraries and manifests', () => {
+    const lib = join(root, 'Steam')
+    mkdirSync(join(lib, 'steamapps', 'common', 'Foo'), { recursive: true })
+    writeFileSync(join(lib, 'steamapps', 'libraryfolders.vdf'), `"libraryfolders"\n{\n\t"0"\n\t{\n\t\t"path"\t\t"${lib.replaceAll('\\', '\\\\')}"\n\t}\n}\n`)
+    writeFileSync(join(lib, 'steamapps', 'appmanifest_99.acf'), '"AppState"\n{\n"appid" "99"\n"name" "Foo"\n"installdir" "Foo"\n"StateFlags" "4"\n"buildid" "7"\n}')
+    expect(libraries(lib)).toEqual([lib])
+    const game = readManifest(lib, join(lib, 'steamapps', 'appmanifest_99.acf'), { path: lib })
+    expect(game).toMatchObject({ appId: 99, name: 'Foo', buildId: '7', fullyInstalled: true })
+  })
+})
+
+describe('layout', () => {
+  it('steps into a wrapper folder and keeps folders the game has at the root', () => {
+    const { install } = makeGame()
+    const unpacked = join(root, 'u')
+    write(unpacked, { 'Cool Mod v2/Data/Textures/sky.dds': 'x' })
+    const { root: start, map } = planLayout(unpacked, install, { modRoot: 'Data' }, { source: 'nexus' })
+    expect(start).toBe(join(unpacked, 'Cool Mod v2'))
+    expect(map('Data/Textures/sky.dds')).toBe('Data/Textures/sky.dds')
+  })
+
+  it('puts loose plugin files in the game’s mod folder', () => {
+    const { install } = makeGame()
+    const unpacked = join(root, 'u')
+    write(unpacked, { 'MyMod.esp': 'x', 'textures/a.dds': 'y' })
+    const { map } = planLayout(unpacked, install, { modRoot: 'Data' }, { source: 'nexus' })
+    expect(map('MyMod.esp')).toBe('Data/MyMod.esp')
+    expect(map('textures/a.dds')).toBe('Data/textures/a.dds')
+  })
+
+  it('gives BepInEx plugins their own folder, and BepInExPack the root', () => {
+    const { install } = makeGame({ 'Game.exe': 'MZ' })
+    const plugin = join(root, 'p')
+    write(plugin, { 'manifest.json': '{}', 'Mod.dll': 'x', 'config/mod.cfg': 'c' })
+    const p = planLayout(plugin, install, { loader: 'bepinex' }, { source: 'thunderstore', packageName: 'Me-Mod' })
+    expect(p.map('Mod.dll')).toBe('BepInEx/plugins/Me-Mod/Mod.dll')
+    expect(p.map('config/mod.cfg')).toBe('BepInEx/config/mod.cfg')
+
+    // A package that brings its own BepInEx/plugins folder still gets one of its own.
+    const nested = join(root, 'n')
+    write(nested, { 'manifest.json': '{}', 'BepInEx/plugins/More.dll': 'x', 'BepInEx/config/more.cfg': 'c' })
+    const n = planLayout(nested, install, { loader: 'bepinex' }, { source: 'thunderstore', packageName: 'Me-More' })
+    expect(n.map('BepInEx/plugins/More.dll')).toBe('BepInEx/plugins/Me-More/More.dll')
+    expect(n.map('BepInEx/config/more.cfg')).toBe('BepInEx/config/more.cfg')
+    expect(n.map('manifest.json')).toBe('BepInEx/plugins/Me-More/manifest.json')
+
+    const pack = join(root, 'pack')
+    write(pack, { 'manifest.json': '{}', 'BepInExPack/winhttp.dll': 'x', 'BepInExPack/BepInEx/core/BepInEx.dll': 'y' })
+    const b = planLayout(pack, install, { loader: 'bepinex' }, { source: 'thunderstore', packageName: 'BepInEx-BepInExPack' })
+    expect(b.root).toBe(join(pack, 'BepInExPack'))
+    expect(b.map('BepInEx/core/BepInEx.dll')).toBe('BepInEx/core/BepInEx.dll')
+  })
+
+  it('puts Ren’Py patches from the Shiori list into game/', () => {
+    const { install } = makeGame({ 'game/script.rpa': 'steam', 'Game.exe': 'MZ' })
+    const unpacked = join(root, 'u')
+    write(unpacked, { 'patch.rpa': 'x' })
+    expect(planLayout(unpacked, install, {}, { source: 'shiori' }).map('patch.rpa')).toBe('game/patch.rpa')
+  })
+})
+
+describe('deploy', () => {
+  it('links mods in, backs up what they replace, and purges back to vanilla', () => {
+    const { install, folder } = makeGame()
+    stageMod(folder, 'a', { 'Data/Textures/sky.dds': 'mod sky', 'Data/New.esp': 'new' })
+    let state: GameState = { mods: [mod('a', 1)], deployment: null }
+    state = deploy(folder, state)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('mod sky')
+    expect(read(install, 'Data/New.esp')).toBe('new')
+    // A hardlink: the same file as the staged copy.
+    expect(statSync(join(install, 'Data/Textures/sky.dds')).ino).toBe(statSync(join(folder.modDir('a'), 'Data/Textures/sky.dds')).ino)
+    expect(deployState(folder, state)).toMatchObject({ inSync: true, method: 'hardlink', deployedFiles: 2, replaced: 0 })
+
+    state = purge(folder, state)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('vanilla sky')
+    expect(existsSync(join(install, 'Data/New.esp'))).toBe(false)
+    expect(existsSync(join(folder.backupDir, 'Data/Textures/sky.dds'))).toBe(false)
+  })
+
+  it('lets the higher priority win a conflict, and reports it', () => {
+    const { install, folder } = makeGame()
+    stageMod(folder, 'low', { 'Data/Textures/sky.dds': 'low' })
+    stageMod(folder, 'high', { 'Data/Textures/SKY.dds': 'high' })
+    const state = deploy(folder, { mods: [mod('low', 1), mod('high', 2)], deployment: null })
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('high')
+    expect(deployState(folder, state).conflicts).toEqual([{ path: 'Data/Textures/SKY.dds', winner: 'high', losers: ['low'] }])
+  })
+
+  it('redeploys exactly the enabled mods', () => {
+    const { install, folder } = makeGame()
+    stageMod(folder, 'a', { 'Data/A.esp': 'a' })
+    stageMod(folder, 'b', { 'Data/B.esp': 'b' })
+    let state = deploy(folder, { mods: [mod('a', 1), mod('b', 2)], deployment: null })
+    state = deploy(folder, { ...state, mods: [mod('a', 1, false), mod('b', 2)] })
+    expect(existsSync(join(install, 'Data/A.esp'))).toBe(false)
+    expect(read(install, 'Data/B.esp')).toBe('b')
+  })
+
+  it('leaves a file alone that Steam replaced, and drops its backup', () => {
+    const { install, folder } = makeGame()
+    stageMod(folder, 'a', { 'Data/Textures/sky.dds': 'mod sky' })
+    let state = deploy(folder, { mods: [mod('a', 1)], deployment: null })
+    // Steam verifies the game: a new file in place of the link.
+    rmSync(join(install, 'Data/Textures/sky.dds'))
+    writeFileSync(join(install, 'Data/Textures/sky.dds'), 'steam sky v2')
+    expect(deployState(folder, state).replaced).toBe(1)
+    state = purge(folder, state)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('steam sky v2')
+    expect(read(folder.modDir('a'), 'Data/Textures/sky.dds')).toBe('mod sky')
+  })
+
+  it('forks a mod into a real copy', () => {
+    const { folder } = makeGame()
+    stageMod(folder, 'a', { 'Data/A.esp': 'a' })
+    const copy = folder.fork('a')
+    writeFileSync(join(folder.modDir(copy), 'Data/A.esp'), 'edited')
+    expect(read(folder.modDir('a'), 'Data/A.esp')).toBe('a')
+  })
+})
+
+describe('links and names', () => {
+  it('parses nxm links', () => {
+    expect(parseNxm('nxm://skyrimspecialedition/mods/266/files/123?key=abc&expires=99&user_id=1')).toEqual({
+      domain: 'skyrimspecialedition', modId: '266', fileId: '123', key: 'abc', expires: '99',
+    })
+    expect(parseNxm('https://example.com')).toBeNull()
+  })
+
+  it('parses Thunderstore dependency strings', () => {
+    expect(parseDependency('BepInEx-BepInExPack-5.4.2100')).toEqual({ modId: 'BepInEx-BepInExPack', version: '5.4.2100' })
+    expect(parseDependency('a-b-c-1.0.0')).toEqual({ modId: 'a-b-c', version: '1.0.0' })
+  })
+
+  it('resolves hosts like Shiori does', () => {
+    expect(resolveHost('page', 'https://www.dropbox.com/s/abc/patch.zip?dl=0')).toBe('direct')
+    expect(dropboxFile('https://www.dropbox.com/s/abc/patch.zip?dl=0')).toBe('https://www.dropbox.com/s/abc/patch.zip?dl=1')
+    expect(resolveHost('page', 'https://mega.nz/file/abc#def')).toBe('mega')
+    expect(resolveHost('page', 'https://drive.google.com/file/d/xyz/view')).toBe('gdrive')
+    expect(resolveHost('page', 'https://vndb.org/r123')).toBe('page')
+    expect(safeFileName('../../evil.exe')).toBe('evil.exe')
+  })
+
+  it('knows split archives', () => {
+    expect(archiveType('a.7z.001')).toBe('7z')
+    expect(isLaterPart('a.part2.rar')).toBe(true)
+    expect(isLaterPart('a.part1.rar')).toBe(false)
+    expect(isLaterPart('a.z01')).toBe(true)
+  })
+
+  it('normalises game names for matching', () => {
+    expect(normalizeName('ELDEN RING™')).toBe(normalizeName('Elden Ring'))
+  })
+
+  it('splits MEGA keys', () => {
+    const { key, nonce, metaMac } = splitKey(base64Url('AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA'))
+    expect([key.length, nonce.length, metaMac.length]).toEqual([16, 8, 8])
+  })
+})

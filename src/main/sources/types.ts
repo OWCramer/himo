@@ -1,0 +1,49 @@
+// This Source Code Form is subject to the terms of the Mozilla Public License, v. 2.0.
+// If a copy of the MPL was not distributed with this file, You can obtain one at
+// https://mozilla.org/MPL/2.0/.
+
+import type { BrowseQuery, BrowseResult, Game, GameLinks, ModDetail, RemoteSource } from '@shared/types'
+import type { LayoutHints } from '../mods/layout'
+
+/** One file to download for an install. */
+export interface Download {
+  host: string
+  url: string
+  /** Other links for the same file, tried in order. */
+  mirrors?: Array<{ host: string; url: string }>
+  name?: string
+  size?: number
+  sha256?: string
+  md5?: string
+  headers?: Record<string, string>
+}
+
+/** What installing a mod takes: its files, and where they go. */
+export interface ResolvedInstall {
+  sourceId: string
+  fileId?: string
+  name: string
+  version?: string
+  author?: string
+  url?: string
+  downloads: Download[]
+  hints: Omit<LayoutHints, 'source'>
+  /** Other mods this one needs (Thunderstore dependencies), installed first. */
+  dependencies?: Array<{ modId: string; fileId?: string }>
+  /** A Windows installer (.exe) to run instead of unpacking (Shiori patches). */
+  installer?: boolean
+}
+
+/** The user has to do something in the browser first (Nexus's free download button). */
+export class NeedsBrowser extends Error {
+  constructor(readonly url: string, message: string, readonly waitKey: string) { super(message) }
+}
+
+export interface ModSource {
+  id: RemoteSource
+  /** Fills in this source's link for a game Himo doesn't know, by its name. */
+  match?(game: Pick<Game, 'appId' | 'name'>): Promise<Partial<GameLinks>>
+  browse(game: Game, query: BrowseQuery): Promise<BrowseResult>
+  detail(game: Game, modId: string): Promise<ModDetail>
+  resolve(game: Game, modId: string, fileId?: string, extra?: Record<string, string>): Promise<ResolvedInstall>
+}
