@@ -186,6 +186,8 @@ async function screenshots(dir: string): Promise<void> {
     const [source] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size })
     if (source) (await import('node:fs')).writeFileSync(join(dir, 'screen.png'), source.thumbnail.toPNG())
   }
+  // What the updater found on this channel (packaged builds only check).
+  ;(await import('node:fs')).writeFileSync(join(dir, 'update.json'), JSON.stringify(updates.updateState(), null, 2))
   app.exit(existsSync(paths.log) ? 1 : 0)
 }
 
