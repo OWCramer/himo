@@ -23,6 +23,7 @@ const games = [
   // Steam keeps PEAK's artwork in hashed folders; NieR's name has a colon and a ™.
   [3527290, 'PEAK', 'PEAK', ['PEAK.exe']],
   [524220, 'NieR:Automata™', 'NieRAutomata', ['NieRAutomata.exe']],
+  [218620, 'PAYDAY 2', 'PAYDAY 2', ['payday2_win32_release.exe', 'mods/base/mod.txt', 'assets/all_1.bundle']],
 ]
 
 for (const [appId, name, dir, files] of games) {

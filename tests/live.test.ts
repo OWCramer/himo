@@ -98,3 +98,32 @@ describe.skipIf(!live)('live matching', () => {
     expect(silksong[0]?.name).toMatch(/Hollow Knight/)
   }, 120_000)
 })
+
+describe.skipIf(!live)('live ModWorkshop and links', () => {
+  it('browses ModWorkshop, installs a BLT mod into mods/, and installs from a GitHub link', async () => {
+    const { execFileSync } = await import('node:child_process')
+    const { existsSync } = await import('node:fs')
+    const { modworkshop } = await import('../src/main/sources/modworkshop')
+    const steam = mkdtempSync(join(tmpdir(), 'himo-steam-'))
+    paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
+    execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
+    process.env.HIMO_STEAM_ROOT = steam
+    expect(await modworkshop.match!({ appId: 218620, name: 'PAYDAY 2' })).toEqual({ modworkshop: 1 })
+    const games = await import('../src/main/games')
+    const { trackedInstall, trackedLink } = await import('../src/main/jobs')
+    await games.scan()
+    const list = await modworkshop.browse(games.toGame('218620'), { query: 'BeardLib' })
+    expect(list.items[0]?.name).toBe('BeardLib')
+    expect(await trackedInstall('218620', 'modworkshop', '14924').done).toBe(true)
+    const install = join(steam, 'steamapps', 'common', 'PAYDAY 2')
+    expect(existsSync(join(install, 'mods', 'BeardLib', 'supermod.xml'))).toBe(true)
+
+    const linked = trackedLink('1966720', 'https://github.com/BepInEx/BepInEx')
+    const ok = await linked.done
+    if (!ok) process.stdout.write(`LINK JOB ${JSON.stringify((await import('../src/main/jobs')).jobs().find((j) => j.id === linked.id))}\n`)
+    expect(ok).toBe(true)
+    const mods = games.detail('1966720').mods
+    expect(mods[0]).toMatchObject({ source: 'link', sourceId: 'https://github.com/BepInEx/BepInEx', name: 'BepInEx' })
+    expect(existsSync(join(steam, 'steamapps', 'common', 'Lethal Company', 'winhttp.dll'))).toBe(true)
+  }, 240_000)
+})

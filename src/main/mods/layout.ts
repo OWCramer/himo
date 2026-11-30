@@ -14,6 +14,8 @@ export interface LayoutHints {
   /** Shiori's install rules: "root" or Ren'Py's "game", and a wrapper folder to step into. */
   into?: string
   strip?: string
+  /** ModWorkshop's type for the file ("blt", "beardlib"…), looked up in the game's modTypes. */
+  modType?: string
 }
 
 /** Maps a file's path inside the unpacked archive to its path under the game's root (or null to skip). */
@@ -33,6 +35,16 @@ function has(dir: string, name: string): string | undefined {
 
 function isDir(path: string): boolean {
   try { return statSync(path).isDirectory() } catch { return false }
+}
+
+/** Whether one of `names` is in `dir` or its subfolders, up to `depth` deep. */
+function hasFileWithin(dir: string, names: string[], depth: number): boolean {
+  for (const n of children(dir)) {
+    const path = join(dir, n)
+    if (isDir(path)) { if (depth > 1 && hasFileWithin(path, names, depth - 1)) return true }
+    else if (names.some((x) => x.toLowerCase() === n.toLowerCase())) return true
+  }
+  return false
 }
 
 /** Steps into lone wrapper folders (MyMod-v2/), but not into one the game itself has. */
@@ -105,6 +117,21 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
       return { root, map: (rel) => (skip(rel) ? null : `game/${rel}`) }
     }
     return { root, map: (rel) => (skip(rel) ? null : rel) }
+  }
+
+  // A ModWorkshop type with its own folder (PAYDAY 2's mods/, assets/mod_overrides/): each mod
+  // keeps a folder of its own in there, named by the archive's folder or else by the mod.
+  // Whatever its label, a mod with a mod.txt or supermod.xml is a BLT mod (BeardLib itself is one).
+  const blt = profile.modTypes?.blt && hasFileWithin(root, ['mod.txt', 'supermod.xml'], 2) ? profile.modTypes.blt : undefined
+  const typeRoot = blt ?? (hints.modType ? profile.modTypes?.[hints.modType] : undefined)
+  // Unless the archive brings that folder itself (mods/…), the mod goes inside it, even when it
+  // has folders that share a name with the game's (BeardLib's own Assets/).
+  if (typeRoot && !top.some((n) => n.toLowerCase() === typeRoot.split('/')[0]!.toLowerCase())) {
+    const raw = children(unpacked)
+    const single = raw.length === 1 && isDir(join(unpacked, raw[0]!))
+    const base = single ? unpacked : root
+    const folder = single ? '' : `${(hints.packageName ?? 'mod').replace(/[<>:"/\\|?*]/g, '')}/`
+    return { root: base, map: (rel) => (skip(rel) ? null : `${typeRoot}/${folder}${rel}`) }
   }
 
   // The archive mirrors the game's folders: it goes in at the root.

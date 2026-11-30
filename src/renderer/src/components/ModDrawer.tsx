@@ -31,6 +31,11 @@ export function ModDrawer({ game, mod, installed, onClose }: { game: Game; mod: 
 
   async function install() {
     if (!mod) return
+    if (d?.installVia === 'steam') {
+      // Steam installs Workshop items: the item opens in Steam, where Subscribe adds it.
+      void himo.openUrl(`steam://url/CommunityFilePage/${mod.id}`)
+      return
+    }
     setInstalling(true)
     try {
       await himo.install(game.id, mod.source, mod.id, chosen)
@@ -123,8 +128,9 @@ export function ModDrawer({ game, mod, installed, onClose }: { game: Game; mod: 
 
             <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">
               {installed && <span className="mr-auto text-sm text-ok">Installed. Installing again updates it.</span>}
+              {d?.installVia === 'steam' && <span className="mr-auto text-sm text-muted">Steam downloads Workshop items and keeps them up to date.</span>}
               <Button onClick={onClose}>Close</Button>
-              <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d} onClick={install}>{installed ? 'Reinstall' : 'Install'}</Button>
+              <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d} onClick={install}>{d?.installVia === 'steam' ? 'Subscribe in Steam' : installed ? 'Reinstall' : 'Install'}</Button>
             </div>
           </>
         )}

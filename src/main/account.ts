@@ -5,7 +5,7 @@
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
 import type { AccountState, RestorePlan, SignInProvider, SyncedSetup } from '@shared/types'
 import { folderOf, games, setEnabled, toGame } from './games'
-import { trackedInstall } from './jobs'
+import { trackedInstall, trackedLink } from './jobs'
 import { secrets, settings, updateSettings } from './store'
 
 /**
@@ -200,7 +200,7 @@ export async function restore(appIds: number[]): Promise<number> {
     void (async () => {
       for (const m of mods) {
         if (m.source === 'local' || m.source === 'fork') continue
-        const { done } = trackedInstall(game.id, m.source, m.sourceId, m.fileId)
+        const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId) : trackedInstall(game.id, m.source, m.sourceId, m.fileId)
         if (!(await done) || m.enabled) continue
         const installed = folderOf(game.id).load().mods.find((x) => x.source === m.source && x.sourceId === m.sourceId)
         if (installed) await setEnabled(game.id, installed.key, false)

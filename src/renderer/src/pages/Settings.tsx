@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink, KeyRound } from 'lucide-react'
-import type { NexusStatus, Settings, UpdateState } from '@shared/types'
+import type { NexusStatus, ServiceKey, Settings, UpdateState } from '@shared/types'
 import { errorText, himo, useHimoEvent, useSettings } from '../lib/api'
 import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/ui'
 import { toast } from '../App'
@@ -28,12 +28,14 @@ export function SettingsPage() {
         </Section>
 
         <Section title="Content">
-          <Row label="Show 18+ content" detail="Adult mods and patches from every site: Nexus Mods, GameBanana and Thunderstore mods marked 18+, and the Shiori list’s 18+ restorations. They’re labelled 18+ when shown.">
+          <Row label="Show 18+ content" detail="Adult mods and patches from every site: whatever Nexus Mods, GameBanana, Thunderstore, ModWorkshop, mod.io and the Steam Workshop mark as adult, and the Shiori list’s 18+ restorations. They’re labelled 18+ when shown.">
             <Switch label="Show 18+ content" checked={settings.showAdult} onChange={(showAdult) => void set({ showAdult })} />
           </Row>
         </Section>
 
         <NexusSection />
+
+        <KeysSection />
 
         <ArtworkSection />
 
@@ -124,6 +126,55 @@ function NexusSection() {
           </>
         )}
       </div>
+    </Section>
+  )
+}
+
+function KeyRow({ service, label, detail, getUrl }: { service: ServiceKey; label: string; detail: ReactNode; getUrl: string }) {
+  const has = useQuery({ queryKey: ['service-key', service], queryFn: () => himo.hasServiceKey(service) })
+  const client = useQueryClient()
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function save(value: string | null) {
+    setBusy(true)
+    try {
+      client.setQueryData(['service-key', service], await himo.setServiceKey(service, value))
+      setKey('')
+      void client.invalidateQueries({ queryKey: ['browse'] })
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div className="flex flex-col gap-2.5 px-4 py-3.5">
+      <div>
+        <div className="text-sm font-medium">{label}</div>
+        <div className="mt-0.5 text-xs text-muted">{detail}</div>
+      </div>
+      {has.data ? (
+        <div className="flex items-center gap-3">
+          <CheckCircle2 className="size-5 text-ok" />
+          <div className="flex-1 text-sm">Connected</div>
+          <Button variant="ghost" busy={busy} onClick={() => void save(null)}>Remove Key</Button>
+        </div>
+      ) : (
+        <>
+          <div className="flex gap-2">
+            <Input icon={<KeyRound className="size-4" />} type="password" placeholder="Paste your key" value={key} onChange={(e) => setKey(e.target.value)} className="flex-1" />
+            <Button busy={busy} disabled={!key.trim()} onClick={() => void save(key)}>Save</Button>
+          </div>
+          <button className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline" onClick={() => void himo.openUrl(getUrl)}>Get a key <ExternalLink className="size-3" /></button>
+        </>
+      )}
+    </div>
+  )
+}
+
+function KeysSection() {
+  return (
+    <Section title="Steam Workshop and mod.io">
+      <KeyRow service="steam" label="Steam Web API key" getUrl="https://steamcommunity.com/dev/apikey"
+        detail="To browse and search each game’s Steam Workshop. Subscribing still happens in Steam, which downloads Workshop items itself." />
+      <KeyRow service="modio" label="mod.io API key" getUrl="https://mod.io/me/access"
+        detail="Your free read-only key, from mod.io → Account → API Access. It’s used to browse and download mods for games on mod.io." />
     </Section>
   )
 }

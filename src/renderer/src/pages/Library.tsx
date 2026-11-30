@@ -53,7 +53,7 @@ export function LibraryPage() {
 }
 
 function sources(g: Game): number {
-  return [g.links.nexus, g.links.gamebanana, g.links.thunderstore, g.links.shiori].filter(Boolean).length
+  return [g.links.nexus, g.links.gamebanana, g.links.thunderstore, g.links.modworkshop, g.links.modio, g.links.shiori].filter(Boolean).length
 }
 
 function GameTile({ game }: { game: Game }) {
@@ -76,6 +76,8 @@ function GameTile({ game }: { game: Game }) {
           {game.links.nexus && <Badge>Nexus</Badge>}
           {game.links.gamebanana && <Badge>GB</Badge>}
           {game.links.thunderstore && <Badge>TS</Badge>}
+          {game.links.modworkshop && <Badge>MWS</Badge>}
+          {game.links.modio && <Badge>mod.io</Badge>}
           {game.links.shiori && <Badge tone="accent">Shiori</Badge>}
         </div>
       </div>

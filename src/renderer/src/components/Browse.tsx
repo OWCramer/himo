@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useInfiniteQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { Download, Heart, Search, SearchX } from 'lucide-react'
 import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModSummary, type RemoteSource } from '@shared/types'
 import { errorText, himo } from '../lib/api'
@@ -8,14 +8,19 @@ import { Badge, Empty, Input, Segmented, Spinner, cx } from './ui'
 import { ModDrawer } from './ModDrawer'
 
 export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
+  const modioKey = useQuery({ queryKey: ['service-key', 'modio'], queryFn: () => himo.hasServiceKey('modio') })
   const sources = useMemo(() => {
     const all: RemoteSource[] = []
     if (game.links.shiori) all.push('shiori')
     if (game.links.thunderstore) all.push('thunderstore')
     if (game.links.nexus) all.push('nexus')
     if (game.links.gamebanana) all.push('gamebanana')
+    if (game.links.modworkshop) all.push('modworkshop')
+    if (game.links.modio || modioKey.data) all.push('modio')
+    // Every Steam game can have a Workshop; the tab says when it doesn't, or needs a key.
+    all.push('workshop')
     return all
-  }, [game.links])
+  }, [game.links, modioKey.data])
   const [source, setSource] = useState<RemoteSource | undefined>(sources[0])
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')

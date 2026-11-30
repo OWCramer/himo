@@ -1,10 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderOpen, GitFork, GripVertical, Layers, Package, Trash2, Undo2, Upload } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod } from '@shared/types'
 import { errorText, himo } from '../lib/api'
 import { ago, plural } from '../lib/format'
-import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Switch } from './ui'
+import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
 import { toast } from '../App'
 
 export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
@@ -14,6 +14,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   const [dragging, setDragging] = useState<string | null>(null)
   const [order, setOrder] = useState<string[] | null>(null)
   const [removing, setRemoving] = useState<InstalledMod | null>(null)
+  const [linking, setLinking] = useState(false)
 
   const shown = useMemo(() => (order ? order.map((k) => mods.find((m) => m.key === k)!).filter(Boolean) : mods), [order, mods])
 
@@ -66,17 +67,19 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
     return (
       <Card>
         <Empty icon={<Package className="size-10" />} title="No mods yet" action={
-          <div className="flex gap-2"><Button variant="primary" onClick={onBrowse}>Browse Mods</Button><Button icon={<FileUp className="size-4" />} onClick={installFile}>Install from File…</Button></div>
+          <div className="flex gap-2"><Button variant="primary" onClick={onBrowse}>Browse Mods</Button><Button icon={<FileUp className="size-4" />} onClick={installFile}>Install from File…</Button><Button icon={<Link2 className="size-4" />} onClick={() => setLinking(true)}>Install from Link…</Button></div>
         }>
           Mods are kept beside the game and linked into its folder, so turning one off or removing it puts the game’s own files back.
         </Empty>
+        <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       </Card>
     )
   }
 
   return (
     <div className="flex flex-col gap-4">
-      <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'The game is back to its own files.')} onInstallFile={installFile} />
+      <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'The game is back to its own files.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
+      <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
 
       <Card className="overflow-hidden">
         <div className="grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2 text-[11px] font-semibold tracking-wider text-faint uppercase">
@@ -128,7 +131,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   )
 }
 
-function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile }: { detail: GameDetail; busy: string | null; onDeploy: () => void; onPurge: () => void; onInstallFile: () => void }) {
+function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile, onInstallLink }: { detail: GameDetail; busy: string | null; onDeploy: () => void; onPurge: () => void; onInstallFile: () => void; onInstallLink: () => void }) {
   const { deploy, game } = detail
   const state = deploy.replaced > 0
     ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: `Steam replaced ${plural(deploy.replaced, 'mod file')} (an update or Verify Files). Deploy again to put the mods back.` }
@@ -142,10 +145,32 @@ function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile }: { detail:
       <div className={cx('flex flex-1 items-center gap-2 text-sm', state.tone === 'warn' ? 'text-warn' : state.tone === 'ok' ? 'text-ok' : 'text-muted')}>
         {state.icon}<span>{state.text}</span>
       </div>
-      <Button icon={<FileUp className="size-4" />} onClick={onInstallFile}>Install from File…</Button>
+      <Button icon={<FileUp className="size-4" />} onClick={onInstallFile}>From File…</Button>
+      <Button icon={<Link2 className="size-4" />} onClick={onInstallLink}>From Link…</Button>
       <Button icon={<FolderOpen className="size-4" />} onClick={() => void himo.openFolder(game.id, 'staging')}>Mods Folder</Button>
       <Button icon={<Undo2 className="size-4" />} busy={busy === 'purge'} disabled={deploy.deployedFiles === 0} onClick={onPurge}>Purge</Button>
       <Button variant={deploy.inSync ? 'secondary' : 'primary'} icon={<Upload className="size-4" />} busy={busy === 'deploy'} onClick={onDeploy}>Deploy</Button>
     </div>
+  )
+}
+
+/** Installs a mod from a pasted link: a file, Google Drive, MEGA, Dropbox, WeTransfer, or GitHub. */
+function LinkInstall({ gameId, open, onClose }: { gameId: string; open: boolean; onClose: () => void }) {
+  const [url, setUrl] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function install() {
+    setBusy(true)
+    try {
+      await himo.installFromUrl(gameId, url.trim())
+      toast('info', 'Installing — see Downloads for progress.')
+      setUrl('')
+      onClose()
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open={open} onClose={onClose} title="Install from a link" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!/^https?:\/\//i.test(url.trim())} onClick={install}>Install</Button></>}>
+      <p className="mb-3 text-sm text-muted">A link to the mod’s file, a Google Drive, MEGA, Dropbox or WeTransfer link, or a GitHub project (its latest release is installed). Installing the same link again updates it.</p>
+      <Input icon={<Link2 className="size-4" />} placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) void install() }} autoFocus />
+    </Dialog>
   )
 }

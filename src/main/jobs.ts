@@ -15,9 +15,13 @@ import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shiori } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
+import { modworkshop } from './sources/modworkshop'
+import { modio } from './sources/modio'
+import { workshop } from './sources/workshop'
+import { resolveLink } from './sources/link'
 import { NeedsBrowser, type Download, type ModSource, type ResolvedInstall } from './sources/types'
 
-export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, shiori }
+export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, modworkshop, modio, workshop, shiori }
 
 interface Running { job: Job; abort: AbortController }
 
@@ -144,6 +148,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
         const named = join(parts, safeFileName(d.name) ?? result.name)
         renameSync(result.file, named)
         got.push(named)
+        if (!resolved.name) resolved = { ...resolved, name: basename(named).replace(/\.(zip|7z|rar)(\.\d+)?$/i, '') }
       }
     }
 
@@ -159,7 +164,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
         else renameSync(path, join(unpacked, basename(path))) // A loose .esp, .pak, .dll or .rpa.
       }
       update(r.job, { status: 'installing' })
-      files = folder.stage(unpacked, game.profile, { source, packageName: resolved.hints.packageName, into: resolved.hints.into, strip: resolved.hints.strip }, key).files
+      files = folder.stage(unpacked, game.profile, { ...resolved.hints, source }, key).files
     }
 
     const mod: InstalledMod = {
@@ -223,6 +228,26 @@ async function runWindowsInstaller(r: Running, gameId: string, got: string[], ke
     renameSync(join(folder.install, ...rel.split('/')), dest)
   }
   return added.length
+}
+
+/** Installs from a link the user pasted (a file, Drive, MEGA, Dropbox, WeTransfer, a GitHub
+ *  release). The same link again updates that mod. */
+export function trackedLink(gameId: string, url: string): { id: string; done: Promise<boolean> } {
+  const r = start(gameId, 'Installing from a link')
+  const done = (async () => {
+    try {
+      const resolved = await resolveLink(url)
+      if (resolved.name) update(r.job, { title: resolved.name })
+      const existing = folderOf(gameId).load().mods.find((m) => m.source === 'link' && m.sourceId === resolved.sourceId)
+      await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined)
+      finish(r, { status: 'done' })
+      return true
+    } catch (e) {
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      return false
+    }
+  })()
+  return { id: r.job.id, done }
 }
 
 /** Installs files the user picked (an archive, or a mod's loose files). */

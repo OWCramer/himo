@@ -13,6 +13,10 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
   - **Nexus Mods:** browsing needs no account. Downloading needs Himo connected to your Nexus account: until Nexus Mods registers Himo, that's a personal API key in Settings, which [their policy](docs/nexus.md) allows while Himo is being tested. Premium accounts download straight away; free accounts click *Slow download* on the page Himo opens, and the `nxm://` link brings the download back. The site’s *Mod Manager Download* buttons work too.
   - **GameBanana:** no key needed, and each file is checked against GameBanana’s MD5.
   - **Thunderstore:** installs each package’s dependencies first (BepInEx included), laid out the way r2modman does.
+  - **ModWorkshop:** no key needed (PAYDAY 2 and 3 and more); each file’s mod type picks its folder (PAYDAY 2’s `mods/` or `assets/mod_overrides/`).
+  - **mod.io:** with your free read-only key from mod.io’s API Access page, in Settings.
+  - **Steam Workshop:** browse and search with your Steam Web API key; *Subscribe in Steam* opens the item in Steam, which installs it.
+  - **A link:** paste a link to a file, Google Drive, MEGA, Dropbox or WeTransfer, or a GitHub project (its latest Windows release). The link is kept, so restoring on another PC downloads it again.
   - **Shiori:** your VN patches, with plain links, Google Drive, MEGA, Dropbox and WeTransfer; SHA-256 checked. Shiori’s Windows patch installers run on Windows.
 - **Stages, then deploys with hardlinks.** Each mod is a plain folder beside the game (the same drive, which hardlinks need). Deploying links the enabled mods’ files into the game; game files they replace are moved to a backup first. Drives that can’t hardlink (FAT, exFAT) get copies.
 - **Settles conflicts by order.** Drag mods up and down; the higher one wins a file both have. Each mod shows what it overrides.

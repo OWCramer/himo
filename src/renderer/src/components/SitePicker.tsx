@@ -1,14 +1,14 @@
 import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, ExternalLink, Search, SearchX } from 'lucide-react'
-import { SOURCE_NAMES, type Game, type GameLinks, type SiteGame } from '@shared/types'
+import { SOURCE_NAMES, type Game, type GameLinks, type LinkableSite, type SiteGame } from '@shared/types'
 import { errorText, himo } from '../lib/api'
 import { count } from '../lib/format'
 import { Badge, Button, Card, cx, Dialog, Input, Segmented, Spinner } from './ui'
 import { toast } from '../App'
 
-export type Site = 'nexus' | 'gamebanana' | 'thunderstore'
-const SITES: Site[] = ['nexus', 'gamebanana', 'thunderstore']
+export type Site = LinkableSite
+const SITES: Site[] = ['nexus', 'gamebanana', 'thunderstore', 'modworkshop', 'modio']
 
 function linked(game: Game, site: Site): string | undefined {
   const v = game.links[site]
@@ -16,7 +16,7 @@ function linked(game: Game, site: Site): string | undefined {
 }
 
 function asLinks(site: Site, id: string | undefined): GameLinks {
-  if (site === 'gamebanana') return { gamebanana: id ? Number(id) : undefined }
+  if (site === 'gamebanana' || site === 'modworkshop' || site === 'modio') return { [site]: id ? Number(id) : undefined }
   return { [site]: id }
 }
 
@@ -24,7 +24,9 @@ function asLinks(site: Site, id: string | undefined): GameLinks {
 function fromUrl(site: Site, text: string): string | undefined {
   const m = site === 'nexus' ? /nexusmods\.com\/([\w-]+)/i.exec(text)
     : site === 'gamebanana' ? /gamebanana\.com\/games\/(\d+)/i.exec(text)
-    : /thunderstore\.io\/c\/([\w-]+)/i.exec(text)
+    : site === 'modworkshop' ? /modworkshop\.net\/g\/(\d+)/i.exec(text)
+    : site === 'thunderstore' ? /thunderstore\.io\/c\/([\w-]+)/i.exec(text)
+    : null // mod.io's links name a game, not its number: search for it instead.
   return m?.[1]
 }
 
@@ -58,7 +60,7 @@ function SiteSearch({ game, site }: { game: Game; site: Site }) {
   const current = linked(game, site)
   return (
     <div className="flex flex-col gap-3">
-      <Input icon={<Search className="size-4" />} placeholder={`Search ${SOURCE_NAMES[site]}, or paste the game’s page`} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
+      <Input icon={<Search className="size-4" />} placeholder={site === 'modio' ? 'Search mod.io' : `Search ${SOURCE_NAMES[site]}, or paste the game’s page`} value={text} onChange={(e) => setText(e.target.value)} autoFocus />
       {pasted ? (
         <Row name={pasted} detail="From the link you pasted" chosen={current === pasted} onChoose={() => void link(game, site, pasted, client)} />
       ) : results.isLoading ? (
@@ -66,7 +68,7 @@ function SiteSearch({ game, site }: { game: Game; site: Site }) {
       ) : results.error ? (
         <div className="text-sm text-danger">{errorText(results.error)}</div>
       ) : (results.data ?? []).length === 0 ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-muted"><SearchX className="size-4" /> No games by that name. Try fewer words.</div>
+        <div className="flex items-center gap-2 py-4 text-sm text-muted"><SearchX className="size-4" /> {site === 'modio' && !query ? 'No match by name. Search mod.io (it needs your API key in Settings).' : 'No games by that name. Try fewer words.'}</div>
       ) : (
         <div className="flex flex-col gap-1">
           {(results.data ?? []).map((g) => (
@@ -122,7 +124,7 @@ export function FindOnSites({ game, onSearch }: { game: Game; onSearch: (site?: 
   return (
     <Card className="mt-4 p-4">
       <div className="mb-1 font-semibold">Find {game.name} on mod sites</div>
-      <p className="mb-3 text-sm text-muted">Himo didn’t find this game under the same name on Nexus Mods, GameBanana or Thunderstore.{found.length ? ' Are these it?' : ''}</p>
+      <p className="mb-3 text-sm text-muted">Himo didn’t find this game under the same name on a mod site.{found.length ? ' Are these it?' : ''}</p>
       {loading ? <Spinner /> : (
         <div className="flex flex-col gap-1.5">
           {found.map(({ site, best }) => (

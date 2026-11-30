@@ -2,16 +2,23 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-/** Where a mod came from. `local` is a file the user picked; `fork` is a copy they edit. */
-export type SourceId = 'nexus' | 'gamebanana' | 'thunderstore' | 'shiori' | 'local' | 'fork'
-export type RemoteSource = Exclude<SourceId, 'local' | 'fork'>
+/** Where a mod came from. `local` is a file the user picked; `link` a download link they pasted;
+ *  `fork` is a copy they edit. */
+export type SourceId = 'nexus' | 'gamebanana' | 'thunderstore' | 'modworkshop' | 'modio' | 'workshop' | 'shiori' | 'local' | 'link' | 'fork'
+export type RemoteSource = Exclude<SourceId, 'local' | 'link' | 'fork'>
+/** Sites a Steam game is linked to by picking the site's own game. */
+export type LinkableSite = 'nexus' | 'gamebanana' | 'thunderstore' | 'modworkshop' | 'modio'
 
 export const SOURCE_NAMES: Record<SourceId, string> = {
   nexus: 'Nexus Mods',
   gamebanana: 'GameBanana',
   thunderstore: 'Thunderstore',
+  modworkshop: 'ModWorkshop',
+  modio: 'mod.io',
+  workshop: 'Steam Workshop',
   shiori: 'Shiori',
   local: 'Local file',
+  link: 'Link',
   fork: 'Fork',
 }
 
@@ -20,6 +27,8 @@ export interface GameLinks {
   nexus?: string
   gamebanana?: number
   thunderstore?: string
+  modworkshop?: number
+  modio?: number
   /** The game has patches in the Shiori list. */
   shiori?: boolean
 }
@@ -30,6 +39,8 @@ export interface GameProfile {
   modRoot?: string
   /** BepInEx games (most Thunderstore games): plugins go to BepInEx/plugins/<package>/. */
   loader?: 'bepinex'
+  /** ModWorkshop's mod types (a file says which it is) and the folder each goes into. */
+  modTypes?: Record<string, string>
   /** Something the user should know (a mod loader to install first, files kept elsewhere). */
   note?: string
 }
@@ -51,6 +62,8 @@ export interface Game {
   mods: number
   enabled: number
 }
+
+export type ServiceKey = 'steam' | 'modio'
 
 /** A game as a mod site lists it, offered when linking a Steam game to that site. */
 export interface SiteGame {
@@ -98,6 +111,8 @@ export interface ModDetail extends ModSummary {
   files: ModFile[]
   /** Thunderstore dependency strings (Namespace-Name-1.2.3). */
   dependencies: string[]
+  /** Steam Workshop items are installed by Steam: Himo opens the item there to subscribe. */
+  installVia?: 'steam'
 }
 
 export interface InstalledMod {
@@ -227,11 +242,13 @@ export interface HimoApi {
   getGame(gameId: string): Promise<GameDetail>
   setLinks(gameId: string, links: GameLinks): Promise<Game>
   /** The site's games whose names match `query` (the Steam name by default), best first. */
-  findSiteGames(gameId: string, source: 'nexus' | 'gamebanana' | 'thunderstore', query?: string): Promise<SiteGame[]>
+  findSiteGames(gameId: string, source: LinkableSite, query?: string): Promise<SiteGame[]>
   browse(gameId: string, source: RemoteSource, query: BrowseQuery): Promise<BrowseResult>
   modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
   install(gameId: string, source: RemoteSource, modId: string, fileId?: string): Promise<string>
   installFromFile(gameId: string): Promise<string | null>
+  /** A download link: a file, Google Drive, MEGA, Dropbox, WeTransfer, or a GitHub release. */
+  installFromUrl(gameId: string, url: string): Promise<string>
   setEnabled(gameId: string, key: string, enabled: boolean): Promise<GameDetail>
   reorder(gameId: string, keys: string[]): Promise<GameDetail>
   uninstall(gameId: string, key: string): Promise<GameDetail>
@@ -248,6 +265,9 @@ export interface HimoApi {
   nexusSignIn(): Promise<NexusStatus>
   hasSteamGridDbKey(): Promise<boolean>
   setSteamGridDbKey(key: string | null): Promise<boolean>
+  /** The user's own keys for Steam (Workshop browsing) and mod.io; kept on the PC. */
+  hasServiceKey(service: ServiceKey): Promise<boolean>
+  setServiceKey(service: ServiceKey, key: string | null): Promise<boolean>
   account(): Promise<AccountState>
   signIn(provider: SignInProvider): Promise<void>
   signOut(): Promise<AccountState>
@@ -263,7 +283,7 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'hasServiceKey', 'setServiceKey', 'installFromUrl', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
   'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
