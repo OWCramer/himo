@@ -19,10 +19,15 @@ const PAGE = 24
 let appVersion = '0.1.0'
 export function setNexusAppVersion(version: string): void { appVersion = version }
 
+/** Nexus Mods' API policy asks every request to say which app (and release) sent it. */
+function appHeaders(): Record<string, string> {
+  return { 'Application-Name': 'Himo', 'Application-Version': appVersion }
+}
+
 async function gql<T>(query: string, variables: Record<string, unknown> = {}): Promise<T> {
   const body = await getJson<{ data?: T; errors?: Array<{ message: string }> }>(GRAPHQL, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...appHeaders() },
     body: JSON.stringify({ query, variables }),
   })
   if (body.errors?.length) throw new SourceError(`Nexus Mods: ${body.errors[0]!.message}`)
@@ -30,7 +35,55 @@ async function gql<T>(query: string, variables: Record<string, unknown> = {}): P
 }
 
 function restHeaders(key: string): Record<string, string> {
-  return { apikey: key, 'Application-Name': 'Himo', 'Application-Version': appVersion }
+  return { apikey: key, ...appHeaders() }
+}
+
+/**
+ * The slug Nexus Mods issues when it registers Himo. With it, users sign in with their Nexus
+ * account (SSO) and the site hands Himo a key for Himo; the policy only tolerates personal keys
+ * while an app is being tested. Until then, Settings takes a personal key.
+ */
+const SLUG = (import.meta.env.MAIN_VITE_NEXUS_SLUG as string | undefined) || undefined
+export const nexusSsoAvailable = !!SLUG
+
+let ssoAttempt: { socket: WebSocket; cancel: () => void } | null = null
+
+/**
+ * Nexus Mods' SSO (github.com/Nexus-Mods/sso-integration-demo, protocol 2): connect to its
+ * socket with a fresh id, send the user to the site to approve Himo, and the socket answers with
+ * an API key for Himo. Resolves with the account once the key is saved.
+ */
+export function nexusSignIn(openUrl: (url: string) => void): Promise<NexusStatus> {
+  if (!SLUG) return Promise.reject(new SourceError('This build of Himo isn’t registered with Nexus Mods yet; use a personal API key.'))
+  ssoAttempt?.cancel()
+  return new Promise((resolve, reject) => {
+    const id = crypto.randomUUID()
+    const socket = new WebSocket('wss://sso.nexusmods.com')
+    const timeout = setTimeout(() => finish(new SourceError('Nexus Mods sign-in timed out. Try again.')), 10 * 60_000)
+    const finish = (error?: Error, status?: NexusStatus): void => {
+      clearTimeout(timeout)
+      ssoAttempt = null
+      try { socket.close() } catch { /* already closed */ }
+      if (error) reject(error)
+      else resolve(status!)
+    }
+    ssoAttempt = { socket, cancel: () => finish(new SourceError('Cancelled.')) }
+    socket.addEventListener('open', () => {
+      socket.send(JSON.stringify({ id, token: null, protocol: 2 }))
+      openUrl(`https://www.nexusmods.com/sso?id=${id}&application=${SLUG}`)
+    })
+    socket.addEventListener('message', (event) => {
+      let message: { success?: boolean; error?: string; data?: { connection_token?: string; api_key?: string } }
+      try { message = JSON.parse(String(event.data)) } catch { return }
+      if (!message.success) return finish(new SourceError(`Nexus Mods sign-in failed: ${message.error ?? 'unknown error'}`))
+      if (message.data?.api_key) {
+        nexusKey.set(message.data.api_key)
+        void nexusStatus().then((status) => finish(undefined, status), (e: Error) => finish(e))
+      }
+      // A connection_token only lets the socket resume; Himo starts a new attempt instead.
+    })
+    socket.addEventListener('error', () => finish(new SourceError('Couldn’t reach Nexus Mods’ sign-in service.')))
+  })
 }
 
 export const nexusKey = {
@@ -40,12 +93,12 @@ export const nexusKey = {
 
 export async function nexusStatus(): Promise<NexusStatus> {
   const key = nexusKey.get()
-  if (!key) return { hasKey: false }
+  if (!key) return { hasKey: false, sso: nexusSsoAvailable }
   try {
     const user = await getJson<{ name: string; is_premium: boolean }>(`${REST}/users/validate.json`, { headers: restHeaders(key) })
-    return { hasKey: true, name: user.name, premium: user.is_premium }
+    return { hasKey: true, sso: nexusSsoAvailable, name: user.name, premium: user.is_premium }
   } catch (e) {
-    return { hasKey: true, error: e instanceof SourceError && e.status === 401 ? 'Nexus Mods rejected this API key.' : (e as Error).message }
+    return { hasKey: true, sso: nexusSsoAvailable, error: e instanceof SourceError && e.status === 401 ? 'Nexus Mods rejected this API key.' : (e as Error).message }
   }
 }
 

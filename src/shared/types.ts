@@ -173,6 +173,8 @@ export interface Settings {
 
 export interface NexusStatus {
   hasKey: boolean
+  /** This build is registered with Nexus Mods, so users sign in instead of pasting a key. */
+  sso: boolean
   name?: string
   premium?: boolean
   error?: string
@@ -229,6 +231,7 @@ export interface HimoApi {
   setSettings(patch: Partial<Omit<Settings, 'links'>>): Promise<Settings>
   nexusStatus(): Promise<NexusStatus>
   setNexusKey(key: string | null): Promise<NexusStatus>
+  nexusSignIn(): Promise<NexusStatus>
   account(): Promise<AccountState>
   signIn(provider: SignInProvider): Promise<void>
   signOut(): Promise<AccountState>
@@ -244,7 +247,7 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
   'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 

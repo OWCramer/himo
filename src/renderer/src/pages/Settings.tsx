@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink, KeyRound } from 'lucide-react'
-import type { Settings, UpdateState } from '@shared/types'
+import type { NexusStatus, Settings, UpdateState } from '@shared/types'
 import { errorText, himo, useHimoEvent, useSettings } from '../lib/api'
 import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/ui'
 import { toast } from '../App'
@@ -75,38 +75,52 @@ function NexusSection() {
   const status = useQuery({ queryKey: ['nexus'], queryFn: () => himo.nexusStatus() })
   const client = useQueryClient()
   const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
-  async function save(value: string | null) {
-    setBusy(true)
+  const [busy, setBusy] = useState<'key' | 'sso' | null>(null)
+  const [showKey, setShowKey] = useState(false)
+  async function act(which: 'key' | 'sso', work: () => Promise<NexusStatus>) {
+    setBusy(which)
     try {
-      const s = await himo.setNexusKey(value)
+      const s = await work()
       client.setQueryData(['nexus'], s)
       setKey('')
       if (s.error) toast('error', s.error)
-    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(null) }
   }
   const s = status.data
   return (
     <Section title="Nexus Mods">
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <div className="text-sm text-muted">
-          Browsing Nexus Mods needs nothing. Downloading needs your personal API key, which stays on this PC, encrypted by the system keychain. Premium accounts download straight away; free accounts click <b>Slow download</b> on the page Himo opens.
+          Browsing Nexus Mods needs nothing. Downloading needs Himo connected to your Nexus account; the key stays on this PC, encrypted by the system keychain, and only goes to Nexus Mods. Premium accounts download straight away; free accounts click <b>Slow download</b> on the page Himo opens.
         </div>
         {s?.hasKey && !s.error ? (
           <div className="flex items-center gap-3">
             <CheckCircle2 className="size-5 text-ok" />
             <div className="flex-1 text-sm"><b>{s.name}</b> · {s.premium ? 'Premium' : 'Free account'}</div>
-            <Button variant="ghost" busy={busy} onClick={() => void save(null)}>Remove Key</Button>
+            <Button variant="ghost" busy={busy === 'key'} onClick={() => void act('key', () => himo.setNexusKey(null))}>Disconnect</Button>
           </div>
         ) : (
-          <div className="flex gap-2">
-            <Input icon={<KeyRound className="size-4" />} type="password" placeholder="Paste your API key" value={key} onChange={(e) => setKey(e.target.value)} className="flex-1" />
-            <Button variant="primary" busy={busy} disabled={!key.trim()} onClick={() => void save(key)}>Save</Button>
-          </div>
+          <>
+            {s?.sso && (
+              <Button variant="primary" className="w-fit" busy={busy === 'sso'} onClick={() => void act('sso', () => himo.nexusSignIn())}>Log in with Nexus Mods</Button>
+            )}
+            {busy === 'sso' && <div className="text-xs text-muted">Approve Himo on the Nexus Mods page that opened; this finishes by itself.</div>}
+            {s?.sso && !showKey ? (
+              <button className="w-fit text-xs text-faint hover:text-text" onClick={() => setShowKey(true)}>Use a personal API key instead (for testing)</button>
+            ) : (
+              <>
+                {!s?.sso && <div className="text-xs text-warn">Personal API keys are for testing Himo. Once Nexus Mods registers Himo, you’ll sign in with your Nexus account here instead.</div>}
+                <div className="flex gap-2">
+                  <Input icon={<KeyRound className="size-4" />} type="password" placeholder="Paste your personal API key" value={key} onChange={(e) => setKey(e.target.value)} className="flex-1" />
+                  <Button variant={s?.sso ? 'secondary' : 'primary'} busy={busy === 'key'} disabled={!key.trim()} onClick={() => void act('key', () => himo.setNexusKey(key))}>Save</Button>
+                </div>
+                <button className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline" onClick={() => void himo.openUrl('https://www.nexusmods.com/users/myaccount?tab=api')}>
+                  Your personal API key <ExternalLink className="size-3" />
+                </button>
+              </>
+            )}
+          </>
         )}
-        <button className="inline-flex w-fit items-center gap-1 text-xs text-accent hover:underline" onClick={() => void himo.openUrl('https://next.nexusmods.com/settings/api-keys')}>
-          Get your API key <ExternalLink className="size-3" />
-        </button>
       </div>
     </Section>
   )

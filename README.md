@@ -9,7 +9,7 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
 - **Finds your games.** Every Steam library on the computer. On macOS, also the Windows games in CrossOver and Whisky bottles; on Linux, Flatpak Steam and Proton games.
 - **Matches them to mod sites.** A curated list for well-known games ([`data/games.json`](data/games.json)), then by Steam name. **Link sites** fixes a wrong match.
 - **Browses and installs.** Search, sort, descriptions, screenshots and file choice for each site, in one place.
-  - **Nexus Mods:** browsing needs no account. Downloading needs your [personal API key](https://next.nexusmods.com/settings/api-keys) in Settings. Premium accounts download straight away; free accounts click *Slow download* on the page Himo opens, and the `nxm://` link brings the download back. The site’s *Mod Manager Download* buttons work too.
+  - **Nexus Mods:** browsing needs no account. Downloading needs Himo connected to your Nexus account: until Nexus Mods registers Himo, that's a personal API key in Settings, which [their policy](docs/nexus.md) allows while Himo is being tested. Premium accounts download straight away; free accounts click *Slow download* on the page Himo opens, and the `nxm://` link brings the download back. The site’s *Mod Manager Download* buttons work too.
   - **GameBanana:** no key needed, and each file is checked against GameBanana’s MD5.
   - **Thunderstore:** installs each package’s dependencies first (BepInEx included), laid out the way r2modman does.
   - **Shiori:** your VN patches, with plain links, Google Drive, MEGA, Dropbox and WeTransfer; SHA-256 checked. Shiori’s Windows patch installers run on Windows.
@@ -46,7 +46,7 @@ npm run dist         # installers for this OS into dist/
 
 `node scripts/fake-steam.mjs <folder>` makes a fake Steam library. Run Himo with `HIMO_STEAM_ROOT=<folder>` to use it, and `HIMO_SCREENSHOTS=<dir>` to screenshot each page and quit: CI does this on all three systems on every push.
 
-Accounts need a Supabase project; see [docs/accounts.md](docs/accounts.md). Without one, Himo builds and works without accounts.
+Accounts need a Supabase project; see [docs/accounts.md](docs/accounts.md). Without one, Himo builds and works without accounts. Nexus Mods sign-in needs the slug Nexus issues on registration; see [docs/nexus.md](docs/nexus.md), which also covers how Himo follows Nexus’s API policy.
 
 ## How it’s put together
 

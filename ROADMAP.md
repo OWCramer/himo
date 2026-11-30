@@ -17,6 +17,10 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 - **Mashups.** Fork two mods into one; the agent resolves where they overlap.
 - **Sharing.** A fork can be exported as a zip with its changes listed, giving credit to the original authors. Uploading to the sites is left to the user, following each site’s rules on derivatives.
 
+## Before a public launch
+
+- **Register Himo with Nexus Mods** and switch to its sign-in (SSO). Their API policy only tolerates personal API keys while an app is being tested; see [docs/nexus.md](docs/nexus.md). The SSO code is in place and turns on with the slug.
+
 ## Next
 
 - **Bethesda load order:** manage `plugins.txt` and `loadorder.txt`, sort with LOOT’s masterlist, and show missing masters.

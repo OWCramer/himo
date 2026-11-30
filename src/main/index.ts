@@ -9,7 +9,7 @@ import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, jobs, onJobs, SOURCES } from './jobs'
-import { nexusKey, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
+import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 
@@ -230,6 +230,7 @@ const api: HimoApi = {
     nexusKey.set(key?.trim() || null)
     return nexusStatus()
   },
+  nexusSignIn: () => nexusSignIn(openUrl),
   account: async () => account.accountState(),
   signIn: (provider) => account.signIn(provider),
   signOut: () => account.signOut(),
