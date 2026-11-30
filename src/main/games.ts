@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Game, GameDetail, GameLinks, InstalledMod } from '@shared/types'
+import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder } from '@shared/types'
 import { known } from './catalog'
 import { engineOf, unmetRequirements } from './loaders'
 import { deploy, deployState, purge } from './mods/deploy'
@@ -12,8 +12,9 @@ import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
 import { findSteamRoots, gameId, installedGames, type SteamGame } from './steam/library'
-import { readJson, paths, setGameLinks, settings, writeJson } from './store'
-import { join } from 'node:path'
+import { readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync } from 'node:fs'
+import { dirname, join, relative, sep } from 'node:path'
 
 interface Entry { steam: SteamGame; folder: GameFolder }
 
@@ -67,7 +68,8 @@ export function toGame(id: string): Game {
     windowsBuild: e.steam.windowsBuild,
     bottle: e.steam.bottle,
     links: links(e, id),
-    profile: known(e.steam.appId)?.profile ?? {},
+    // A folder the user chose for this game's mods wins over the one Himo knows.
+    profile: { ...(known(e.steam.appId)?.profile ?? {}), ...(settings().modRoots?.[id] !== undefined ? { modRoot: settings().modRoots[id] || undefined } : {}) },
     mods: state.mods.length,
     enabled: state.mods.filter((m) => m.enabled).length,
   }
@@ -77,12 +79,25 @@ export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
   const engine = engineOf(e.steam.installPath)
+  const locations = Object.fromEntries(state.mods.map((m) => [m.key, commonFolder(e.folder.files(m.key))]))
+  // Unreal games only load .pak mods from under Content/Paks.
+  const misplaced: Record<string, string> = {}
+  if (engine.unreal) {
+    for (const m of state.mods) {
+      const files = e.folder.files(m.key)
+      if (files.length && files.every((f) => /\.(pak|utoc|ucas|sig|txt|md)$/i.test(f)) && files.some((f) => /\.pak$/i.test(f)) && !/(^|\/)content\/paks(\/|$)/i.test(locations[m.key] ?? '')) {
+        misplaced[m.key] = `${engine.unreal}/Content/Paks/~mods`
+      }
+    }
+  }
   return {
     game: toGame(id),
     mods: [...state.mods].sort((a, b) => b.priority - a.priority),
     deploy: deployState(e.folder, state),
     engine,
     unmet: unmetRequirements(e.folder, state.mods, engine),
+    locations,
+    misplaced,
   }
 }
 
@@ -222,4 +237,87 @@ export function addMod(id: string, mod: InstalledMod, replacing?: string): Promi
     notify('game-changed', id)
     return detail(id)
   })
+}
+
+/** The deepest folder all of a mod's files share ('' when they start in the game's own folder). */
+export function commonFolder(files: string[]): string {
+  if (files.length === 0) return ''
+  const dirs = files.map((f) => f.split('/').slice(0, -1))
+  const first = dirs[0]!
+  let n = 0
+  while (n < first.length && dirs.every((d) => d[n]?.toLowerCase() === first[n]!.toLowerCase())) n++
+  return first.slice(0, n).join('/')
+}
+
+/** A folder path under the game's, tidied: forward slashes, no leading or trailing slash. */
+function cleanFolder(folder: string): string {
+  const parts = folder.replaceAll('\\', '/').split('/').filter((p) => p && p !== '.')
+  if (parts.includes('..')) throw new Error('That folder is outside the game’s folder.')
+  return parts.join('/')
+}
+
+/**
+ * Moves a mod's files to another folder under the game's: its staged copy is laid out again
+ * (everything below the folder its files share moves along), then deployed where it now goes.
+ * With `remember`, the game's new mods go there too.
+ */
+export function moveMod(id: string, key: string, folder: string, remember: boolean): Promise<GameDetail> {
+  return serial(id, () => {
+    const target = cleanFolder(folder)
+    const f = folderOf(id)
+    let state = f.load()
+    if (!state.mods.some((m) => m.key === key)) throw new Error('That mod isn’t installed.')
+    const deployed = !!state.deployment
+    if (deployed) state = purge(f, state)
+    const files = f.files(key)
+    const base = commonFolder(files)
+    const dir = f.modDir(key)
+    for (const rel of files) {
+      const rest = base ? rel.slice(base.length + 1) : rel
+      const to = target ? `${target}/${rest}` : rest
+      if (to.toLowerCase() === rel.toLowerCase()) continue
+      const dest = join(dir, ...to.split('/'))
+      mkdirSync(dirname(dest), { recursive: true })
+      renameSync(join(dir, ...rel.split('/')), dest)
+    }
+    pruneEmpty(dir)
+    if (remember) updateSettings({ modRoots: { ...settings().modRoots, [id]: target } })
+    if (deployed || settings().autoDeploy) state = deploy(f, state)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+function pruneEmpty(dir: string): void {
+  for (const entry of readdirSync(dir)) {
+    const path = join(dir, entry)
+    if (statSync(path).isDirectory()) {
+      pruneEmpty(path)
+      if (readdirSync(path).length === 0) rmdirSync(path)
+    }
+  }
+}
+
+/** Folders worth offering when moving one of a game's mods. */
+export function modFolders(id: string): ModFolder[] {
+  const e = entry(id)
+  const install = e.steam.installPath
+  const engine = engineOf(install)
+  const found: ModFolder[] = [{ path: '', label: 'The game’s folder' }]
+  const add = (path: string, label: string): void => { if (!found.some((x) => x.path.toLowerCase() === path.toLowerCase())) found.push({ path, label }) }
+  if (engine.unreal) add(`${engine.unreal}/Content/Paks/~mods`, 'Unreal Engine mods (.pak files)')
+  const profile = toGame(id).profile
+  if (profile.modRoot) add(profile.modRoot, 'The game’s mods folder')
+  if (engine.bepinex || profile.loader === 'bepinex') add('BepInEx/plugins', 'BepInEx plugins')
+  if (engine.melonloader) add('Mods', 'MelonLoader mods')
+  for (const loc of Object.values(detail(id).locations)) if (loc) add(loc, 'Where another mod is')
+  for (const name of ['Mods', 'mods', 'Data', 'plugins']) if (existsSync(join(install, name))) add(name, 'A folder the game has')
+  return found
+}
+
+/** The folder the user picked, relative to the game's, or null when it isn't inside it. */
+export function relativeToGame(id: string, picked: string): string | null {
+  const rel = relative(entry(id).steam.installPath, picked)
+  if (rel.startsWith('..') || /^[a-z]:/i.test(rel)) return null
+  return rel.split(sep).join('/')
 }

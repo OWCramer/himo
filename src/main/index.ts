@@ -225,6 +225,16 @@ const api: HimoApi = {
   deploy: (id) => gamesApi.deployGame(id),
   purge: (id) => gamesApi.purgeGame(id),
   forkMod: (id, key) => gamesApi.forkMod(id, key),
+  moveMod: (id, key, folder, remember) => gamesApi.moveMod(id, key, folder, remember),
+  modFolders: async (id) => gamesApi.modFolders(id),
+  chooseGameFolder: async (id) => {
+    const install = gamesApi.steamGame(id).installPath
+    const result = await dialog.showOpenDialog(window!, { title: 'Choose a folder in the game', defaultPath: install, properties: ['openDirectory', 'createDirectory'] })
+    if (result.canceled || !result.filePaths[0]) return null
+    const rel = gamesApi.relativeToGame(id, result.filePaths[0])
+    if (rel === null) throw new Error('Choose a folder inside the game’s folder.')
+    return rel
+  },
   openFolder: async (id, which, key) => {
     const folder = gamesApi.folderOf(id)
     const path = which === 'game' ? folder.install : which === 'mod' && key ? folder.modDir(key) : folder.root

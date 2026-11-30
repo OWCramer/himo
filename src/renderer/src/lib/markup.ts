@@ -4,7 +4,9 @@ import { marked } from 'marked'
 /** Nexus Mods descriptions are BBCode (with some HTML line breaks mixed in). */
 export function bbcodeToHtml(text: string): string {
   let html = text
-    .replace(/&/g, '&amp;')
+    // Nexus sends its text with HTML's characters already escaped (&lt;, &#92;): escape only
+    // the ampersands that don't start one.
+    .replace(/&(?!(#\d+|#x[\da-f]+|[a-z]+\d*);)/gi, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/&lt;br\s*\/?&gt;/gi, '<br>')
@@ -24,17 +26,24 @@ export function bbcodeToHtml(text: string): string {
     [/\[right\]([\s\S]*?)\[\/right\]/gi, '<div>$1</div>'],
     [/\[quote[^\]]*\]([\s\S]*?)\[\/quote\]/gi, '<blockquote>$1</blockquote>'],
     [/\[spoiler\]([\s\S]*?)\[\/spoiler\]/gi, '<details><summary>Spoiler</summary>$1</details>'],
+    // One line of code stays in the text; several make a block.
+    [/\[code\]((?:(?!<br>)[\s\S])*?)\[\/code\]/gi, '<code>$1</code>'],
     [/\[code\]([\s\S]*?)\[\/code\]/gi, '<pre><code>$1</code></pre>'],
     [/\[heading\]([\s\S]*?)\[\/heading\]/gi, '<h2>$1</h2>'],
     [/\[line\]/gi, '<hr>'],
     [/\[youtube\]([\w-]+)\[\/youtube\]/gi, '<a href="https://www.youtube.com/watch?v=$1">YouTube video</a>'],
     [/\[\*\]/g, '<li>'],
-    [/\[list(=1)?\]/gi, '<ul>'],
-    [/\[\/list\]/gi, '</ul>'],
+    [/\[\/\*\]/g, '</li>'],
+    [/\[list=1\]((?:(?!\[list)[\s\S])*?)\[\/list\]/gi, '<ol>$1</ol>'],
+    [/\[list\]((?:(?!\[list)[\s\S])*?)\[\/list\]/gi, '<ul>$1</ul>'],
   ]
   // Nested tags need a few passes.
   for (let pass = 0; pass < 4; pass++) for (const [re, to] of rules) html = html.replace(re, to)
-  return html.replace(/<span data-size="([5-7])">([\s\S]*?)<\/span>/g, '<h3>$2</h3>')
+  return html
+    .replace(/<span data-size="([4-7])">([\s\S]*?)<\/span>/g, '<h3>$2</h3>')
+    // Nexus puts a line break after every line, lists included: drop the ones between items.
+    .replace(/<br>\s*(?=<\/?(li|ul|ol)>)/g, '')
+    .replace(/(<\/?(?:ul|ol)>|<\/li>)\s*<br>/g, '$1')
 }
 
 /** A mod description as safe HTML: no scripts, styles, frames or forms; links open outside. */

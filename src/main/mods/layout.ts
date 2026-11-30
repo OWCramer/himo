@@ -35,6 +35,24 @@ function isDir(path: string): boolean {
   try { return statSync(path).isDirectory() } catch { return false }
 }
 
+const PAK = /\.(pak|utoc|ucas|sig)$/i
+const DOCS = /\.(txt|md|pdf|png|jpe?g|webp|url|html?)$/i
+
+/** An Unreal Engine game's project folder: the one with Content/Paks (not Engine/). */
+export function unrealProject(install: string): string | undefined {
+  return children(install).find((n) => n.toLowerCase() !== 'engine' && isDir(join(install, n, 'Content', 'Paks')))
+}
+
+function allFiles(dir: string, prefix = ''): string[] {
+  const out: string[] = []
+  for (const n of children(dir)) {
+    const path = join(dir, n)
+    if (isDir(path)) out.push(...allFiles(path, `${prefix}${n}/`))
+    else out.push(`${prefix}${n}`)
+  }
+  return out
+}
+
 /** Steps into lone wrapper folders (MyMod-v2/), but not into one the game itself has. */
 function contentRoot(unpacked: string, install: string, keep: string[]): string {
   let root = unpacked
@@ -105,6 +123,21 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
       return { root, map: (rel) => (skip(rel) ? null : `game/${rel}`) }
     }
     return { root, map: (rel) => (skip(rel) ? null : rel) }
+  }
+
+  // Unreal Engine games load .pak mods from <Project>/Content/Paks/~mods/ (and its subfolders).
+  const unreal = profile.modRoot ? undefined : unrealProject(install)
+  if (unreal) {
+    const paks = `${unreal}/Content/Paks`
+    const lower = top.map((n) => n.toLowerCase())
+    const under = (prefix: string): { root: string; map: Layout } => ({ root, map: (rel) => (skip(rel) ? null : `${prefix}/${rel}`) })
+    if (lower.includes('~mods')) return under(paks)
+    if (lower.includes('paks')) return under(`${unreal}/Content`)
+    if (lower.includes('content')) return under(unreal)
+    const files = allFiles(root)
+    if (!lower.includes(unreal.toLowerCase()) && files.some((f) => PAK.test(f)) && files.every((f) => PAK.test(f) || DOCS.test(f))) {
+      return under(`${paks}/~mods`)
+    }
   }
 
   // The archive mirrors the game's folders: it goes in at the root.

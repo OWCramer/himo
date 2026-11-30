@@ -25,6 +25,8 @@ const games = [
   [524220, 'NieR:Automata™', 'NieRAutomata', ['NieRAutomata.exe']],
   // A Unity IL2CPP game, with a BepInEx plugin installed but no BepInEx (the installed list says so).
   [2527500, 'MiSide', 'MiSide', ['MiSide.exe', 'UnityPlayer.dll', 'GameAssembly.dll']],
+  // An Unreal Engine game, with a .pak mod staged in its root (where Himo 0.1.4 put them).
+  [3000001, 'DragonSword: Awakening', 'DragonSword Awakening', ['DS.exe', 'Engine/Binaries/ThirdParty/x.dll', 'DS/Content/Paks/DS-Windows.pak']],
 ]
 
 for (const [appId, name, dir, files] of games) {
@@ -50,6 +52,14 @@ const miside = join(apps, 'himo', '2527500')
 write(join(miside, 'mods', 'c9d0e1f2', 'BepInEx', 'plugins', 'MitaOutfits', 'MitaOutfits.dll'), 'plugin')
 write(join(miside, 'state.json'), JSON.stringify({
   mods: [{ key: 'c9d0e1f2', source: 'gamebanana', sourceId: '500000', name: 'Mita Outfits', author: 'someone', enabled: true, priority: 1, installedAt: now, files: 1 }],
+  deployment: null,
+}, null, 2))
+
+const ds = join(apps, 'himo', '3000001')
+write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.pak'), 'voice')
+write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.utoc'), 'voice')
+write(join(ds, 'state.json'), JSON.stringify({
+  mods: [{ key: 'a0b1c2d3', source: 'nexus', sourceId: '103', name: 'Japanese voice Dub', enabled: true, priority: 1, installedAt: now, files: 2 }],
   deployment: null,
 }, null, 2))
 

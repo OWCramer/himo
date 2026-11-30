@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, Trash2, Undo2, Upload } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AlertTriangle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
 import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
@@ -16,6 +16,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   const [order, setOrder] = useState<string[] | null>(null)
   const [removing, setRemoving] = useState<InstalledMod | null>(null)
   const [linking, setLinking] = useState(false)
+  const [moving, setMoving] = useState<InstalledMod | null>(null)
 
   const shown = useMemo(() => (order ? order.map((k) => mods.find((m) => m.key === k)!).filter(Boolean) : mods), [order, mods])
 
@@ -118,8 +119,15 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                 {conflicts.loses.get(m.key) ? <Badge tone="warn"><Layers className="size-3" />{conflicts.loses.get(m.key)} overridden</Badge> : null}
               </div>
               <div className="truncate text-xs text-muted">
-                {[m.author, plural(m.files, 'file'), `installed ${ago(m.installedAt)}`].filter(Boolean).join(' · ')}
+                {[m.author, plural(m.files, 'file'), `in ${detail.locations[m.key] || 'the game’s folder'}`, `installed ${ago(m.installedAt)}`].filter(Boolean).join(' · ')}
               </div>
+              {detail.misplaced[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">The game loads .pak mods from {detail.misplaced[m.key]}</span>
+                  <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
+                </div>
+              )}
               {(detail.unmet[m.key] ?? []).map((r) => (
                 <div key={r.loader ?? r.modId ?? r.url ?? r.name} className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
@@ -135,12 +143,15 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
               <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
+              <IconButton label="Move: install it in another folder" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>
               <IconButton label="Fork: make an editable copy" onClick={() => run(m.key, () => himo.forkMod(game.id, m.key), `Forked ${m.name}. The copy is on and the original is off.`)}><GitFork className="size-4" /></IconButton>
               <IconButton label="Uninstall" className="hover:text-danger" onClick={() => setRemoving(m)}><Trash2 className="size-4" /></IconButton>
             </div>
           </div>
         ))}
       </Card>
+
+      {moving && <MoveDialog gameId={game.id} mod={moving} current={detail.locations[moving.key] ?? ''} onClose={() => setMoving(null)} onMoved={(d) => client.setQueryData(['game', game.id], d)} />}
 
       <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Uninstall ${removing?.name ?? ''}?`} footer={
         <>
@@ -194,6 +205,54 @@ function LinkInstall({ gameId, open, onClose }: { gameId: string; open: boolean;
     <Dialog open={open} onClose={onClose} title="Install from a link" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!/^https?:\/\//i.test(url.trim())} onClick={install}>Install</Button></>}>
       <p className="mb-3 text-sm text-muted">A link to the mod’s file, a Google Drive, MEGA, Dropbox or WeTransfer link, or a GitHub project (its latest release is installed). Installing the same link again updates it.</p>
       <Input icon={<Link2 className="size-4" />} placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) void install() }} autoFocus />
+    </Dialog>
+  )
+}
+
+/**
+ * Where a mod's files go, changed: a folder that suits the game (Unreal's ~mods, the game's mods
+ * folder, BepInEx plugins), where other mods are, or any folder inside the game's.
+ */
+function MoveDialog({ gameId, mod, current, onClose, onMoved }: { gameId: string; mod: InstalledMod; current: string; onClose: () => void; onMoved: (d: GameDetail) => void }) {
+  const folders = useQuery({ queryKey: ['mod-folders', gameId], queryFn: () => himo.modFolders(gameId) })
+  const [path, setPath] = useState(current)
+  const [remember, setRemember] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const options = [...(folders.data ?? [])]
+  if (!options.some((f) => f.path === path)) options.push({ path, label: 'Chosen' })
+  async function choose() {
+    try {
+      const picked = await himo.chooseGameFolder(gameId)
+      if (picked !== null) setPath(picked)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+  async function move() {
+    setBusy(true)
+    try {
+      onMoved(await himo.moveMod(gameId, mod.key, path, remember))
+      toast('success', `Moved ${mod.name} to ${path || 'the game’s folder'}.`)
+      onClose()
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open onClose={onClose} title={`Move ${mod.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={path === current && !remember} onClick={move}>Move</Button></>}>
+      <p className="mb-3 text-sm text-muted">Its files are in <b className="text-text">{current || 'the game’s folder'}</b>. Pick where they should go instead; Himo moves them and puts the game’s own files back where they were.</p>
+      <div className="flex flex-col gap-1">
+        {options.map((f) => (
+          <label key={f.path} className={cx('flex items-center gap-3 rounded-lg border px-3 py-2 text-sm', path === f.path ? 'border-accent bg-accent-soft/40' : 'border-line hover:bg-surface-2')}>
+            <input type="radio" name="folder" className="accent-[var(--accent)]" checked={path === f.path} onChange={() => setPath(f.path)} />
+            <div className="min-w-0 flex-1">
+              <div className="truncate font-medium">{f.path || 'The game’s folder'}</div>
+              <div className="text-xs text-muted">{f.path === current ? 'Where it is now' : f.label}</div>
+            </div>
+          </label>
+        ))}
+      </div>
+      <Button className="mt-3" icon={<FolderOpen className="size-4" />} onClick={choose}>Choose a folder…</Button>
+      <label className="mt-4 flex items-center gap-2 text-sm">
+        <input type="checkbox" className="accent-[var(--accent)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+        Put this game’s new mods there too, when they don’t say where they go
+      </label>
     </Dialog>
   )
 }

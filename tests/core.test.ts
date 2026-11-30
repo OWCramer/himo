@@ -268,3 +268,25 @@ describe('requirements and loaders', async () => {
     expect(requirementFromLink('DeltaPatcher', 'https://github.com/x/y/releases').source).toBeUndefined()
   })
 })
+
+describe('Unreal Engine games', () => {
+  const ue = { 'DS.exe': 'MZ', 'Engine/Binaries/x': '', 'DS/Content/Paks/DS-Windows.pak': 'vanilla' }
+  it('puts loose .pak files, and folders of them, in Content/Paks/~mods', () => {
+    const { install } = makeGame(ue)
+    const u = join(root, 'u')
+    write(u, { 'JP Voice/Characters_P.pak': 'x', 'JP Voice/Characters_P.utoc': 'x', 'JP Voice/Story/Story_P.pak': 'y', 'JP Voice/README.txt': 'r' })
+    const { map } = planLayout(u, install, {}, { source: 'nexus' })
+    expect(map('Characters_P.pak')).toBe('DS/Content/Paks/~mods/Characters_P.pak')
+    expect(map('Story/Story_P.pak')).toBe('DS/Content/Paks/~mods/Story/Story_P.pak')
+  })
+  it('follows an archive that brings its own ~mods or Content folder', () => {
+    const { install } = makeGame(ue)
+    const a = join(root, 'a')
+    write(a, { '~mods/x.pak': '' })
+    // A lone ~mods folder is stepped into: what's in it is loose .pak files.
+    expect(planLayout(a, install, {}, { source: 'nexus' }).map('x.pak')).toBe('DS/Content/Paks/~mods/x.pak')
+    const b = join(root, 'b')
+    write(b, { 'Content/Paks/~mods/y.pak': '', 'Content/Movies/z.mp4': '' })
+    expect(planLayout(b, install, {}, { source: 'nexus' }).map('Movies/z.mp4')).toBe('DS/Content/Movies/z.mp4')
+  })
+})

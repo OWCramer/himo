@@ -4,7 +4,7 @@
 
 import { existsSync } from 'node:fs'
 import { LOADER_NAMES, type GameEngine, type InstalledMod, type Loader, type Requirement } from '@shared/types'
-import { resolveCaseInsensitive } from './mods/layout'
+import { resolveCaseInsensitive, unrealProject } from './mods/layout'
 import type { GameFolder } from './mods/staging'
 
 /**
@@ -33,6 +33,7 @@ export function engineOf(install: string): GameEngine {
     il2cpp: has(install, 'GameAssembly.dll'),
     bepinex: has(install, 'BepInEx/core') && (has(install, 'winhttp.dll') || has(install, 'doorstop_config.ini') || has(install, 'version.dll')),
     melonloader: has(install, 'MelonLoader') && has(install, 'version.dll'),
+    unreal: unrealProject(install),
   }
 }
 

@@ -126,6 +126,8 @@ export interface GameEngine {
   il2cpp: boolean
   bepinex: boolean
   melonloader: boolean
+  /** An Unreal Engine game's project folder (its .pak mods go in <it>/Content/Paks/~mods). */
+  unreal?: string
 }
 
 /** Where a link inside Himo leads, when it's a mod Himo can show itself. */
@@ -194,6 +196,17 @@ export interface GameDetail {
   engine: GameEngine
   /** Requirements that aren't met, by mod key (missing or turned off). */
   unmet: Record<string, Requirement[]>
+  /** The folder under the game's each mod's files go in ('' is the game's own folder), by key. */
+  locations: Record<string, string>
+  /** Mods in a folder the game won't load them from, and where they should go, by key
+   *  (an Unreal game's .pak mods outside Content/Paks). */
+  misplaced: Record<string, string>
+}
+
+/** A folder offered when moving a mod. */
+export interface ModFolder {
+  path: string
+  label: string
 }
 
 export type JobStatus = 'queued' | 'waiting' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed' | 'cancelled'
@@ -231,6 +244,8 @@ export interface Settings {
   autoDeploy: boolean
   /** Himo opens Nexus Mods' "Mod Manager Download" links (nxm://), instead of Vortex or MO2. */
   handleNxm: boolean
+  /** Folders (under the game's) the user chose for a game's new mods, by game id. */
+  modRoots: Record<string, string>
   /** Per-game links the user set (or Himo matched), by game id. */
   links: Record<string, GameLinks>
 }
@@ -313,6 +328,11 @@ export interface HimoApi {
   restorePlan(): Promise<RestorePlan[]>
   restore(appIds: number[]): Promise<number>
   forkMod(gameId: string, key: string): Promise<GameDetail>
+  /** Moves a mod's files to another folder under the game's (and, if asked, its new mods too). */
+  moveMod(gameId: string, key: string, folder: string, remember: boolean): Promise<GameDetail>
+  modFolders(gameId: string): Promise<ModFolder[]>
+  /** A folder inside the game's, picked in the system's dialog ('' for the game folder). */
+  chooseGameFolder(gameId: string): Promise<string | null>
   checkForUpdates(): Promise<UpdateState>
   installUpdate(): Promise<void>
   version(): Promise<string>
@@ -322,7 +342,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
