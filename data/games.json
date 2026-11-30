@@ -24,8 +24,6 @@
     "1366540": {"name": "Dyson Sphere Program", "nexus": "dysonsphereprogram", "thunderstore": "dyson-sphere-program", "loader": "bepinex"},
     "493520": {"name": "GTFO", "thunderstore": "gtfo", "loader": "bepinex"},
     "3146520": {"name": "WEBFISHING", "thunderstore": "webfishing"},
-    "450540": {"name": "Hot Dogs, Horseshoes & Hand Grenades", "thunderstore": "h3vr", "loader": "bepinex"},
-    "218620": {"name": "PAYDAY 2", "modworkshop": 1, "modTypes": {"blt": "mods", "beardlib": "assets/mod_overrides", "mod_overrides": "assets/mod_overrides", "mod_overrides_blobbed": "assets/mod_overrides"}, "note": "Most mods need SuperBLT (and many BeardLib): install them from ModWorkshop first."},
-    "1272080": {"name": "PAYDAY 3", "modworkshop": 853}
+    "450540": {"name": "Hot Dogs, Horseshoes & Hand Grenades", "thunderstore": "h3vr", "loader": "bepinex"}
   }
 }

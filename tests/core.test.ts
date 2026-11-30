@@ -235,32 +235,6 @@ describe('matching names', async () => {
   })
 })
 
-describe('ModWorkshop types', () => {
-  const profile = { modTypes: { blt: 'mods', beardlib: 'assets/mod_overrides', mod_overrides: 'assets/mod_overrides' } }
-  it('puts BLT mods (BeardLib included) in mods/, keeping their folder', () => {
-    const { install } = makeGame({ 'payday2_win32_release.exe': 'MZ', 'assets/all.bundle': 'x' })
-    const u = join(root, 'u')
-    write(u, { 'BeardLib/mod.txt': '{}', 'BeardLib/main.xml': '<x/>', 'BeardLib/Classes/a.lua': '' })
-    const { map, root: start } = planLayout(u, install, profile, { source: 'modworkshop', modType: 'beardlib', packageName: 'BeardLib' })
-    expect(map(join('BeardLib', 'mod.txt').split('\\').join('/').replace(/^/, start === u ? '' : ''))).toBe('mods/BeardLib/mod.txt')
-  })
-  it('puts a loose BLT mod in its own folder, even with folders named like the game’s', () => {
-    const { install } = makeGame({ 'payday2_win32_release.exe': 'MZ', 'assets/all.bundle': 'x', 'mods/base/mod.txt': '' })
-    const u = join(root, 'u3')
-    write(u, { 'supermod.xml': '<x/>', 'main.xml': '<x/>', 'Assets/guis/a.texture': '', 'Classes/a.lua': '' })
-    const { map } = planLayout(u, install, profile, { source: 'modworkshop', modType: 'beardlib', packageName: 'BeardLib' })
-    expect(map('supermod.xml')).toBe('mods/BeardLib/supermod.xml')
-    expect(map('Assets/guis/a.texture')).toBe('mods/BeardLib/Assets/guis/a.texture')
-  })
-  it('puts override mods in assets/mod_overrides/, in a folder named for the mod when loose', () => {
-    const { install } = makeGame({ 'payday2_win32_release.exe': 'MZ', 'assets/all.bundle': 'x' })
-    const u = join(root, 'u2')
-    write(u, { 'units/mask.texture': 'x', 'guis/icon.texture': 'y' })
-    const { map } = planLayout(u, install, profile, { source: 'modworkshop', modType: 'mod_overrides', packageName: 'Cool Mask' })
-    expect(map('units/mask.texture')).toBe('assets/mod_overrides/Cool Mask/units/mask.texture')
-  })
-})
-
 describe('requirements and loaders', async () => {
   const { engineOf, loaderNeeded, loaderNamed, withStatus, unmetRequirements } = await import('../src/main/loaders')
   const { requirementFromLink } = await import('../src/main/sources/requirements')

@@ -53,7 +53,7 @@ export function GamePage() {
             <Info className="mt-0.5 size-4 shrink-0" /> <span>{game.profile.note}</span>
           </div>
         )}
-        {!game.links.nexus && !game.links.gamebanana && !game.links.thunderstore && !game.links.modworkshop && !game.links.modio && (
+        {!game.links.nexus && !game.links.gamebanana && !game.links.thunderstore && (
           <FindOnSites game={game} onSearch={(site) => setLinking({ site })} />
         )}
         <div className="mt-5 mb-5">
@@ -77,8 +77,6 @@ function SourceChips({ game }: { game: Game }) {
     ['nexus', 'Nexus Mods', game.links.nexus ? SITE_URL.nexus(game.links.nexus) : undefined],
     ['gamebanana', 'GameBanana', game.links.gamebanana ? SITE_URL.gamebanana(game.links.gamebanana) : undefined],
     ['thunderstore', 'Thunderstore', game.links.thunderstore ? SITE_URL.thunderstore(game.links.thunderstore) : undefined],
-    ['modworkshop', 'ModWorkshop', game.links.modworkshop ? `https://modworkshop.net/g/${game.links.modworkshop}` : undefined],
-    ['modio', 'mod.io', game.links.modio ? 'https://mod.io/g' : undefined],
     ['shiori', 'Shiori', game.links.shiori ? 'https://github.com/OWCramer/shiori-patches' : undefined],
   ]
   return (

@@ -11,7 +11,6 @@ import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
-import { modworkshop } from './sources/modworkshop'
 import { findSteamRoots, gameId, installedGames, type SteamGame } from './steam/library'
 import { readJson, paths, setGameLinks, settings, writeJson } from './store'
 import { join } from 'node:path'
@@ -102,9 +101,8 @@ async function matchMissing(): Promise<void> {
     if (tried[id] && Date.now() - tried[id]! < 30 * 86_400_000) continue
     const current = links(e, id)
     const found: Partial<GameLinks> = {}
-    // mod.io is left to the picker: its keys allow 60 requests a minute, too few for a library.
-    for (const source of [nexus, gamebanana, thunderstore, modworkshop]) {
-      const key = source.id as 'nexus' | 'gamebanana' | 'thunderstore' | 'modworkshop'
+    for (const source of [nexus, gamebanana, thunderstore]) {
+      const key = source.id as 'nexus' | 'gamebanana' | 'thunderstore'
       if (current[key] !== undefined) continue
       try { Object.assign(found, await source.match!({ appId: e.steam.appId, name: e.steam.name })) } catch { /* try again next time */ }
     }

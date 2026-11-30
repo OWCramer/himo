@@ -99,37 +99,25 @@ describe.skipIf(!live)('live matching', () => {
   }, 120_000)
 })
 
-describe.skipIf(!live)('live ModWorkshop and links', () => {
-  it('browses ModWorkshop, installs a BLT mod into mods/, and installs from a GitHub link', async () => {
+describe.skipIf(!live)('live links', () => {
+  it('installs from a GitHub link, picking the Windows build', async () => {
     const { execFileSync } = await import('node:child_process')
     const { existsSync } = await import('node:fs')
-    const { modworkshop } = await import('../src/main/sources/modworkshop')
     const steam = mkdtempSync(join(tmpdir(), 'himo-steam-'))
     paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
-    expect(await modworkshop.match!({ appId: 218620, name: 'PAYDAY 2' })).toEqual({ modworkshop: 1 })
     const games = await import('../src/main/games')
-    const { trackedInstall, trackedLink } = await import('../src/main/jobs')
+    const { trackedLink } = await import('../src/main/jobs')
     await games.scan()
-    const list = await modworkshop.browse(games.toGame('218620'), { query: 'BeardLib' })
-    expect(list.items[0]?.name).toBe('BeardLib')
-    expect(await trackedInstall('218620', 'modworkshop', '14924').done).toBe(true)
-    const install = join(steam, 'steamapps', 'common', 'PAYDAY 2')
-    expect(existsSync(join(install, 'mods', 'BeardLib', 'supermod.xml'))).toBe(true)
-
-    const linked = trackedLink('1966720', 'https://github.com/BepInEx/BepInEx')
-    const ok = await linked.done
-    if (!ok) process.stdout.write(`LINK JOB ${JSON.stringify((await import('../src/main/jobs')).jobs().find((j) => j.id === linked.id))}\n`)
-    expect(ok).toBe(true)
-    const mods = games.detail('1966720').mods
-    expect(mods[0]).toMatchObject({ source: 'link', sourceId: 'https://github.com/BepInEx/BepInEx', name: 'BepInEx' })
+    expect(await trackedLink('1966720', 'https://github.com/BepInEx/BepInEx').done).toBe(true)
+    expect(games.detail('1966720').mods[0]).toMatchObject({ source: 'link', sourceId: 'https://github.com/BepInEx/BepInEx', name: 'BepInEx' })
     expect(existsSync(join(steam, 'steamapps', 'common', 'Lethal Company', 'winhttp.dll'))).toBe(true)
   }, 240_000)
 })
 
 describe.skipIf(!live)('live requirements and links', () => {
-  it('reads Nexus and ModWorkshop requirements, resolves mod links, and installs BepInEx 6', async () => {
+  it('reads Nexus requirements, resolves mod links, and installs BepInEx 6', async () => {
     const { execFileSync } = await import('node:child_process')
     const { existsSync } = await import('node:fs')
     const steam = mkdtempSync(join(tmpdir(), 'himo-steam-'))
@@ -138,17 +126,13 @@ describe.skipIf(!live)('live requirements and links', () => {
     process.env.HIMO_STEAM_ROOT = steam
     const games = await import('../src/main/games')
     await games.scan()
-    const { modworkshop } = await import('../src/main/sources/modworkshop')
     const stardew = games.toGame('413150')
     const cp = await nexus.detail(stardew, '1915')
     expect(cp.requirements).toContainEqual(expect.objectContaining({ source: 'nexus', modId: '2400' }))
-    const menu = await modworkshop.detail(games.toGame('218620'), '58869')
-    expect(menu.requirements[0]).toMatchObject({ source: 'modworkshop', modId: '58342' })
 
     const { resolveModLink } = await import('../src/main/links')
     const all = games.games()
     expect(await resolveModLink('https://www.nexusmods.com/stardewvalley/mods/2400', all)).toEqual({ gameId: '413150', source: 'nexus', modId: '2400' })
-    expect(await resolveModLink('https://modworkshop.net/mod/14924', all)).toEqual({ gameId: '218620', source: 'modworkshop', modId: '14924' })
     expect(await resolveModLink('https://thunderstore.io/package/notnotnotswipez/MoreCompany/', all)).toEqual({ gameId: '1966720', source: 'thunderstore', modId: 'notnotnotswipez-MoreCompany' })
     expect(await resolveModLink('https://www.nexusmods.com/skyrim/mods/1', all)).toBeNull() // not installed here
 

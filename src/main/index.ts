@@ -12,7 +12,6 @@ import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader } from './jobs'
 import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
-import { serviceKeys } from './keys'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
@@ -42,7 +41,7 @@ function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): voi
 
 function openUrl(url: string): void {
   // Web pages, and steam:// to start a game. Nothing else leaves the app.
-  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$|steam:\/\/url\/CommunityFilePage\/\d+$)/i.test(url)) void shell.openExternal(url)
+  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$)/i.test(url)) void shell.openExternal(url)
 }
 
 function registerProtocols(): void {
@@ -254,8 +253,6 @@ const api: HimoApi = {
   nexusSignIn: () => nexusSignIn(openUrl),
   hasSteamGridDbKey: async () => !!steamGridDbKey.get(),
   setSteamGridDbKey: (key) => steamGridDbKey.set(key?.trim() || null),
-  hasServiceKey: async (service) => !!serviceKeys.get(service),
-  setServiceKey: (service, key) => serviceKeys.set(service, key?.trim() || null),
   installFromUrl: async (id, url) => trackedLink(id, url).id,
   account: async () => account.accountState(),
   signIn: (provider) => account.signIn(provider),

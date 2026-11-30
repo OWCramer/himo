@@ -12,7 +12,5 @@ export function requirementFromLink(name: string, url: string | undefined): Requ
   if (gb) return { name, source: 'gamebanana', modId: gb[1], url: link }
   const nx = link && /nexusmods\.com\/[\w-]+\/mods\/(\d+)/i.exec(link)
   if (nx) return { name, source: 'nexus', modId: nx[1], url: link }
-  const mws = link && /modworkshop\.net\/mod\/(\d+)/i.exec(link)
-  if (mws) return { name, source: 'modworkshop', modId: mws[1], url: link }
   return { name, url: link }
 }

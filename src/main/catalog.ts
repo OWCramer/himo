@@ -10,8 +10,6 @@ interface CatalogEntry extends GameProfile {
   nexus?: string
   gamebanana?: number
   thunderstore?: string
-  modworkshop?: number
-  modio?: number
 }
 
 const games = catalog.games as Record<string, CatalogEntry>
@@ -20,6 +18,6 @@ const games = catalog.games as Record<string, CatalogEntry>
 export function known(appId: number): { links: GameLinks; profile: GameProfile } | undefined {
   const entry = games[String(appId)]
   if (!entry) return undefined
-  const { nexus, gamebanana, thunderstore, modworkshop, modio, modRoot, loader, note, modTypes } = entry
-  return { links: { nexus, gamebanana, thunderstore, modworkshop, modio }, profile: { modRoot, loader, note, modTypes } }
+  const { nexus, gamebanana, thunderstore, modRoot, loader, note } = entry
+  return { links: { nexus, gamebanana, thunderstore }, profile: { modRoot, loader, note } }
 }

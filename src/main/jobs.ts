@@ -16,13 +16,10 @@ import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shiori } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
-import { modworkshop } from './sources/modworkshop'
-import { modio } from './sources/modio'
-import { workshop } from './sources/workshop'
 import { resolveLink } from './sources/link'
 import { NeedsBrowser, type Download, type ModSource, type ResolvedInstall } from './sources/types'
 
-export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, modworkshop, modio, workshop, shiori }
+export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, shiori }
 
 interface Running { job: Job; abort: AbortController }
 

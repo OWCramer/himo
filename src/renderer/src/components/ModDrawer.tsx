@@ -48,11 +48,6 @@ export function ModDrawer() {
 
   async function install() {
     if (!current || !d) return
-    if (d.installVia === 'steam') {
-      // Steam installs Workshop items: the item opens in Steam, where Subscribe adds it.
-      void himo.openUrl(`steam://url/CommunityFilePage/${current.modId}`)
-      return
-    }
     setInstalling(true)
     try {
       await himo.install(current.gameId, current.source, current.modId, chosen, withIt)
@@ -136,7 +131,7 @@ export function ModDrawer() {
                             key={key(r)}
                             requirement={r}
                             checked={!skip.has(key(r)) && !r.optional}
-                            canInstall={installable(r) && r.status === 'missing' && d.installVia !== 'steam'}
+                            canInstall={installable(r) && r.status === 'missing'}
                             onToggle={(on) => setSkip((s) => { const n = new Set(s); if (on) n.delete(key(r)); else n.add(key(r)); return n })}
                             onOpen={() => openRequirement(r)}
                           />
@@ -175,9 +170,8 @@ export function ModDrawer() {
             <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">
               {installed && <span className="mr-auto text-sm text-ok">Installed. Installing again updates it.</span>}
               {!installed && withIt.length > 0 && <span className="mr-auto text-sm text-muted">Also installs {withIt.map((r) => r.name).join(', ')} first.</span>}
-              {d?.installVia === 'steam' && <span className="mr-auto text-sm text-muted">Steam downloads Workshop items and keeps them up to date.</span>}
               <Button onClick={() => viewer.close()}>Close</Button>
-              <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId} onClick={install}>{d?.installVia === 'steam' ? 'Subscribe in Steam' : installed ? 'Reinstall' : 'Install'}</Button>
+              <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId} onClick={install}>{installed ? 'Reinstall' : 'Install'}</Button>
             </div>
           </>
         )}
