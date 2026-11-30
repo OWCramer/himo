@@ -49,7 +49,7 @@ export function ModDrawer({ game, mod, installed, onClose }: { game: Game; mod: 
       <aside className={cx('absolute top-0 right-0 flex h-full w-[min(720px,92vw)] flex-col border-l border-line bg-surface shadow-2xl transition-transform duration-200', mod ? 'translate-x-0' : 'translate-x-full')}>
         {mod && (
           <>
-            <div className="flex items-start gap-3 border-b border-line px-6 pt-8 pb-4">
+            <div className="flex items-start gap-3 border-b border-line px-6 pt-12 pb-4">
               <div className="min-w-0 flex-1">
                 <h2 className="text-xl font-bold tracking-tight">{mod.name}</h2>
                 <div className="mt-1 flex flex-wrap items-center gap-3 text-sm text-muted">

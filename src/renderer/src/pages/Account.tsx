@@ -25,7 +25,7 @@ export function AccountPage() {
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-8 pt-8 pb-12">
+    <div className="mx-auto max-w-2xl px-8 pt-14 pb-12">
       <h1 className="mb-2 text-2xl font-bold tracking-tight">Account</h1>
       <p className="mb-6 text-sm text-muted">Sign in to keep each game’s mod setup (which mods, from where, on or off, in what order) and your settings with your account. On another PC, sign in and restore to install the same mods. Mod files and API keys stay on each PC.</p>
 

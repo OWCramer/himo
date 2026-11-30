@@ -27,7 +27,7 @@ export function LibraryPage() {
   }
 
   return (
-    <div className="mx-auto max-w-[1400px] px-8 pt-8 pb-12">
+    <div className="mx-auto max-w-[1400px] px-8 pt-14 pb-12">
       <div className="mb-6 flex flex-wrap items-center gap-3">
         <h1 className="mr-auto text-2xl font-bold tracking-tight">Library</h1>
         <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'modded', label: 'Modded' }, { value: 'moddable', label: 'Has mods' }]} />

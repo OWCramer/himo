@@ -21,7 +21,8 @@ export function App() {
     <div className="flex h-full">
       <Sidebar />
       <main className="relative flex min-w-0 flex-1 flex-col">
-        {mac && <div className="drag absolute inset-x-0 top-0 z-10 h-7" />}
+        {/* The window's title bar: drag here to move it (its buttons are drawn over the right end). */}
+        <div className="drag absolute inset-x-0 top-0 z-10 h-10" />
         <UpdateBanner />
         <div className="min-h-0 flex-1 overflow-y-auto">
           <Routes>
@@ -47,8 +48,8 @@ function Sidebar() {
   const item = ({ isActive }: { isActive: boolean }) =>
     cx('flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')
   return (
-    <aside className={cx('flex w-60 shrink-0 flex-col border-r border-line bg-surface-2/60', mac ? 'pt-10' : 'pt-4')}>
-      <div className={cx('flex items-center gap-2 px-5 pb-4', mac && 'drag')}>
+    <aside className={cx('flex w-60 shrink-0 flex-col border-r border-line bg-surface-2/60', mac ? 'pt-10' : 'pt-0')}>
+      <div className={cx('drag flex items-center gap-2 px-5', mac ? 'pb-4' : 'h-14')}>
         <Ribbon className="size-6 text-accent" />
         <span className="text-lg font-bold tracking-tight">Himo</span>
         <span className="text-sm text-faint">紐</span>

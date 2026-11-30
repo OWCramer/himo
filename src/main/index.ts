@@ -4,7 +4,7 @@
 
 import { appendFileSync, existsSync, mkdirSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import * as gamesApi from './games'
@@ -94,6 +94,12 @@ function artHandler(request: Request): Promise<Response> | Response {
   return net.fetch(`https://shared.steamstatic.com/store_item_assets/steam/apps/${appId}/${file}`)
 }
 
+/** The window buttons on Windows and Linux: no background of their own, symbols in the theme's ink. */
+function titleBarOverlay(): Electron.TitleBarOverlayOptions {
+  const dark = nativeTheme.shouldUseDarkColors
+  return { color: '#00000000', symbolColor: dark ? '#f2eef5' : '#221d26', height: 40 }
+}
+
 function createWindow(): void {
   window = new BrowserWindow({
     width: 1280,
@@ -102,8 +108,11 @@ function createWindow(): void {
     minHeight: 600,
     show: false,
     title: 'Himo',
-    backgroundColor: nativeTheme.shouldUseDarkColors ? '#16131a' : '#faf8f5',
-    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    backgroundColor: nativeTheme.shouldUseDarkColors ? '#121015' : '#f6f2ec',
+    // No title bar: the page runs to the top of the window. macOS keeps its traffic lights;
+    // Windows and Linux get their minimise/maximise/close buttons drawn over the page.
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    ...(process.platform === 'darwin' ? {} : { titleBarOverlay: titleBarOverlay() }),
     autoHideMenuBar: true,
     icon: join(__dirname, '../../resources/icon.png'),
     webPreferences: {
@@ -126,6 +135,11 @@ function createWindow(): void {
     if (process.env.HIMO_SCREENSHOTS) void screenshots(process.env.HIMO_SCREENSHOTS)
   })
   window.on('closed', () => { window = null })
+  if (process.platform !== 'darwin') {
+    const restyle = (): void => window?.setTitleBarOverlay(titleBarOverlay())
+    nativeTheme.on('updated', restyle)
+    window.on('closed', () => nativeTheme.off('updated', restyle))
+  }
 }
 
 /** The smoke test: opens each page, saves a picture of it, and quits (with code 1 if the app logged an error). */
@@ -146,6 +160,16 @@ async function screenshots(dir: string): Promise<void> {
     const image = await window!.webContents.capturePage()
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
+  }
+  // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
+  // over the page aren't part of the page's own picture.
+  if (process.platform !== 'darwin' && modded) {
+    await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/game/${encodeURIComponent(modded.id)}`)}`)
+    await wait(2500)
+    const { screen } = await import('electron')
+    const size = screen.getPrimaryDisplay().size
+    const [source] = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: size })
+    if (source) (await import('node:fs')).writeFileSync(join(dir, 'screen.png'), source.thumbnail.toPNG())
   }
   app.exit(existsSync(paths.log) ? 1 : 0)
 }

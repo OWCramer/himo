@@ -4,6 +4,7 @@
 
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary } from '@shared/types'
 import { normalizeName } from '../catalog'
+import { settings } from '../store'
 import { getJson, SourceError } from './http'
 import type { ModSource, ResolvedInstall } from './types'
 
@@ -27,6 +28,8 @@ interface GbRecord {
   _aGame?: { _idRow: number; _sName: string }
   _sDescription?: string
   _sText?: string
+  /** "show", or "warn" (suggestive) / "hide" (nudity): GameBanana's own 18+ marking. */
+  _sInitialVisibility?: string
   _aFiles?: GbFile[]
 }
 interface GbFile { _idRow: number; _sFile: string; _nFilesize?: number; _sDownloadUrl: string; _sMd5Checksum?: string; _tsDateAdded?: number; _sDescription?: string; _sVersion?: string }
@@ -53,6 +56,7 @@ function summary(r: GbRecord): ModSummary {
     updated: ts ? new Date(ts * 1000).toISOString() : undefined,
     version: r._sVersion || undefined,
     url: r._sProfileUrl,
+    adult: r._sInitialVisibility !== undefined && r._sInitialVisibility !== 'show',
   }
 }
 
@@ -79,7 +83,7 @@ export const gamebanana: ModSource = {
       ? await getJson<GbList>(`${API}/Util/Search/Results?_sModelName=Mod&_sSearchString=${encodeURIComponent(query.query.trim())}&_idGameRow=${id}&_nPage=${page}`)
       : await getJson<GbList>(`${API}/Game/${id}/Subfeed?_nPage=${page}&_sSort=${query.sort === 'new' ? 'new' : query.sort === 'updated' ? 'updated' : 'default'}`)
     return {
-      items: list._aRecords.filter((r) => r._sModelName === 'Mod').map(summary),
+      items: list._aRecords.filter((r) => r._sModelName === 'Mod').map(summary).filter((m) => settings().showAdult || !m.adult),
       hasMore: !list._aMetadata._bIsComplete,
     }
   },

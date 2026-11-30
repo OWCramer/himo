@@ -20,7 +20,7 @@ export function DownloadsPage() {
   const { data: jobs } = useJobs()
   const { data: games } = useGames()
   return (
-    <div className="mx-auto max-w-3xl px-8 pt-8 pb-12">
+    <div className="mx-auto max-w-3xl px-8 pt-14 pb-12">
       <h1 className="mb-6 text-2xl font-bold tracking-tight">Downloads</h1>
       {!jobs?.length ? (
         <Card><Empty icon={<Download className="size-10" />} title="Nothing downloading">Mods you install show here while they download and unpack.</Empty></Card>

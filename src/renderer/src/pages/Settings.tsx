@@ -13,10 +13,12 @@ export function SettingsPage() {
 
   async function set(patch: Partial<Settings>) {
     client.setQueryData(['settings'], await himo.setSettings(patch))
+    // What each site lists depends on the 18+ setting.
+    if ('showAdult' in patch) void client.invalidateQueries({ queryKey: ['browse'] })
   }
 
   return (
-    <div className="mx-auto max-w-2xl px-8 pt-8 pb-12">
+    <div className="mx-auto max-w-2xl px-8 pt-14 pb-12">
       <h1 className="mb-6 text-2xl font-bold tracking-tight">Settings</h1>
       <div className="flex flex-col gap-6">
         <Section title="Appearance">
@@ -25,14 +27,17 @@ export function SettingsPage() {
           </Row>
         </Section>
 
+        <Section title="Content">
+          <Row label="Show 18+ content" detail="Adult mods and patches from every site: Nexus Mods, GameBanana and Thunderstore mods marked 18+, and the Shiori list’s 18+ restorations. They’re labelled 18+ when shown.">
+            <Switch label="Show 18+ content" checked={settings.showAdult} onChange={(showAdult) => void set({ showAdult })} />
+          </Row>
+        </Section>
+
         <NexusSection />
 
         <Section title="Mods">
           <Row label="Deploy automatically" detail="Put changes into the game as soon as a mod is installed, turned on or off, or moved.">
             <Switch label="Deploy automatically" checked={settings.autoDeploy} onChange={(autoDeploy) => void set({ autoDeploy })} />
-          </Row>
-          <Row label="Show adult mods" detail="Mods their site marks 18+ (Nexus Mods, Thunderstore). Shiori’s restorations are always listed, labelled 18+.">
-            <Switch label="Show adult mods" checked={settings.showAdult} onChange={(showAdult) => void set({ showAdult })} />
           </Row>
           <Row label="Open Nexus Mods downloads" detail="Himo handles the site’s “Mod Manager Download” buttons (nxm:// links). Turn off to leave them to Vortex or Mod Organizer.">
             <Switch label="Open Nexus Mods downloads" checked={settings.handleNxm} onChange={(handleNxm) => void set({ handleNxm })} />
