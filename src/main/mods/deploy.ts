@@ -34,6 +34,10 @@ export function resolveFiles(folder: GameFolder, state: GameState): { winners: M
   return { winners, conflicts }
 }
 
+function modName(state: GameState, key: string): string {
+  return state.mods.find((m) => m.key === key)?.name ?? key
+}
+
 /** Whether a deployed file is still the one Himo put there (not replaced by Steam or the user). */
 function stillOurs(folder: GameFolder, file: DeployedFile, target: string): boolean {
   const now = stamp(target)
@@ -65,6 +69,8 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
         undo.push(() => rmdirSync(dir))
       }
       if (existsSync(target)) {
+        // A mod's file where the game has a folder: replacing it would take the whole folder out.
+        if (statSync(target).isDirectory()) throw new Error(`${mod === undefined ? 'A mod' : `The mod ${modName(state, mod)}`} has a file at ${rel}, where the game has a folder.`)
         const backup = join(folder.backupDir, ...rel.split('/'))
         mkdirSync(dirname(backup), { recursive: true })
         renameSync(target, backup) // Replaces a stale backup with the game's file as it is now.

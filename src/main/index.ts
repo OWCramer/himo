@@ -16,6 +16,7 @@ import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
+import { friendlyError } from './errors'
 
 // The smoke test keeps its settings and cache apart from the user's.
 if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
@@ -298,7 +299,7 @@ for (const method of API_METHODS) {
     } catch (e) {
       log(e)
       // Only the message crosses to the window; Electron prefixes it otherwise.
-      throw new Error((e as Error).message)
+      throw new Error(friendlyError(e))
     }
   })
 }

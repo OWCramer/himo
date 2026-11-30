@@ -3,10 +3,10 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import type { GameProfile, InstalledMod } from '@shared/types'
-import { readJson, writeJson } from '../store'
+import { writeJson } from '../store'
 import { planLayout, type LayoutHints } from './layout'
 
 /**
@@ -62,7 +62,16 @@ export class GameFolder {
   modDir(key: string): string { return join(this.root, 'mods', key) }
 
   load(): GameState {
-    return readJson<GameState>(this.stateFile, { mods: [], deployment: null })
+    if (!existsSync(this.stateFile)) return { mods: [], deployment: null }
+    try {
+      const state = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState
+      return { mods: state.mods ?? [], deployment: state.deployment ?? null }
+    } catch {
+      // Unreadable (a crash mid-write, a bad edit): set it aside rather than lose track of
+      // every mod and the game files they replaced.
+      renameSync(this.stateFile, `${this.stateFile}.broken-${Date.now()}`)
+      return { mods: [], deployment: null }
+    }
   }
 
   save(state: GameState): void {

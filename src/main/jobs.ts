@@ -7,6 +7,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unl
 import { basename, join } from 'node:path'
 import { LOADER_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
 import { LOADER_RELEASES } from './loaders'
+import { friendlyError } from './errors'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
 import { addMod, folderOf, toGame } from './games'
@@ -21,7 +22,7 @@ import { NeedsBrowser, type Download, type ModSource, type ResolvedInstall } fro
 
 export const SOURCES: Record<RemoteSource, ModSource> = { nexus, gamebanana, thunderstore, shiori }
 
-interface Running { job: Job; abort: AbortController }
+interface Running { job: Job; abort: AbortController; done?: Promise<boolean>; what?: string }
 
 const running = new Map<string, Running>()
 /** Jobs waiting for the user to click something in the browser, by what they're waiting for. */
@@ -66,14 +67,19 @@ export function installMod(gameId: string, source: RemoteSource, modId: string, 
 
 /** Like installMod, with a promise that settles when the job ends (true when it installed). */
 export function trackedInstall(gameId: string, source: RemoteSource, modId: string, fileId?: string, extra: Record<string, string> = {}, dependency = false): { id: string; done: Promise<boolean> } {
+  // The same mod asked for again while it's installing (a double click): that install it is.
+  const what = `${gameId}|${source}|${modId}`
+  const same = [...running.values()].find((x) => x.what === what && x.done && !['done', 'failed', 'cancelled'].includes(x.job.status))
+  if (same) return { id: same.job.id, done: same.done! }
   const r = start(gameId, `Installing ${modId}`)
+  r.what = what
   const done = (async () => {
     try {
       await installInner(r, gameId, source, modId, fileId, extra, dependency)
       finish(r, { status: 'done' })
       return true
     } catch (e) {
-      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
       return false
     }
   })()
@@ -243,10 +249,11 @@ export function trackedLink(gameId: string, url: string): { id: string; done: Pr
       finish(r, { status: 'done' })
       return true
     } catch (e) {
-      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
       return false
     }
   })()
+  r.done = done
   return { id: r.job.id, done }
 }
 
@@ -263,7 +270,7 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
       finish(r, { status: 'done' })
       return true
     } catch (e) {
-      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: (e as Error).message })
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
       return false
     }
   })()
@@ -310,7 +317,7 @@ export function installFiles(gameId: string, files: string[]): string {
       await stageDownloads(r, gameId, 'local', { sourceId: name, name, downloads: [], hints: {} }, undefined, undefined, files)
       finish(r, { status: 'done' })
     } catch (e) {
-      finish(r, { status: 'failed', error: (e as Error).message })
+      finish(r, { status: 'failed', error: friendlyError(e) })
     }
   })()
   return r.job.id
