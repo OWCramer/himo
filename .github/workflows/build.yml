@@ -1,8 +1,11 @@
 name: Build
 
 # Every push: typecheck, tests, and the app built and smoke-tested on Windows, macOS and Linux
-# (a made-up Steam library; each page is opened and screenshotted). A v* tag also publishes the
-# installers to a GitHub release, where the app's updater finds them.
+# (a made-up Steam library; each page is opened and screenshotted). Then:
+#   v* tag        a release on GitHub (the Release update channel)
+#   push to main  a pre-release numbered <next patch>-beta.<run> (the Dev update channel); only
+#                 the newest five are kept
+# The app's updater finds both there.
 on:
   push:
     branches: [main]
@@ -65,7 +68,18 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: npx electron-builder ${{ matrix.target }} --publish ${{ startsWith(github.ref, 'refs/tags/v') && 'always' || 'never' }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            npx electron-builder ${{ matrix.target }} --publish always
+          elif [[ "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF" == refs/heads/main ]]; then
+            # A dev build: newer than the last release, older than the next one.
+            base=$(node -p "require('./package.json').version.split('-')[0]")
+            IFS=. read -r major minor patch <<< "$base"
+            npm version "$major.$minor.$((patch + 1))-beta.$GITHUB_RUN_NUMBER" --no-git-tag-version --allow-same-version
+            npx electron-builder ${{ matrix.target }} --publish always -c.publish.releaseType=prerelease
+          else
+            npx electron-builder ${{ matrix.target }} --publish never
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: Himo-${{ runner.os }}
@@ -76,3 +90,19 @@ jobs:
             dist/*.AppImage
             dist/*.deb
             dist/latest*.yml
+            dist/beta*.yml
+
+  # Dev builds pile up: keep the newest five pre-releases.
+  prune:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Delete older dev builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release list --limit 100 --json tagName,isPrerelease,createdAt \
+            --jq '[.[] | select(.isPrerelease)] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
+          while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done

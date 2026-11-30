@@ -248,6 +248,7 @@ const api: HimoApi = {
   setSettings: async (patch) => {
     const next = updateSettings(patch)
     if ('theme' in patch) nativeTheme.themeSource = next.theme
+    if ('updateChannel' in patch) void updates.changeChannel()
     if ('handleNxm' in patch) {
       if (next.handleNxm) registerProtocols()
       else app.removeAsDefaultProtocolClient('nxm')

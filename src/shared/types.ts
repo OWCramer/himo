@@ -244,6 +244,8 @@ export interface Settings {
   autoDeploy: boolean
   /** Himo opens Nexus Mods' "Mod Manager Download" links (nxm://), instead of Vortex or MO2. */
   handleNxm: boolean
+  /** Which builds Himo updates to: GitHub releases, or a build of every change to main. */
+  updateChannel: 'release' | 'dev'
   /** Folders (under the game's) the user chose for a game's new mods, by game id. */
   modRoots: Record<string, string>
   /** Per-game links the user set (or Himo matched), by game id. */
@@ -349,6 +351,7 @@ export const API_METHODS = [
 export interface UpdateState {
   status: 'idle' | 'checking' | 'available' | 'downloading' | 'ready' | 'none' | 'error'
   version?: string
+  channel: 'release' | 'dev'
   progress?: number
   /** macOS without a Developer ID signature can't update itself: the release page opens instead. */
   manual?: boolean

@@ -171,6 +171,8 @@ function ArtworkSection() {
 
 function UpdatesSection() {
   const version = useQuery({ queryKey: ['version'], queryFn: () => himo.version() })
+  const { data: settings } = useSettings()
+  const client = useQueryClient()
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [checking, setChecking] = useState(false)
   useHimoEvent('update', setUpdate)
@@ -183,7 +185,15 @@ function UpdatesSection() {
     : `Couldn’t check: ${update.error}`
   return (
     <Section title="Updates">
-      <Row label={`Himo ${version.data ?? ''}`} detail={text}>
+      <Row label="Channel" detail={settings?.updateChannel === 'dev'
+        ? 'Dev: a build of every change as it lands, before it’s released. Newest, least tested.'
+        : 'Release: the versions published on GitHub. Switching back from Dev waits for the next release rather than going back a version.'}>
+        <Segmented value={settings?.updateChannel ?? 'release'} onChange={async (updateChannel) => {
+          client.setQueryData(['settings'], await himo.setSettings({ updateChannel }))
+          setUpdate(null)
+        }} options={[{ value: 'release', label: 'Release' }, { value: 'dev', label: 'Dev' }]} />
+      </Row>
+      <Row label={`Himo ${version.data ?? ''}${version.data?.includes('-beta') ? ' (dev build)' : ''}`} detail={text}>
         {update?.status === 'ready' ? (
           <Button variant="primary" onClick={() => void himo.installUpdate()}>Restart Now</Button>
         ) : update?.status === 'available' && update.manual ? (
