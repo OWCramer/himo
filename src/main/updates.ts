@@ -61,7 +61,7 @@ export function initUpdates(onChange: (s: UpdateState) => void): void {
   autoUpdater.on('update-available', (info) => set({ status: manual ? 'available' : 'downloading', version: info.version, url: RELEASE_PAGE(info.version) }))
   autoUpdater.on('download-progress', (p) => set({ status: 'downloading', progress: p.percent / 100 }))
   autoUpdater.on('update-downloaded', (info) => set({ status: 'ready', version: info.version, progress: 1 }))
-  autoUpdater.on('error', (e) => set({ status: 'error', error: e.message }))
+  autoUpdater.on('error', (e) => set({ status: 'error', error: friendly(e) }))
   void check()
   // And every six hours for those who leave it open.
   setInterval(() => void check(), 6 * 3_600_000).unref()
@@ -69,8 +69,19 @@ export function initUpdates(onChange: (s: UpdateState) => void): void {
 
 export async function check(): Promise<UpdateState> {
   if (!app.isPackaged) return { ...state, status: 'none' }
-  try { await autoUpdater.checkForUpdates() } catch (e) { set({ status: 'error', error: (e as Error).message }) }
+  try { await autoUpdater.checkForUpdates() } catch (e) { set({ status: 'error', error: friendly(e as Error) }) }
   return state
+}
+
+/** A line for Settings, not electron-updater's whole message (which carries HTTP headers and a stack). */
+function friendly(e: Error & { code?: string }): string {
+  const text = e.message ?? String(e)
+  if (e.code === 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' || /Cannot find .*\.yml/.test(text)) return 'The newest build is still being published. Try again in a few minutes.'
+  if (e.code === 'ERR_UPDATER_NO_PUBLISHED_VERSIONS') return 'No builds are published on this channel yet.'
+  if (/ENOTFOUND|ECONNRESET|ETIMEDOUT|ERR_INTERNET|net::/i.test(text)) return 'Couldn’t reach GitHub. Check the connection and try again.'
+  if (/\b(403|429)\b/.test(text)) return 'GitHub is limiting requests right now. Try again later.'
+  const line = text.split('\n')[0]!.replace(/\s*HttpError:.*/, '')
+  return line.length > 160 ? `${line.slice(0, 157)}…` : line
 }
 
 /** Restarts into the downloaded update. */
