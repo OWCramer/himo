@@ -90,7 +90,7 @@ export const gamebanana: ModSource = {
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {
     const id = game.links.gamebanana
-    if (!id) return { items: [], hasMore: false, unavailable: 'This game isn’t linked to a GameBanana game. Link it from the game’s page.' }
+    if (!id) return { items: [], hasMore: false, unavailable: 'Not linked to GameBanana. Use Link sites on the game page.' }
     const page = (query.page ?? 0) + 1
     const list = query.query?.trim()
       ? await getJson<GbList>(`${API}/Util/Search/Results?_sModelName=Mod&_sSearchString=${encodeURIComponent(query.query.trim())}&_idGameRow=${id}&_nPage=${page}`)

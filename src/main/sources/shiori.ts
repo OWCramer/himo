@@ -78,7 +78,7 @@ function summary(appId: number, p: Patch): ModSummary {
 
 async function patch(appId: number, id: string): Promise<Patch> {
   const p = (await patches(appId)).find((x) => x.id === id)
-  if (!p) throw new SourceError('This patch is no longer in the Shiori list.')
+  if (!p) throw new SourceError('This patch was removed from the Shiori list.')
   return p
 }
 
@@ -98,11 +98,11 @@ export const shiori: ModSource = {
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {
     const list = await patches(game.appId)
-    if (list.length === 0) return { items: [], hasMore: false, unavailable: 'The Shiori list has no patches for this game.' }
+    if (list.length === 0) return { items: [], hasMore: false, unavailable: 'No Shiori patches for this game.' }
     const q = query.query?.trim().toLowerCase()
     const shown = settings().showAdult ? list : list.filter((p) => !p.adult)
     if (shown.length === 0) {
-      return { items: [], hasMore: false, unavailable: `The Shiori list has ${list.length === 1 ? 'an 18+ patch' : `${list.length} 18+ patches`} for this game. Turn on 18+ content in Settings to see ${list.length === 1 ? 'it' : 'them'}.` }
+      return { items: [], hasMore: false, unavailable: `${list.length === 1 ? 'One 18+ patch is' : `${list.length} 18+ patches are`} hidden. Turn on 18+ content in Settings.` }
     }
     return { items: shown.map((p) => summary(game.appId, p)).filter((s) => !q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)), hasMore: false }
   },
@@ -131,12 +131,12 @@ export const shiori: ModSource = {
     if (blocked) {
       const url = blocked.dlc !== undefined ? `https://store.steampowered.com/app/${blocked.dlc}/` : blocked.url
       throw new NeedsBrowser(url, blocked.dlc !== undefined
-        ? 'This patch is Steam DLC: install it from its store page.'
-        : 'This patch downloads from a web page. Download it there, then use Install from File.', '')
+        ? 'This patch is Steam DLC. Get it from its store page.'
+        : 'Download this patch from its page, then use From File.', '')
     }
     const installer = p.files.some((f) => f.installer || f.url.toLowerCase().endsWith('.exe') || f.name?.toLowerCase().endsWith('.exe'))
     if (installer && process.platform !== 'win32') {
-      throw new SourceError('This patch is a Windows installer, which Himo only runs on Windows for now.')
+      throw new SourceError('This patch is a Windows installer and only installs on Windows.')
     }
     return {
       sourceId: p.id,

@@ -66,7 +66,7 @@ export const secrets = {
     const all = readJson<Record<string, string>>(paths.secrets, {})
     if (value === null) delete all[name]
     else {
-      if (!cipher?.available()) throw new Error("This computer has no keychain Himo can use, so it can't keep keys safely.")
+      if (!cipher?.available()) throw new Error('No system keychain is available to store keys.')
       all[name] = cipher.encrypt(value)
     }
     writeJson(paths.secrets, all)

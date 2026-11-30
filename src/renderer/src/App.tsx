@@ -98,7 +98,7 @@ function UpdateBanner() {
     <div className="relative z-20 mx-6 mt-11 mb-1 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-soft px-4 py-2.5 text-sm shadow-sm">
       <Sparkles className="size-4 text-accent" />
       <span className="flex-1">
-        {update.status === 'ready' ? `Himo ${update.version} is ready. It installs when you restart.` : `Himo ${update.version} is available.`}
+        {update.status === 'ready' ? `Himo ${update.version} is ready to install.` : `Himo ${update.version} is available.`}
       </span>
       {update.status === 'ready'
         ? <Button size="sm" variant="primary" onClick={() => void himo.installUpdate()}>Restart Now</Button>

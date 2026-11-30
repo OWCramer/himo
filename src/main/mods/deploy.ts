@@ -70,7 +70,7 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
       }
       if (existsSync(target)) {
         // A mod's file where the game has a folder: replacing it would take the whole folder out.
-        if (statSync(target).isDirectory()) throw new Error(`${mod === undefined ? 'A mod' : `The mod ${modName(state, mod)}`} has a file at ${rel}, where the game has a folder.`)
+        if (statSync(target).isDirectory()) throw new Error(`${modName(state, mod)} has a file at ${rel}, where the game has a folder.`)
         const backup = join(folder.backupDir, ...rel.split('/'))
         mkdirSync(dirname(backup), { recursive: true })
         renameSync(target, backup) // Replaces a stale backup with the game's file as it is now.

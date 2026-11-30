@@ -39,7 +39,7 @@ export function LibraryPage() {
         <div className="flex justify-center py-24"><Spinner /></div>
       ) : (games ?? []).length === 0 ? (
         <Empty icon={<Gamepad2 className="size-10" />} title="No Steam games found">
-          Himo looks for Steam’s libraries where Steam keeps them{himo.platform === 'darwin' ? ', in CrossOver and Whisky bottles too' : himo.platform === 'linux' ? ', Flatpak Steam included' : ''}. Install a game in Steam, then Refresh.
+          Install a game in Steam, then refresh.
         </Empty>
       ) : shown.length === 0 ? (
         <Empty title="Nothing matches">Try another search or filter.</Empty>

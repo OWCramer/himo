@@ -73,7 +73,7 @@ export function accountState(): AccountState {
 }
 
 export async function signIn(provider: SignInProvider): Promise<void> {
-  if (!client || !URL_) throw new Error('This build of Himo has no account service set up.')
+  if (!client || !URL_) throw new Error('Accounts aren’t available in this build.')
   if (provider === 'steam') {
     openUrl(`${URL_}/functions/v1/steam-auth/start`)
     return

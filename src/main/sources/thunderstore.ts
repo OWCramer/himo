@@ -44,7 +44,7 @@ function split(modId: string): [string, string] {
 }
 
 function community(game: Game): string {
-  if (!game.links.thunderstore) throw new SourceError('This game isn’t linked to a Thunderstore community.')
+  if (!game.links.thunderstore) throw new SourceError('Not linked to Thunderstore.')
   return game.links.thunderstore
 }
 
@@ -91,7 +91,7 @@ export const thunderstore: ModSource = {
   },
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {
-    if (!game.links.thunderstore) return { items: [], hasMore: false, unavailable: 'This game has no Thunderstore community. Link one from the game’s page.' }
+    if (!game.links.thunderstore) return { items: [], hasMore: false, unavailable: 'Not linked to Thunderstore. Use Link sites on the game page.' }
     const c = game.links.thunderstore
     const params = new URLSearchParams({
       ordering: query.sort === 'updated' ? 'last-updated' : query.sort === 'new' ? 'newest' : 'most-downloaded',

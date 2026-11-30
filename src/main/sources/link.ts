@@ -47,7 +47,7 @@ export async function resolveLink(raw: string, prefer?: RegExp): Promise<Resolve
   }
 
   const host = resolveHost('page', url)
-  if (host === 'page') throw new SourceError('That link opens a web page, not a file. Download it in your browser, then use Install from File.')
+  if (host === 'page') throw new SourceError('That link is a web page, not a file.')
   // A plain file link is named by its file; Drive, MEGA and WeTransfer by what they download as.
   const name = host === 'direct' ? (safeFileName(decodeURIComponent(parsed.pathname.split('/').pop() ?? '')) ?? '') : ''
   return {

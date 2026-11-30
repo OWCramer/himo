@@ -14,12 +14,12 @@ export function AccountPage() {
 
   if (!account) return <div className="flex justify-center py-24"><Spinner /></div>
   if (!account.configured) {
-    return <Empty title="Accounts aren’t set up in this build">Builds from source need a Supabase project; see docs/accounts.md.</Empty>
+    return <Empty title="Accounts aren’t available in this build">See docs/accounts.md to set them up.</Empty>
   }
 
   async function signIn(provider: SignInProvider) {
     setBusy(provider)
-    try { await himo.signIn(provider); toast('info', 'Finish signing in in your browser; Himo picks it up from there.') }
+    try { await himo.signIn(provider); toast('info', 'Finish signing in in your browser.') }
     catch (e) { toast('error', errorText(e)) }
     finally { setBusy(null) }
   }
@@ -27,7 +27,7 @@ export function AccountPage() {
   return (
     <div className="mx-auto max-w-2xl px-8 pt-14 pb-12">
       <h1 className="mb-2 text-2xl font-bold tracking-tight">Account</h1>
-      <p className="mb-6 text-sm text-muted">Sign in to keep each game’s mod setup (which mods, from where, on or off, in what order) and your settings with your account. On another PC, sign in and restore to install the same mods. Mod files and API keys stay on each PC.</p>
+      <p className="mb-6 text-sm text-muted">Sync your mod lists and settings between PCs. Mod files and API keys stay on each PC.</p>
 
       {account.error && <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">{account.error}</div>}
 
@@ -64,9 +64,9 @@ function Restore() {
 
   return (
     <Card className="p-5">
-      <div className="mb-3 flex items-center gap-2 font-semibold"><History className="size-4" /> Restore from your account</div>
+      <div className="mb-3 flex items-center gap-2 font-semibold"><History className="size-4" /> Restore</div>
       {plan.isLoading ? <Spinner /> : plan.error ? <div className="text-sm text-danger">{errorText(plan.error)}</div> : (plan.data ?? []).length === 0 ? (
-        <div className="text-sm text-muted">Nothing saved yet. Setups upload as you change them.</div>
+        <div className="text-sm text-muted">Nothing synced yet.</div>
       ) : (
         <>
           <div className="flex flex-col gap-1">
@@ -75,8 +75,8 @@ function Restore() {
                 <input type="checkbox" className="accent-[var(--accent)]" disabled={!p.installed || p.toInstall.length === 0} checked={chosen.includes(p.appId)} onChange={(e) => setPicked(e.target.checked ? [...chosen, p.appId] : chosen.filter((x) => x !== p.appId))} />
                 <span className="flex-1 truncate">{p.name}</span>
                 <span className="text-xs text-muted">
-                  {!p.installed ? 'Not installed in Steam here' : p.toInstall.length === 0 ? 'Up to date' : `${plural(p.toInstall.length, 'mod')} to install`}
-                  {p.skipped.length > 0 && ` · ${p.skipped.length} local or forked (stay on the other PC)`}
+                  {!p.installed ? 'Not installed here' : p.toInstall.length === 0 ? 'Up to date' : `${plural(p.toInstall.length, 'mod')} to install`}
+                  {p.skipped.length > 0 && ` · ${p.skipped.length} local or forked skipped`}
                 </span>
               </label>
             ))}
@@ -86,7 +86,7 @@ function Restore() {
               setBusy(true)
               try {
                 const n = await himo.restore(chosen)
-                toast('info', `Restoring ${plural(n, 'mod')} — see Downloads.`)
+                toast('info', `Restoring ${plural(n, 'mod')}.`)
               } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
             }}>Restore</Button>
           </div>

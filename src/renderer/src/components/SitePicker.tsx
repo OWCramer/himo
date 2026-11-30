@@ -66,7 +66,7 @@ function SiteSearch({ game, site }: { game: Game; site: Site }) {
       ) : results.error ? (
         <div className="text-sm text-danger">{errorText(results.error)}</div>
       ) : (results.data ?? []).length === 0 ? (
-        <div className="flex items-center gap-2 py-4 text-sm text-muted"><SearchX className="size-4" /> No games by that name. Try fewer words.</div>
+        <div className="flex items-center gap-2 py-4 text-sm text-muted"><SearchX className="size-4" /> No matches.</div>
       ) : (
         <div className="flex flex-col gap-1">
           {(results.data ?? []).map((g) => (
@@ -102,7 +102,6 @@ export function LinkDialog({ game, open, onClose, start }: { game: Game; open: b
   useEffect(() => { if (open && start) setSite(start) }, [open, start])
   return (
     <Dialog wide open={open} onClose={onClose} title={`Link ${game.name} to mod sites`} footer={<Button variant="primary" onClick={onClose}>Done</Button>}>
-      <p className="mb-4 text-sm text-muted">Himo links a game by itself when a site has it under the same name. Pick the right game here when it didn’t, or when it picked wrong.</p>
       <div className="mb-4">
         <Segmented value={site} onChange={setSite} options={SITES.map((s) => ({ value: s, label: <span className="flex items-center gap-1.5">{SOURCE_NAMES[s]}{linked(game, s) && <Check className="size-3.5 text-ok" />}</span> }))} />
       </div>
@@ -122,7 +121,7 @@ export function FindOnSites({ game, onSearch }: { game: Game; onSearch: (site?: 
   return (
     <Card className="mt-4 p-4">
       <div className="mb-1 font-semibold">Find {game.name} on mod sites</div>
-      <p className="mb-3 text-sm text-muted">Himo didn’t find this game under the same name on a mod site.{found.length ? ' Are these it?' : ''}</p>
+      <p className="mb-3 text-sm text-muted">{found.length ? 'No exact match. Is it one of these?' : 'No exact match on the mod sites.'}</p>
       {loading ? <Spinner /> : (
         <div className="flex flex-col gap-1.5">
           {found.map(({ site, best }) => (

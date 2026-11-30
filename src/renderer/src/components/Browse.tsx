@@ -33,7 +33,7 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
   })
 
   if (sources.length === 0) {
-    return <Empty icon={<SearchX className="size-10" />} title="No mod sites linked">Himo didn’t find this game on Nexus Mods, GameBanana or Thunderstore. Use <b>Link sites</b> above to point it at the right pages.</Empty>
+    return <Empty icon={<SearchX className="size-10" />} title="No mod sites linked">Use <b>Link sites</b> above to find it on a mod site.</Empty>
   }
 
   // Lists can shift between pages (a mod updated meanwhile); show each mod once.
@@ -62,7 +62,7 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
       ) : unavailable ? (
         <Empty title="Nothing here">{unavailable}</Empty>
       ) : items.length === 0 ? (
-        <Empty title="No mods found">{debounced ? 'Try other words.' : 'This site has no mods for the game yet.'}</Empty>
+        <Empty title="No mods found">{debounced ? 'Try other words.' : 'No mods for this game yet.'}</Empty>
       ) : (
         <>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(250px,1fr))] gap-4">

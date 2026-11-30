@@ -62,9 +62,9 @@ async function handleLink(url: string): Promise<void> {
   window.focus()
   if (url.startsWith('nxm:')) {
     const link = parseNxm(url)
-    if (!link) return send('toast', { kind: 'error', message: 'That Nexus Mods link wasn’t one Himo understands.' })
+    if (!link) return send('toast', { kind: 'error', message: 'Couldn’t read that Nexus link.' })
     const started = handleNxm(link, (domain) => gamesApi.games().find((g) => g.links.nexus === domain)?.id)
-    if (!started) send('toast', { kind: 'error', message: `None of your installed games is linked to Nexus Mods’ “${link.domain}”.` })
+    if (!started) send('toast', { kind: 'error', message: `No installed game matches Nexus’s “${link.domain}”.` })
     else send('navigate', '/downloads')
   } else if (url.startsWith('himo://auth/')) {
     await account.handleAuthCallback(url)

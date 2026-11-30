@@ -51,7 +51,7 @@ export function ModDrawer() {
     setInstalling(true)
     try {
       await himo.install(current.gameId, current.source, current.modId, chosen, withIt)
-      toast('info', withIt.length ? `Installing ${d.name} after ${withIt.map((r) => r.name).join(', ')}. See Downloads.` : `Installing ${d.name}. See Downloads.`)
+      toast('info', withIt.length ? `Installing ${d.name} and ${withIt.map((r) => r.name).join(', ')}.` : `Installing ${d.name}.`)
       viewer.close()
     } catch (e) {
       toast('error', errorText(e))
@@ -168,8 +168,8 @@ export function ModDrawer() {
             </div>
 
             <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-3">
-              {installed && <span className="mr-auto text-sm text-ok">Installed. Installing again updates it.</span>}
-              {!installed && withIt.length > 0 && <span className="mr-auto text-sm text-muted">Also installs {withIt.map((r) => r.name).join(', ')} first.</span>}
+              {installed && <span className="mr-auto text-sm text-ok">Installed</span>}
+              {!installed && withIt.length > 0 && <span className="mr-auto text-sm text-muted">Also installs {withIt.map((r) => r.name).join(', ')}</span>}
               <Button onClick={() => viewer.close()}>Close</Button>
               <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId} onClick={install}>{installed ? 'Reinstall' : 'Install'}</Button>
             </div>
@@ -188,14 +188,14 @@ function RequirementRow({ requirement: r, checked, canInstall, onToggle, onOpen 
   return (
     <div className="flex items-center gap-3 rounded-lg px-2 py-1.5 hover:bg-surface-2">
       {canInstall
-        ? <input type="checkbox" className="accent-[var(--accent)]" checked={checked} onChange={(e) => onToggle(e.target.checked)} title="Install it with this mod" />
+        ? <input type="checkbox" className="accent-[var(--accent)]" checked={checked} onChange={(e) => onToggle(e.target.checked)} title="Install with this mod" />
         : <span className="w-[13px]" />}
       <div className="min-w-0 flex-1">
         <button className={cx('truncate text-left text-sm font-medium', (r.source || r.url) && 'hover:text-accent hover:underline')} onClick={onOpen} disabled={!r.source && !r.url}>
           {r.name}
         </button>
         <div className="truncate text-xs text-muted">
-          {[r.loader ? 'Mod loader, from its GitHub releases' : r.source ? SOURCE_NAMES[r.source] : r.url?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], r.optional && 'optional', r.notes].filter(Boolean).join(' · ')}
+          {[r.loader ? 'Mod loader' : r.source ? SOURCE_NAMES[r.source] : r.url?.replace(/^https?:\/\/(www\.)?/, '').split('/')[0], r.optional && 'optional', r.notes].filter(Boolean).join(' · ')}
         </div>
       </div>
       {status}

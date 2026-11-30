@@ -55,7 +55,7 @@ let ssoAttempt: { socket: WebSocket; cancel: () => void } | null = null
  * an API key for Himo. Resolves with the account once the key is saved.
  */
 export function nexusSignIn(openUrl: (url: string) => void): Promise<NexusStatus> {
-  if (!SLUG) return Promise.reject(new SourceError('This build of Himo isn’t registered with Nexus Mods yet; use a personal API key.'))
+  if (!SLUG) return Promise.reject(new SourceError('Nexus sign-in isn’t available yet. Use an API key.'))
   ssoAttempt?.cancel()
   return new Promise((resolve, reject) => {
     const id = crypto.randomUUID()
@@ -177,7 +177,7 @@ async function gameNumber(domain: string): Promise<number> {
 }
 
 function domainOf(game: Game): string {
-  if (!game.links.nexus) throw new SourceError('This game isn’t linked to a Nexus Mods game.')
+  if (!game.links.nexus) throw new SourceError('Not linked to Nexus Mods.')
   return game.links.nexus
 }
 
@@ -195,7 +195,7 @@ export const nexus: ModSource = {
   },
 
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {
-    if (!game.links.nexus) return { items: [], hasMore: false, unavailable: 'This game isn’t linked to a Nexus Mods game. Link it from the game’s page.' }
+    if (!game.links.nexus) return { items: [], hasMore: false, unavailable: 'Not linked to Nexus Mods. Use Link sites on the game page.' }
     const domain = game.links.nexus
     const filter: Record<string, unknown> = { gameDomainName: [{ value: domain, op: 'EQUALS' }] }
     if (query.query?.trim()) filter.nameStemmed = [{ value: query.query.trim(), op: 'MATCHES' }]
@@ -221,7 +221,7 @@ export const nexus: ModSource = {
       nexusRequirements(domain, modId),
     ])
     const mod = data.legacyModsByDomain.nodes[0]
-    if (!mod) throw new SourceError('Nexus Mods has no such mod (it may be hidden or removed).')
+    if (!mod) throw new SourceError('This mod is hidden or was removed.')
     return { ...summary(domain, mod), description: mod.description ?? '', descriptionFormat: 'bbcode', images: mod.pictureUrl ? [mod.pictureUrl] : [], files, requirements }
   },
 
@@ -231,7 +231,7 @@ export const nexus: ModSource = {
     const file = fileId ? files.find((f) => f.id === fileId) : files[0]
     if (!file) throw new SourceError('This mod has no files to download.')
     const key = nexusKey.get()
-    if (!key) throw new SourceError('Downloading from Nexus Mods needs your API key. Add it in Settings.')
+    if (!key) throw new SourceError('Connect Nexus Mods in Settings to download.')
     const query = extra.key && extra.expires ? `?key=${encodeURIComponent(extra.key)}&expires=${encodeURIComponent(extra.expires)}` : ''
     let links: Array<{ URI: string; name: string }>
     try {
@@ -241,7 +241,7 @@ export const nexus: ModSource = {
         // Free accounts: the site's "Mod Manager Download" button sends an nxm:// link back.
         throw new NeedsBrowser(
           `https://www.nexusmods.com/${domain}/mods/${modId}?tab=files&file_id=${file.id}&nmm=1`,
-          'Click "Slow download" on the Nexus Mods page that opened; the download continues here.',
+          'Click “Slow download” on the Nexus page.',
           `nexus:${domain}:${modId}:${file.id}`,
         )
       }

@@ -79,7 +79,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   async function installFile() {
     try {
       const job = await himo.installFromFile(game.id)
-      if (job) toast('info', 'Installing — see Downloads for progress.')
+      if (job) toast('info', 'Added to Downloads.')
     } catch (e) { toast('error', errorText(e)) }
   }
 
@@ -89,7 +89,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
         <Empty icon={<Package className="size-10" />} title="No mods yet" action={
           <div className="flex gap-2"><Button variant="primary" onClick={onBrowse}>Browse Mods</Button><Button icon={<FileUp className="size-4" />} onClick={installFile}>Install from File…</Button><Button icon={<Link2 className="size-4" />} onClick={() => setLinking(true)}>Install from Link…</Button></div>
         }>
-          Mods are kept beside the game and linked into its folder, so turning one off or removing it puts the game’s own files back.
+          Install mods from Browse, a file, or a link.
         </Empty>
         <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
@@ -99,13 +99,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
 
   return (
     <div className="flex flex-col gap-4">
-      <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'The game is back to its own files.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
+      <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'Mods removed from the game.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
       <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
 
       <Card className="overflow-hidden">
         <div className="grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2 text-[11px] font-semibold tracking-wider text-faint uppercase">
-          <span /><span>On</span><span>Mod · higher wins conflicts</span><span className="pr-2">Actions</span>
+          <span /><span>On</span><span>Mod · higher wins</span><span className="pr-2">Actions</span>
         </div>
         {shown.map((m) => (
           <div
@@ -138,7 +138,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
               {detail.misplaced[m.key] && (
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
-                  <span className="truncate">The game loads .pak mods from {detail.misplaced[m.key]}</span>
+                  <span className="truncate">.pak mods belong in {detail.misplaced[m.key]}</span>
                   <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
                 </div>
               )}
@@ -157,8 +157,8 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
               <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
-              <IconButton label="Move: install it in another folder" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>
-              <IconButton label="Fork: make an editable copy" onClick={() => run(m.key, () => himo.forkMod(game.id, m.key), `Forked ${m.name}. The copy is on and the original is off.`)}><GitFork className="size-4" /></IconButton>
+              <IconButton label="Move" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>
+              <IconButton label="Fork (editable copy)" onClick={() => run(m.key, () => himo.forkMod(game.id, m.key), `Forked ${m.name}.`)}><GitFork className="size-4" /></IconButton>
               <IconButton label="Uninstall" className="hover:text-danger" onClick={() => setRemoving(m)}><Trash2 className="size-4" /></IconButton>
             </div>
           </div>
@@ -173,7 +173,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
           <Button variant="primary" className="!bg-danger" busy={busy === 'remove'} onClick={async () => { const m = removing!; setRemoving(null); await run('remove', () => himo.uninstall(game.id, m.key), `Uninstalled ${m.name}.`) }}>Uninstall</Button>
         </>
       }>
-        <p className="text-sm text-muted">Its files come out of the game, any game files it replaced go back, and its copy beside the game is deleted.{removing?.source === 'fork' ? ' This is a fork: your edits go with it.' : ''}</p>
+        <p className="text-sm text-muted">Its files are removed and any game files it replaced are restored.{removing?.source === 'fork' ? ' Your edits to this fork will be lost.' : ''}</p>
       </Dialog>
     </div>
   )
@@ -182,12 +182,12 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
 function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile, onInstallLink }: { detail: GameDetail; busy: string | null; onDeploy: () => void; onPurge: () => void; onInstallFile: () => void; onInstallLink: () => void }) {
   const { deploy, game } = detail
   const state = deploy.replaced > 0
-    ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: `Steam replaced ${plural(deploy.replaced, 'mod file')} (an update or Verify Files). Deploy again to put the mods back.` }
+    ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: `Steam replaced ${plural(deploy.replaced, 'mod file')}. Deploy to restore them.` }
     : !deploy.inSync
-      ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: 'Changes aren’t in the game yet.' }
+      ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: 'Not deployed yet.' }
       : deploy.deployedFiles > 0
-        ? { tone: 'ok' as const, icon: <CheckCircle2 className="size-4" />, text: `${plural(deploy.deployedFiles, 'file')} in the game${deploy.method === 'copy' ? ' (copied: this drive can’t hardlink)' : ''}${deploy.conflicts.length ? ` · ${plural(deploy.conflicts.length, 'conflict')} settled by order` : ''}` }
-        : { tone: 'neutral' as const, icon: <CheckCircle2 className="size-4" />, text: 'The game has only its own files.' }
+        ? { tone: 'ok' as const, icon: <CheckCircle2 className="size-4" />, text: `${plural(deploy.deployedFiles, 'file')} deployed${deploy.method === 'copy' ? ' (copied)' : ''}${deploy.conflicts.length ? ` · ${plural(deploy.conflicts.length, 'conflict')}` : ''}` }
+        : { tone: 'neutral' as const, icon: <CheckCircle2 className="size-4" />, text: 'Nothing deployed.' }
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div className={cx('flex flex-1 items-center gap-2 text-sm', state.tone === 'warn' ? 'text-warn' : state.tone === 'ok' ? 'text-ok' : 'text-muted')}>
@@ -210,14 +210,14 @@ function LinkInstall({ gameId, open, onClose }: { gameId: string; open: boolean;
     setBusy(true)
     try {
       await himo.installFromUrl(gameId, url.trim())
-      toast('info', 'Installing — see Downloads for progress.')
+      toast('info', 'Added to Downloads.')
       setUrl('')
       onClose()
     } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
   }
   return (
     <Dialog open={open} onClose={onClose} title="Install from a link" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!/^https?:\/\//i.test(url.trim())} onClick={install}>Install</Button></>}>
-      <p className="mb-3 text-sm text-muted">A link to the mod’s file, a Google Drive, MEGA, Dropbox or WeTransfer link, or a GitHub project (its latest release is installed). Installing the same link again updates it.</p>
+      <p className="mb-3 text-sm text-muted">A file, Drive, MEGA, Dropbox or WeTransfer link, or a GitHub repo.</p>
       <Input icon={<Link2 className="size-4" />} placeholder="https://…" value={url} onChange={(e) => setUrl(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && url.trim()) void install() }} autoFocus />
     </Dialog>
   )
@@ -250,7 +250,7 @@ function MoveDialog({ gameId, mod, current, onClose, onMoved }: { gameId: string
   }
   return (
     <Dialog open onClose={onClose} title={`Move ${mod.name}`} footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={path === current && !remember} onClick={move}>Move</Button></>}>
-      <p className="mb-3 text-sm text-muted">Its files are in <b className="text-text">{current || 'the game’s folder'}</b>. Pick where they should go instead; Himo moves them and puts the game’s own files back where they were.</p>
+      <p className="mb-3 text-sm text-muted">Currently in <b className="text-text">{current || 'the game’s folder'}</b>.</p>
       <div className="flex flex-col gap-1">
         {options.map((f) => (
           <label key={f.path} className={cx('flex items-center gap-3 rounded-lg border px-3 py-2 text-sm', path === f.path ? 'border-accent bg-accent-soft/40' : 'border-line hover:bg-surface-2')}>
@@ -265,7 +265,7 @@ function MoveDialog({ gameId, mod, current, onClose, onMoved }: { gameId: string
       <Button className="mt-3" icon={<FolderOpen className="size-4" />} onClick={choose}>Choose a folder…</Button>
       <label className="mt-4 flex items-center gap-2 text-sm">
         <input type="checkbox" className="accent-[var(--accent)]" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-        Put this game’s new mods there too, when they don’t say where they go
+        Use this folder for this game’s new mods
       </label>
     </Dialog>
   )
@@ -277,7 +277,7 @@ function UpdatesBar({ gameId, count }: { gameId: string; count: number }) {
     setChecking(true)
     try {
       const n = await himo.checkModUpdates(gameId)
-      if (n === 0) toast('success', 'Everything’s up to date.')
+      if (n === 0) toast('success', 'All up to date.')
     } catch (e) { toast('error', errorText(e)) } finally { setChecking(false) }
   }
   async function all() {

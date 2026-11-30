@@ -28,7 +28,7 @@ export function SettingsPage() {
         </Section>
 
         <Section title="Content">
-          <Row label="Show 18+ content" detail="Adult mods and patches from every site: whatever Nexus Mods, GameBanana and Thunderstore mark as adult, and the Shiori list’s 18+ restorations. They’re labelled 18+ when shown.">
+          <Row label="Show 18+ content" detail="Mods the sites mark as adult, and Shiori’s 18+ patches.">
             <Switch label="Show 18+ content" checked={settings.showAdult} onChange={(showAdult) => void set({ showAdult })} />
           </Row>
         </Section>
@@ -38,10 +38,10 @@ export function SettingsPage() {
         <ArtworkSection />
 
         <Section title="Mods">
-          <Row label="Deploy automatically" detail="Put changes into the game as soon as a mod is installed, turned on or off, or moved.">
+          <Row label="Deploy automatically" detail="Apply changes to the game right away.">
             <Switch label="Deploy automatically" checked={settings.autoDeploy} onChange={(autoDeploy) => void set({ autoDeploy })} />
           </Row>
-          <Row label="Open Nexus Mods downloads" detail="Himo handles the site’s “Mod Manager Download” buttons (nxm:// links). Turn off to leave them to Vortex or Mod Organizer.">
+          <Row label="Open Nexus Mods downloads" detail="Open Nexus “Mod Manager Download” links in Himo instead of Vortex or Mod Organizer.">
             <Switch label="Open Nexus Mods downloads" checked={settings.handleNxm} onChange={(handleNxm) => void set({ handleNxm })} />
           </Row>
         </Section>
@@ -93,7 +93,7 @@ function NexusSection() {
     <Section title="Nexus Mods">
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <div className="text-sm text-muted">
-          Browsing Nexus Mods needs nothing. Downloading needs Himo connected to your Nexus account; the key stays on this PC, encrypted by the system keychain, and only goes to Nexus Mods. Premium accounts download straight away; free accounts click <b>Slow download</b> on the page Himo opens.
+          Needed to download from Nexus. Free accounts confirm each download on the Nexus page.
         </div>
         {s?.hasKey && !s.error ? (
           <div className="flex items-center gap-3">
@@ -106,12 +106,12 @@ function NexusSection() {
             {s?.sso && (
               <Button variant="primary" className="w-fit" busy={busy === 'sso'} onClick={() => void act('sso', () => himo.nexusSignIn())}>Log in with Nexus Mods</Button>
             )}
-            {busy === 'sso' && <div className="text-xs text-muted">Approve Himo on the Nexus Mods page that opened; this finishes by itself.</div>}
+            {busy === 'sso' && <div className="text-xs text-muted">Approve Himo on the Nexus page that opened.</div>}
             {s?.sso && !showKey ? (
-              <button className="w-fit text-xs text-faint hover:text-text" onClick={() => setShowKey(true)}>Use a personal API key instead (for testing)</button>
+              <button className="w-fit text-xs text-faint hover:text-text" onClick={() => setShowKey(true)}>Use an API key instead</button>
             ) : (
               <>
-                {!s?.sso && <div className="text-xs text-warn">Personal API keys are for testing Himo. Once Nexus Mods registers Himo, you’ll sign in with your Nexus account here instead.</div>}
+                {!s?.sso && <div className="text-xs text-warn">API keys are for testing until Himo is registered with Nexus.</div>}
                 <div className="flex gap-2">
                   <Input icon={<KeyRound className="size-4" />} type="password" placeholder="Paste your personal API key" value={key} onChange={(e) => setKey(e.target.value)} className="flex-1" />
                   <Button variant={s?.sso ? 'secondary' : 'primary'} busy={busy === 'key'} disabled={!key.trim()} onClick={() => void act('key', () => himo.setNexusKey(key))}>Save</Button>
@@ -138,14 +138,14 @@ function ArtworkSection() {
     try {
       client.setQueryData(['steamgriddb'], await himo.setSteamGridDbKey(value))
       setKey('')
-      if (value) toast('success', 'SteamGridDB connected. Games without artwork get another look as they appear.')
+      if (value) toast('success', 'SteamGridDB connected.')
     } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
   }
   return (
     <Section title="Artwork">
       <div className="flex flex-col gap-3 px-4 py-3.5">
         <div className="text-sm text-muted">
-          Himo shows your own Steam artwork first, then Steam’s. For games Steam has none for, it can use <b>SteamGridDB</b>’s community artwork with your free API key.
+          Fills in artwork Steam doesn’t have, using a free <b>SteamGridDB</b> key.
         </div>
         {has.data ? (
           <div className="flex items-center gap-3">
@@ -176,18 +176,18 @@ function UpdatesSection() {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [checking, setChecking] = useState(false)
   useHimoEvent('update', setUpdate)
-  const text = !update || update.status === 'idle' ? 'Himo checks for updates when it starts.'
+  const text = !update || update.status === 'idle' ? 'Checks when Himo starts.'
     : update.status === 'checking' ? 'Checking…'
-    : update.status === 'none' ? 'Himo is up to date.'
+    : update.status === 'none' ? 'Up to date.'
     : update.status === 'downloading' ? `Downloading ${update.version ?? 'the update'}${update.progress ? ` (${Math.round(update.progress * 100)}%)` : ''}…`
-    : update.status === 'ready' ? `${update.version} is ready; it installs when Himo restarts.`
-    : update.status === 'available' ? `${update.version} is available.${update.manual ? ' This copy can’t update itself; download it from the release page.' : ''}`
-    : `Couldn’t check: ${update.error}`
+    : update.status === 'ready' ? `${update.version} installs when Himo restarts.`
+    : update.status === 'available' ? `${update.version} is available.`
+    : `${update.error}`
   return (
     <Section title="Updates">
       <Row label="Channel" detail={settings?.updateChannel === 'dev'
-        ? 'Dev: a build of every change as it lands, before it’s released. Newest, least tested.'
-        : 'Release: the versions published on GitHub. Switching back from Dev waits for the next release rather than going back a version.'}>
+        ? 'New builds as changes land. Least tested.'
+        : 'Published releases.'}>
         <Segmented value={settings?.updateChannel ?? 'release'} onChange={async (updateChannel) => {
           client.setQueryData(['settings'], await himo.setSettings({ updateChannel }))
           setUpdate(null)
