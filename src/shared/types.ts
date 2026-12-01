@@ -367,6 +367,10 @@ export interface HimoApi {
   /** The user's own picture for a game's capsule, header or hero (from a file they pick). */
   setCustomArt(gameId: string, kind: 'capsule' | 'header' | 'hero'): Promise<Game>
   clearCustomArt(gameId: string): Promise<Game>
+  /** SteamGridDB's pictures of a kind for a game, to pick from (needs a SteamGridDB key). */
+  steamGridDbArt(gameId: string, kind: 'capsule' | 'header' | 'hero'): Promise<Array<{ id: number; url: string; thumb: string; author?: string }>>
+  /** Makes a picture from steamGridDbArt the game's own. */
+  setCustomArtFromSteamGridDb(gameId: string, kind: 'capsule' | 'header' | 'hero', url: string): Promise<Game>
   addCustomGame(name: string, path: string): Promise<Game>
   removeCustomGame(gameId: string): Promise<void>
   /** Whether keys and the sign-in can be stored safely (false: no keyring on Linux). */
@@ -380,7 +384,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

@@ -205,3 +205,17 @@ describe('keys from the window', () => {
     expect(folder.modDir('a1b2c3d4')).toContain('a1b2c3d4')
   })
 })
+
+describe('SteamGridDB artwork picks', () => {
+  it('only downloads from SteamGridDB, and asks for a key first', async () => {
+    const { isSgdbImage, steamGridDbChoices, saveSteamGridDbArt } = await import('../src/main/art')
+    expect(isSgdbImage('https://cdn2.steamgriddb.com/grid/abc.png')).toBe(true)
+    expect(isSgdbImage('http://cdn2.steamgriddb.com/grid/abc.png')).toBe(false)
+    expect(isSgdbImage('https://steamgriddb.com.evil.example/x.png')).toBe(false)
+    expect(isSgdbImage('https://evil.example/?steamgriddb.com')).toBe(false)
+    expect(isSgdbImage('file:///etc/passwd')).toBe(false)
+    await expect(saveSteamGridDbArt('413150', 'capsule', 'https://evil.example/x.png')).rejects.toThrow(/isn’t from SteamGridDB/)
+    await expect(saveSteamGridDbArt('413150', '../../x' as 'capsule', 'https://cdn2.steamgriddb.com/x.png')).rejects.toThrow(/Unknown artwork/)
+    await expect(steamGridDbChoices('capsule', 413150, 'Stardew Valley')).rejects.toThrow(/SteamGridDB API key/)
+  })
+})

@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
-import { customArtPath, findArt, findArtByName, imageType, steamGridDbKey, type ArtKind } from './art'
+import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
 import { checkUpdates } from './modUpdates'
@@ -328,6 +328,16 @@ const api: HimoApi = {
     const target = customArtPath(id, kind)
     mkdirSync(dirname(target), { recursive: true })
     copyFileSync(result.filePaths[0], target)
+    send('game-changed', id)
+    return gamesApi.toGame(id)
+  },
+  steamGridDbArt: async (id, kind) => {
+    const g = gamesApi.localGame(id)
+    return steamGridDbChoices(kind, g.appId, g.name)
+  },
+  setCustomArtFromSteamGridDb: async (id, kind, url) => {
+    gamesApi.localGame(id)
+    await saveSteamGridDbArt(id, kind, url)
     send('game-changed', id)
     return gamesApi.toGame(id)
   },

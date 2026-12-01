@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
-import { ExternalLink, FolderOpen, ImageIcon, Info, Link2, Play, Trash2 } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, ExternalLink, FolderOpen, ImageIcon, Info, Link2, Play, Trash2 } from 'lucide-react'
 import type { Game, RemoteSource } from '@shared/types'
 import { errorText, himo, useGame } from '../lib/api'
 import { toast } from '../App'
@@ -86,32 +86,87 @@ export function GamePage() {
 }
 
 /** The user's own pictures for a game: its cover, banner and wide header. */
+type ArtKind = 'capsule' | 'header' | 'hero'
+
+const ART_KINDS: Array<[ArtKind, string, string]> = [
+  ['capsule', 'Cover', 'Tall (600×900) — the library'],
+  ['hero', 'Banner', 'Wide (3840×1240) — the top of this page'],
+  ['header', 'Header', 'Wide (920×430) — the sidebar'],
+]
+
+/** The game's pictures: each from a file, or picked from SteamGridDB's. */
 function ArtworkDialog({ game, open, onClose }: { game: Game; open: boolean; onClose: () => void }) {
   const client = useQueryClient()
-  const kinds: Array<['capsule' | 'hero' | 'header', string, string]> = [
-    ['capsule', 'Cover', 'Tall (600×900) — the library'],
-    ['hero', 'Banner', 'Wide (3840×1240) — the top of this page'],
-    ['header', 'Header', 'Wide (920×430) — the sidebar'],
-  ]
-  async function done(work: Promise<Game>) {
-    try { await work; await client.invalidateQueries({ queryKey: ['games'] }); await client.invalidateQueries({ queryKey: ['game', game.id] }) }
-    catch (e) { toast('error', errorText(e)) }
+  const [browsing, setBrowsing] = useState<ArtKind | null>(null)
+  useEffect(() => { if (!open) setBrowsing(null) }, [open])
+  async function done(work: Promise<Game>): Promise<boolean> {
+    try { await work; await client.invalidateQueries({ queryKey: ['games'] }); await client.invalidateQueries({ queryKey: ['game', game.id] }); return true }
+    catch (e) { toast('error', errorText(e)); return false }
   }
+  const label = browsing && ART_KINDS.find(([k]) => k === browsing)![1]
   return (
-    <Dialog open={open} onClose={onClose} title="Artwork" footer={<><Button variant="ghost" onClick={() => void done(himo.clearCustomArt(game.id))}>Use the Defaults</Button><Button variant="primary" onClick={onClose}>Done</Button></>}>
-      <div className="flex flex-col gap-3">
-        {kinds.map(([kind, label, detail]) => (
-          <div key={kind} className="flex items-center gap-3">
-            <GameArt game={game} kind={kind} label={false} className={cx('shrink-0 rounded-md border border-line', kind === 'capsule' ? 'h-24 w-16' : 'h-12 w-28')} />
-            <div className="min-w-0 flex-1">
-              <div className="text-sm font-medium">{label}</div>
-              <div className="text-xs text-muted">{detail}</div>
+    <Dialog
+      open={open}
+      onClose={onClose}
+      wide={!!browsing}
+      title={browsing ? `${label} from SteamGridDB` : 'Artwork'}
+      footer={browsing
+        ? <Button icon={<ArrowLeft className="size-4" />} onClick={() => setBrowsing(null)}>Back</Button>
+        : <><Button variant="ghost" onClick={() => void done(himo.clearCustomArt(game.id))}>Use the Defaults</Button><Button variant="primary" onClick={onClose}>Done</Button></>}
+    >
+      {browsing ? (
+        <SteamGridDbPicker game={game} kind={browsing} onPick={async (url) => { if (await done(himo.setCustomArtFromSteamGridDb(game.id, browsing, url))) setBrowsing(null) }} onClose={onClose} />
+      ) : (
+        <div className="flex flex-col gap-3">
+          {ART_KINDS.map(([kind, name, detail]) => (
+            <div key={kind} className="flex items-center gap-3">
+              <GameArt game={game} kind={kind} label={false} className={cx('shrink-0 rounded-md border border-line', kind === 'capsule' ? 'h-24 w-16' : 'h-12 w-28')} />
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium">{name}</div>
+                <div className="text-xs text-muted">{detail}</div>
+              </div>
+              <Button size="sm" onClick={() => setBrowsing(kind)}>SteamGridDB</Button>
+              <Button size="sm" onClick={() => void done(himo.setCustomArt(game.id, kind))}>From a File…</Button>
             </div>
-            <Button size="sm" onClick={() => void done(himo.setCustomArt(game.id, kind))}>Choose…</Button>
-          </div>
-        ))}
-      </div>
+          ))}
+        </div>
+      )}
     </Dialog>
+  )
+}
+
+function SteamGridDbPicker({ game, kind, onPick, onClose }: { game: Game; kind: ArtKind; onPick: (url: string) => Promise<void>; onClose: () => void }) {
+  const navigate = useNavigate()
+  const hasKey = useQuery({ queryKey: ['steamgriddb'], queryFn: () => himo.hasSteamGridDbKey() })
+  const choices = useQuery({ queryKey: ['sgdb-art', game.id, kind], enabled: hasKey.data === true, queryFn: () => himo.steamGridDbArt(game.id, kind), staleTime: 10 * 60_000 })
+  const [saving, setSaving] = useState<string | null>(null)
+
+  if (hasKey.data === false) {
+    return (
+      <div className="flex flex-col items-start gap-3 py-2 text-sm">
+        <p className="text-muted">Picking from SteamGridDB needs a free SteamGridDB API key, added in Settings.</p>
+        <Button onClick={() => { onClose(); navigate('/settings') }}>Open Settings</Button>
+      </div>
+    )
+  }
+  if (hasKey.isLoading || choices.isLoading) return <div className="flex justify-center py-12"><Spinner /></div>
+  if (choices.error) return <div className="text-sm text-danger">{errorText(choices.error)}</div>
+  if (!choices.data?.length) return <div className="py-6 text-sm text-muted">SteamGridDB has no {kind === 'capsule' ? 'covers' : kind === 'hero' ? 'banners' : 'headers'} for {game.name}.</div>
+  return (
+    <div className={cx('grid gap-2', kind === 'capsule' ? 'grid-cols-5' : kind === 'hero' ? 'grid-cols-2' : 'grid-cols-3')}>
+      {choices.data.map((c) => (
+        <button
+          key={c.id}
+          disabled={!!saving}
+          title={c.author ? `by ${c.author}` : undefined}
+          onClick={async () => { setSaving(c.url); try { await onPick(c.url) } finally { setSaving(null) } }}
+          className={cx('relative overflow-hidden rounded-md border-2 border-transparent bg-surface-2 hover:border-accent disabled:opacity-60', kind === 'capsule' ? 'aspect-[2/3]' : kind === 'hero' ? 'aspect-[31/10]' : 'aspect-[92/43]')}
+        >
+          <img src={c.thumb} alt="" loading="lazy" className="size-full object-cover" />
+          {saving === c.url && <div className="absolute inset-0 flex items-center justify-center bg-black/40"><Spinner /></div>}
+        </button>
+      ))}
+    </div>
   )
 }
 

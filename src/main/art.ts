@@ -6,7 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, wri
 import { join } from 'node:path'
 import { USER_AGENT } from './download/downloader'
 import { cached, getJson } from './sources/http'
-import { paths, secrets } from './store'
+import { paths, secrets, settings } from './store'
 import { AUTO_LINK, pick } from './match'
 
 /**
@@ -173,6 +173,56 @@ export async function findArtByName(kind: ArtKind, name: string): Promise<string
   if (!bytes) { writeFileSync(missing, ''); return null }
   writeFileSync(saved, bytes)
   return saved
+}
+
+export interface ArtChoice { id: number; url: string; thumb: string; author?: string }
+
+/** SteamGridDB's pictures of one kind for a game (by its Steam app id, or else its name), for
+ *  the user to pick from. Needs the user's SteamGridDB key. */
+export async function steamGridDbChoices(kind: ArtKind, appId: number, name: string): Promise<ArtChoice[]> {
+  const key = steamGridDbKey.get()
+  if (!key) throw new Error('Add a SteamGridDB API key in Settings to pick artwork from it.')
+  const headers = { Authorization: `Bearer ${key}` }
+  let game = appId ? `steam/${appId}` : ''
+  if (!game) {
+    const r = await getJson<{ data?: Array<{ id: number; name: string }> }>(`${SGDB}/search/autocomplete/${encodeURIComponent(name)}`, { headers })
+    const [best] = pick(name, (r.data ?? []).map((g) => ({ id: g.id, name: g.name })))
+    if (!best || best.score < 0.5) return []
+    game = `game/${best.id}`
+  }
+  const path = kind === 'hero' ? `heroes/${game}` : kind === 'capsule' ? `grids/${game}?dimensions=600x900` : `grids/${game}?dimensions=460x215,920x430`
+  try {
+    const r = await getJson<{ data?: Array<{ id: number; url: string; thumb: string; nsfw?: boolean; author?: { name?: string } }> }>(`${SGDB}/${path}`, { headers })
+    return (r.data ?? [])
+      .filter((x) => settings().showAdult || !x.nsfw)
+      .filter((x) => isSgdbImage(x.url) && isSgdbImage(x.thumb))
+      .slice(0, 60)
+      .map((x) => ({ id: x.id, url: x.url, thumb: x.thumb, author: x.author?.name }))
+  } catch (e) {
+    // A game SteamGridDB doesn't have answers 404.
+    if ((e as { status?: number }).status === 404) return []
+    throw e
+  }
+}
+
+/** SteamGridDB's own image servers, the only place Himo downloads a picked picture from. */
+export function isSgdbImage(url: string): boolean {
+  try {
+    const u = new URL(url)
+    return u.protocol === 'https:' && (u.hostname === 'steamgriddb.com' || u.hostname.endsWith('.steamgriddb.com'))
+  } catch { return false }
+}
+
+/** Saves a picture picked from SteamGridDB as the game's own (as Change artwork… does a file). */
+export async function saveSteamGridDbArt(gameId: string, kind: ArtKind, url: string): Promise<void> {
+  if (!(kind in FILE)) throw new Error('Unknown artwork.')
+  if (!isSgdbImage(url)) throw new Error('That picture isn’t from SteamGridDB.')
+  const bytes = await download(url)
+  if (!bytes) throw new Error('SteamGridDB didn’t send the picture. Try another.')
+  if (bytes.length > 25 << 20) throw new Error('That picture is too big.')
+  const target = customArtPath(gameId, kind)
+  mkdirSync(join(target, '..'), { recursive: true })
+  writeFileSync(target, bytes)
 }
 
 /** A picture the user chose for a game, which comes before any other artwork. */
