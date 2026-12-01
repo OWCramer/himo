@@ -86,7 +86,8 @@ function Row({ label, detail, children }: { label: string; detail?: ReactNode; c
 }
 
 function NexusSection() {
-  const status = useQuery({ queryKey: ['nexus'], queryFn: () => himo.nexusStatus() })
+  // Himo checks the key with Nexus every few hours, not on every visit; the page shows the last answer.
+  const status = useQuery({ queryKey: ['nexus'], queryFn: () => himo.nexusStatus(), staleTime: Infinity, gcTime: Infinity })
   const client = useQueryClient()
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState<'key' | 'sso' | null>(null)

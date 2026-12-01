@@ -91,17 +91,28 @@ export function nexusSignIn(openUrl: (url: string) => void): Promise<NexusStatus
 
 export const nexusKey = {
   get: () => secrets.get('nexus-key'),
-  set: (key: string | null) => secrets.set('nexus-key', key),
+  set: (key: string | null) => { checked = null; secrets.set('nexus-key', key) },
 }
 
-export async function nexusStatus(): Promise<NexusStatus> {
+/** The key's last check: asked of Nexus once, then again every few hours (Premium can change),
+ *  or when the key changes. A check that couldn't reach Nexus is tried again next time. */
+let checked: { key: string; at: number; status: NexusStatus } | null = null
+const CHECK_EVERY = 6 * 3_600_000
+
+export async function nexusStatus(fresh = false): Promise<NexusStatus> {
   const key = nexusKey.get()
   if (!key) return { hasKey: false, sso: nexusSsoAvailable }
+  if (!fresh && checked?.key === key && Date.now() - checked.at < CHECK_EVERY) return checked.status
   try {
     const user = await getJson<{ name: string; is_premium: boolean }>(`${REST}/users/validate.json`, { headers: restHeaders(key) })
-    return { hasKey: true, sso: nexusSsoAvailable, name: user.name, premium: user.is_premium }
+    const status = { hasKey: true, sso: nexusSsoAvailable, name: user.name, premium: user.is_premium }
+    checked = { key, at: Date.now(), status }
+    return status
   } catch (e) {
-    return { hasKey: true, sso: nexusSsoAvailable, error: e instanceof SourceError && e.status === 401 ? 'Nexus Mods rejected this API key.' : (e as Error).message }
+    const rejected = e instanceof SourceError && e.status === 401
+    const status = { hasKey: true, sso: nexusSsoAvailable, error: rejected ? 'Nexus Mods rejected this API key.' : (e as Error).message }
+    checked = rejected ? { key, at: Date.now(), status } : null
+    return status
   }
 }
 
