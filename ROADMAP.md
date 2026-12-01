@@ -19,6 +19,8 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 
 ## Before a public launch
 
+- **Code signing.** macOS: a Developer ID Application certificate and notarization (no extra cost on the Apple Developer Program), which also lets the Mac build update itself. Windows: SignPath Foundation (free for open source) or Azure's signing service (about $10 a month). Certificates go in GitHub secrets, never in the repository.
+
 - **Register Himo with Nexus Mods** and switch to its sign-in (SSO). Their API policy only tolerates personal API keys while an app is being tested; see [docs/nexus.md](docs/nexus.md). The SSO code is in place and turns on with the slug.
 
 ## Next
@@ -30,5 +32,4 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.
 - **Windows patch installers on Linux and macOS:** run Shiori’s `.exe` patches in the game’s Proton prefix or Wine bottle.
-- **Signing:** an Apple Developer ID (so the Mac build updates itself and opens without a warning) and Windows code signing.
 - **Retiring Shiori Patches for Windows:** import its `shiori-patches/<appid>/record.json` installs so existing users move over.
