@@ -21,6 +21,7 @@ export function SettingsPage() {
     <div className="mx-auto max-w-2xl px-8 pt-14 pb-12">
       <h1 className="mb-6 text-2xl font-bold tracking-tight">Settings</h1>
       <div className="flex flex-col gap-6">
+        <KeyringWarning />
         <Section title="Appearance">
           <Row label="Theme">
             <Segmented value={settings.theme} onChange={(theme) => void set({ theme })} options={[{ value: 'system', label: 'System' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }]} />
@@ -48,6 +49,17 @@ export function SettingsPage() {
 
         <UpdatesSection />
       </div>
+    </div>
+  )
+}
+
+/** Linux without a keyring: keys and the sign-in can't be saved, so say so before it bites. */
+export function KeyringWarning() {
+  const ok = useQuery({ queryKey: ['keyring'], queryFn: () => himo.keyringAvailable() })
+  if (ok.data !== false) return null
+  return (
+    <div className="rounded-xl border border-warn/30 bg-warn-soft px-4 py-3 text-sm text-warn">
+      No keyring found, so Himo can’t save API keys or keep you signed in. Set up KWallet or GNOME Keyring, then restart Himo.
     </div>
   )
 }

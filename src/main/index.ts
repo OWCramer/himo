@@ -3,12 +3,12 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
 import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
-import { findArt, imageType, steamGridDbKey, type ArtKind } from './art'
+import { customArtPath, findArt, findArtByName, imageType, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, onJobs, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
 import { checkUpdates } from './modUpdates'
@@ -18,6 +18,7 @@ import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from
 import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 import { friendlyError } from './errors'
+import { registerAppImage } from './linux'
 
 // The smoke test keeps its settings and cache apart from the user's.
 if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
@@ -46,7 +47,8 @@ function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): voi
 
 function openUrl(url: string): void {
   // Web pages, and steam:// to start a game. Nothing else leaves the app.
-  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$)/i.test(url)) void shell.openExternal(url)
+  // Web pages, and the links that start a game in its launcher. Nothing else leaves the app.
+  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$|com\.epicgames\.launcher:\/\/apps\/[\w%.-]+\?action=launch&silent=true$|goggalaxy:\/\/openGameView\/\d+$)/i.test(url)) void shell.openExternal(url)
 }
 
 function registerProtocols(): void {
@@ -91,14 +93,20 @@ app.on('second-instance', (_event, argv) => {
 })
 app.on('open-url', (event, url) => { event.preventDefault(); void handleLink(url) })
 
-/** A game's artwork (see art.ts): the user's custom art, Steam's cache, Steam's CDN, SteamGridDB. */
+/** A game's artwork (see art.ts): himo-art://<capsule|header|hero>/<game id>. The user's own
+ *  picture first; then Steam's (and SteamGridDB's) by its Steam app id; else SteamGridDB's by name. */
 async function artHandler(request: Request): Promise<Response> {
   const url = new URL(request.url)
   const kind = url.hostname as ArtKind
-  const appId = Number(url.pathname.replace(/\//g, ''))
-  if (!['capsule', 'header', 'hero'].includes(kind) || !Number.isInteger(appId) || appId <= 0) return new Response(null, { status: 404 })
-  const roots = [...new Set(gamesApi.games().map((g) => gamesApi.steamGame(g.id).steamRoot))]
-  const file = await findArt(kind, appId, roots).catch(() => null)
+  const id = decodeURIComponent(url.pathname.slice(1))
+  if (!['capsule', 'header', 'hero'].includes(kind)) return new Response(null, { status: 404 })
+  let game
+  try { game = gamesApi.localGame(id) } catch { return new Response(null, { status: 404 }) }
+  const custom = customArtPath(id, kind)
+  const roots = [...new Set(gamesApi.games().map((g) => gamesApi.localGame(g.id).steamRoot).filter((r): r is string => !!r))]
+  const file = existsSync(custom) ? custom
+    : game.appId > 0 ? await findArt(kind, game.appId, roots).catch(() => null)
+    : await findArtByName(kind, game.name).catch(() => null)
   if (!file) return new Response(null, { status: 404 })
   return new Response(readFileSync(file), { headers: { 'Content-Type': imageType(file), 'Cache-Control': 'max-age=86400' } })
 }
@@ -201,6 +209,14 @@ async function screenshots(dir: string): Promise<void> {
   app.exit(existsSync(paths.log) ? 1 : 0)
 }
 
+/** On Linux without a keyring, Electron falls back to a fixed password ("basic_text"): that
+ *  isn't storage keys belong in, so it counts as no keychain. */
+function keyringAvailable(): boolean {
+  // Windows and macOS always have one; asking macOS can bring up a Keychain prompt, so don't.
+  if (process.platform !== 'linux') return true
+  return safeStorage.isEncryptionAvailable() && safeStorage.getSelectedStorageBackend() !== 'basic_text'
+}
+
 const api: HimoApi = {
   listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
   getGame: async (id) => gamesApi.detail(id),
@@ -261,8 +277,30 @@ const api: HimoApi = {
     return keys.length
   },
   modFolders: async (id) => gamesApi.modFolders(id),
+  setCustomArt: async (id, kind) => {
+    gamesApi.localGame(id)
+    const result = await dialog.showOpenDialog(window!, { title: 'Choose a picture', properties: ['openFile'], filters: [{ name: 'Images', extensions: ['png', 'jpg', 'jpeg', 'webp'] }] })
+    if (result.canceled || !result.filePaths[0]) return gamesApi.toGame(id)
+    const target = customArtPath(id, kind)
+    mkdirSync(dirname(target), { recursive: true })
+    copyFileSync(result.filePaths[0], target)
+    send('game-changed', id)
+    return gamesApi.toGame(id)
+  },
+  clearCustomArt: async (id) => {
+    for (const kind of ['capsule', 'header', 'hero'] as const) rmSync(customArtPath(id, kind), { force: true })
+    send('game-changed', id)
+    return gamesApi.toGame(id)
+  },
+  pickFolder: async () => {
+    const result = await dialog.showOpenDialog(window!, { title: 'Choose the game’s folder', properties: ['openDirectory'] })
+    return result.canceled || !result.filePaths[0] ? null : result.filePaths[0]
+  },
+  addCustomGame: (name, path) => gamesApi.addCustomGame(name, path),
+  removeCustomGame: (id) => gamesApi.removeCustomGame(id),
+  keyringAvailable: async () => keyringAvailable(),
   chooseGameFolder: async (id) => {
-    const install = gamesApi.steamGame(id).installPath
+    const install = gamesApi.localGame(id).installPath
     const result = await dialog.showOpenDialog(window!, { title: 'Choose a folder in the game', defaultPath: install, properties: ['openDirectory', 'createDirectory'] })
     if (result.canceled || !result.filePaths[0]) return null
     const rel = gamesApi.relativeToGame(id, result.filePaths[0])
@@ -331,9 +369,7 @@ for (const method of API_METHODS) {
 
 void app.whenReady().then(async () => {
   useCipher({
-    // On Linux without a keyring, Electron falls back to a fixed password ("basic_text"): that
-    // isn't storage keys belong in, so it counts as no keychain.
-    available: () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
+    available: keyringAvailable,
     encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
     decrypt: (data) => safeStorage.decryptString(Buffer.from(data, 'base64')),
   })
@@ -344,6 +380,7 @@ void app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   registerProtocols()
+  if (process.platform === 'linux' && process.env.APPIMAGE) registerAppImage(process.env.APPIMAGE, settings().handleNxm !== false)
   onJobs((list) => send('jobs', list), openUrl)
   gamesApi.onGamesChanged((event, id) => {
     if (event === 'game-changed' && id) { send('game-changed', id); account.scheduleSync() }

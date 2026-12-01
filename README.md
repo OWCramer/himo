@@ -6,9 +6,9 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
 
 ## What it does
 
-- **Finds your games.** Every Steam library on the computer. On macOS, also the Windows games in CrossOver and Whisky bottles; on Linux, Flatpak Steam and Proton games.
+- **Finds your games.** Every Steam library on the computer (on macOS, also CrossOver and Whisky bottles; on Linux and SteamOS, Flatpak Steam and Proton games), Epic Games, GOG and Heroic. **Add a game** takes any other folder. Games from other launchers borrow the Steam version’s artwork, catalog rules and account sync when Steam sells the same game.
 - **Matches them to mod sites.** A curated list for well-known games ([`data/games.json`](data/games.json)), then by name, ignoring punctuation, ™ and edition or version words (“NieR:Automata™” is Nexus’s “NieR: Automata”). A game no site has under the same name gets a picker with each site’s closest games; **Link sites** searches each site, or takes a pasted link.
-- **Shows each game’s artwork:** your own Steam artwork first, then Steam’s (from the PC, then Steam’s store, including newer games’ hashed paths), then [SteamGridDB](https://www.steamgriddb.com) with your free API key.
+- **Shows each game’s artwork:** a picture you choose (**Change artwork**), your own Steam artwork, then Steam’s (from the PC, then Steam’s store), then [SteamGridDB](https://www.steamgriddb.com) with your free API key, by name for games Steam doesn’t sell.
 - **Browses and installs.** Search, sort, descriptions, screenshots and file choice for each site, in one place.
   - **Nexus Mods:** browsing needs no account. Downloading needs Himo connected to your Nexus account: until Nexus Mods registers Himo, that's a personal API key in Settings, which [their policy](docs/nexus.md) allows while Himo is being tested. Premium accounts download straight away; free accounts click *Slow download* on the page Himo opens, and the `nxm://` link brings the download back. The site’s *Mod Manager Download* buttons work too.
   - **GameBanana:** no key needed, and each file is checked against GameBanana’s MD5.
@@ -35,7 +35,7 @@ From the [latest release](https://github.com/OWCramer/himo/releases/latest):
 | macOS | `Himo-<version>-mac.dmg` (Apple silicon and Intel). Not notarized yet: the first time, right-click Himo → **Open**. |
 | Linux | `Himo-<version>-x86_64.AppImage` (or `arm64`): `chmod +x` it and run it. It updates itself. Or the `.deb`. |
 
-So that the browser hands `nxm://` and `himo://` links to the AppImage, let it integrate with the desktop (AppImageLauncher or `--appimage-extract-and-run` once), or use the `.deb`, which registers them.
+The AppImage registers itself for `himo://` (Steam sign-in) and `nxm://` links each time it starts, so it works on SteamOS’s Desktop Mode too. Saving keys and staying signed in need a keyring (KWallet or GNOME Keyring); Himo says so when there isn’t one.
 
 ## Building
 

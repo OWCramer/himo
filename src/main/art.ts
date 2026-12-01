@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { USER_AGENT } from './download/downloader'
 import { cached, getJson } from './sources/http'
 import { paths, secrets } from './store'
+import { AUTO_LINK, pick } from './match'
 
 /**
  * A game's artwork: the tall capsule (library grid), the wide header, and the hero banner.
@@ -15,7 +16,9 @@ import { paths, secrets } from './store'
  *   2. Steam's cache on the PC (appcache/librarycache, newer Steams keep a folder per game)
  *   3. Steam's CDN, at each image's real path from Steam's store API (newer games keep their
  *      images in hashed folders, so the plain path is a 404)
- *   4. SteamGridDB, with the user's key, for games Steam has no artwork for
+ *   4. SteamGridDB, with the user's key, for games Steam has no artwork for (and, by name, for
+ *      games Steam doesn't sell)
+ * A picture the user chose for a game (Change artwork…) comes before all of these.
  * What comes from the web is kept on disk; what's found nowhere is asked for again in 3 days.
  */
 export type ArtKind = 'capsule' | 'header' | 'hero'
@@ -49,7 +52,7 @@ export async function findArt(kind: ArtKind, appId: number, steamRoots: string[]
   if (existsSync(saved)) return saved
   const missing = saved + '.missing'
   if (existsSync(missing) && Date.now() - statSync(missing).mtimeMs < MISSING_FOR) return null
-  const bytes = (await fromSteam(kind, appId)) ?? (await fromSteamGridDb(kind, appId))
+  const bytes = (await fromSteam(kind, appId)) ?? (await fromSteamGridDb(kind, `steam/${appId}`))
   mkdirSync(artDir(), { recursive: true })
   if (!bytes) { writeFileSync(missing, ''); return null }
   writeFileSync(saved, bytes)
@@ -138,15 +141,43 @@ export const steamGridDbKey = {
   },
 }
 
-async function fromSteamGridDb(kind: ArtKind, appId: number): Promise<Buffer | null> {
+/** `game` is "steam/<appid>" or "game/<SteamGridDB id>". */
+async function fromSteamGridDb(kind: ArtKind, game: string): Promise<Buffer | null> {
   const key = steamGridDbKey.get()
   if (!key) return null
-  const path = kind === 'hero' ? `heroes/steam/${appId}` : kind === 'capsule' ? `grids/steam/${appId}?dimensions=600x900` : `grids/steam/${appId}?dimensions=460x215,920x430`
+  const path = kind === 'hero' ? `heroes/${game}` : kind === 'capsule' ? `grids/${game}?dimensions=600x900` : `grids/${game}?dimensions=460x215,920x430`
   try {
     const r = await getJson<{ success: boolean; data?: Array<{ url: string; nsfw?: boolean }> }>(`${SGDB}/${path}`, { headers: { Authorization: `Bearer ${key}` } })
     const pick = r.data?.find((x) => !x.nsfw)
     return pick ? download(pick.url) : null
   } catch { return null }
+}
+
+/** Artwork for a game Steam doesn't sell: SteamGridDB's, found by the game's name. */
+export async function findArtByName(kind: ArtKind, name: string): Promise<string | null> {
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 80)
+  const saved = join(artDir(), `name-${slug}-${kind}`)
+  if (existsSync(saved)) return saved
+  const missing = saved + '.missing'
+  if (existsSync(missing) && Date.now() - statSync(missing).mtimeMs < MISSING_FOR) return null
+  const key = steamGridDbKey.get()
+  let bytes: Buffer | null = null
+  if (key) {
+    try {
+      const r = await getJson<{ data?: Array<{ id: number; name: string }> }>(`${SGDB}/search/autocomplete/${encodeURIComponent(name)}`, { headers: { Authorization: `Bearer ${key}` } })
+      const [best] = pick(name, (r.data ?? []).map((g) => ({ id: g.id, name: g.name })))
+      if (best && best.score >= AUTO_LINK) bytes = await fromSteamGridDb(kind, `game/${best.id}`)
+    } catch { /* nothing this time */ }
+  }
+  mkdirSync(artDir(), { recursive: true })
+  if (!bytes) { writeFileSync(missing, ''); return null }
+  writeFileSync(saved, bytes)
+  return saved
+}
+
+/** A picture the user chose for a game, which comes before any other artwork. */
+export function customArtPath(gameId: string, kind: ArtKind): string {
+  return join(artDir(), 'custom', `${gameId.replace(/[^\w.@-]+/g, '_')}-${kind}`)
 }
 
 function dirs(path: string, files = false): string[] {

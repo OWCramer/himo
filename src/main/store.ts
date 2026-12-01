@@ -26,7 +26,7 @@ export function writeJson(file: string, value: unknown): void {
   renameSync(file + '.tmp', file)
 }
 
-const DEFAULTS: Settings = { theme: 'system', showAdult: false, autoDeploy: true, handleNxm: true, updateChannel: 'release', links: {}, modRoots: {} }
+const DEFAULTS: Settings = { theme: 'system', showAdult: false, autoDeploy: true, handleNxm: true, updateChannel: 'release', links: {}, modRoots: {}, customGames: [] }
 
 let current: Settings | null = null
 

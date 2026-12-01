@@ -136,7 +136,8 @@ export async function syncNow(): Promise<AccountState> {
   publish(accountState())
   try {
     const rows = games()
-      .filter((g) => !g.bottle && g.mods > 0)
+      // Synced by Steam app id: games Steam doesn't sell (app id 0) stay on this PC.
+      .filter((g) => !g.bottle && g.appId > 0 && g.mods > 0)
       .map((g) => ({ user_id: session!.user.id, app_id: g.appId, data: setupOf(g.id), updated_at: new Date().toISOString() }))
     if (rows.length > 0) {
       const { error } = await client.from('game_setups').upsert(rows, { onConflict: 'user_id,app_id' })
@@ -178,7 +179,8 @@ export async function restorePlan(): Promise<RestorePlan[]> {
   const local = games()
   return (data ?? []).map((row) => {
     const setup = row.data as SyncedSetup
-    const game = local.find((g) => g.appId === setup.appId && !g.bottle)
+    // The same game from any launcher: its Steam copy first.
+    const game = local.find((g) => g.appId === setup.appId && g.store === 'steam' && !g.bottle) ?? local.find((g) => g.appId === setup.appId && !g.bottle)
     const have = game ? folderOf(game.id).load().mods : []
     const portable = setup.mods.filter((m) => m.source !== 'local' && m.source !== 'fork')
     return {
@@ -198,7 +200,8 @@ export async function restore(appIds: number[]): Promise<number> {
   const plan = await restorePlan()
   let queued = 0
   for (const p of plan.filter((x) => appIds.includes(x.appId) && x.installed)) {
-    const game = games().find((g) => g.appId === p.appId && !g.bottle)!
+    const all = games()
+    const game = all.find((g) => g.appId === p.appId && g.store === 'steam' && !g.bottle) ?? all.find((g) => g.appId === p.appId && !g.bottle)!
     const mods = [...p.toInstall].sort((a, b) => a.priority - b.priority)
     queued += mods.length
     void (async () => {

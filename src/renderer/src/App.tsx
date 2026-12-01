@@ -78,7 +78,7 @@ function Sidebar() {
           <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4">
             {modded.map((g) => (
               <NavLink key={g.id} to={`/game/${encodeURIComponent(g.id)}`} className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')}>
-                <GameArt appId={g.appId} name="" kind="header" className="h-6 w-12 shrink-0 rounded" />
+                <GameArt game={g} label={false} kind="header" className="h-6 w-12 shrink-0 rounded" />
                 <span className="truncate">{g.name}</span>
                 <span className="ml-auto text-xs text-faint">{g.enabled}</span>
               </NavLink>

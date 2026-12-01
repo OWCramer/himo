@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Gamepad2, RefreshCw, Search } from 'lucide-react'
+import { FolderOpen, Gamepad2, Plus, RefreshCw, Search } from 'lucide-react'
 import type { Game } from '@shared/types'
-import { himo, useGames } from '../lib/api'
+import { errorText, himo, useGames } from '../lib/api'
 import { GameArt } from '../components/GameArt'
-import { Badge, Button, Empty, Input, Segmented, Spinner } from '../components/ui'
+import { Badge, Button, Dialog, Empty, Input, Segmented, Spinner } from '../components/ui'
+import { toast } from '../App'
 
 export function LibraryPage() {
   const { data: games, isLoading } = useGames()
@@ -13,6 +14,7 @@ export function LibraryPage() {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<'all' | 'modded' | 'moddable'>('all')
   const [refreshing, setRefreshing] = useState(false)
+  const [adding, setAdding] = useState(false)
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -32,14 +34,15 @@ export function LibraryPage() {
         <h1 className="mr-auto text-2xl font-bold tracking-tight">Library</h1>
         <Segmented value={filter} onChange={setFilter} options={[{ value: 'all', label: 'All' }, { value: 'modded', label: 'Modded' }, { value: 'moddable', label: 'Has mods' }]} />
         <Input icon={<Search className="size-4" />} placeholder="Search games" value={query} onChange={(e) => setQuery(e.target.value)} className="w-60" />
+        <Button icon={<Plus className="size-4" />} onClick={() => setAdding(true)}>Add a Game</Button>
         <Button icon={<RefreshCw className="size-4" />} busy={refreshing} onClick={refresh}>Refresh</Button>
       </div>
 
       {isLoading ? (
         <div className="flex justify-center py-24"><Spinner /></div>
       ) : (games ?? []).length === 0 ? (
-        <Empty icon={<Gamepad2 className="size-10" />} title="No Steam games found">
-          Install a game in Steam, then refresh.
+        <Empty icon={<Gamepad2 className="size-10" />} title="No games found">
+          Install a game in Steam, Epic, GOG or Heroic, or add its folder.
         </Empty>
       ) : shown.length === 0 ? (
         <Empty title="Nothing matches">Try another search or filter.</Empty>
@@ -52,6 +55,45 @@ export function LibraryPage() {
   )
 }
 
+const STORE_NAMES: Record<Game['store'], string> = { steam: 'Steam', epic: 'Epic', gog: 'GOG', custom: 'Added' }
+
+/** A game Himo doesn't find by itself: its folder, and the name to show. */
+function AddGame({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const client = useQueryClient()
+  const navigate = useNavigate()
+  const [name, setName] = useState('')
+  const [path, setPath] = useState('')
+  const [busy, setBusy] = useState(false)
+  async function choose() {
+    const picked = await himo.pickFolder()
+    if (!picked) return
+    setPath(picked)
+    if (!name) setName(picked.split(/[\\/]/).pop() ?? '')
+  }
+  async function add() {
+    setBusy(true)
+    try {
+      const game = await himo.addCustomGame(name, path)
+      client.setQueryData(['games'], await himo.listGames())
+      onClose()
+      setName(''); setPath('')
+      navigate(`/game/${encodeURIComponent(game.id)}`)
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Dialog open={open} onClose={onClose} title="Add a game" footer={<><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!path || !name.trim()} onClick={add}>Add</Button></>}>
+      <p className="mb-4 text-sm text-muted">For a game Himo doesn’t find. Use its exact name so mod sites match it.</p>
+      <div className="flex flex-col gap-3">
+        <div className="flex gap-2">
+          <Input placeholder="The game’s folder" value={path} readOnly className="flex-1" />
+          <Button icon={<FolderOpen className="size-4" />} onClick={() => void choose()}>Choose…</Button>
+        </div>
+        <Input placeholder="Name" value={name} onChange={(e) => setName(e.target.value)} />
+      </div>
+    </Dialog>
+  )
+}
+
 function sources(g: Game): number {
   return [g.links.nexus, g.links.gamebanana, g.links.thunderstore, g.links.shiori].filter(Boolean).length
 }
@@ -60,7 +102,7 @@ function GameTile({ game }: { game: Game }) {
   return (
     <Link to={`/game/${encodeURIComponent(game.id)}`} className="group flex flex-col gap-2 outline-none">
       <div className="relative aspect-[2/3] overflow-hidden rounded-xl border border-line bg-surface-2 shadow-sm transition-all group-hover:-translate-y-0.5 group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-accent">
-        <GameArt appId={game.appId} name={game.name} className="size-full" />
+        <GameArt game={game} className="size-full" />
         {game.mods > 0 && (
           <div className="absolute top-2 left-0">
             {/* A ribbon bookmark on games that have mods. */}
@@ -71,6 +113,7 @@ function GameTile({ game }: { game: Game }) {
       <div className="min-w-0 px-0.5">
         <div className="truncate text-sm font-medium">{game.name}</div>
         <div className="flex gap-1 pt-1">
+          {game.store !== 'steam' && <Badge>{STORE_NAMES[game.store]}</Badge>}
           {game.bottle && <Badge>{game.bottle}</Badge>}
           {sources(game) === 0 && <span className="text-xs text-faint">No mod sites linked</span>}
           {game.links.nexus && <Badge>Nexus</Badge>}

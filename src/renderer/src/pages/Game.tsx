@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
-import { useParams, useSearchParams } from 'react-router'
-import { ExternalLink, FolderOpen, Info, Link2, Play } from 'lucide-react'
+import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useQueryClient } from '@tanstack/react-query'
+import { ExternalLink, FolderOpen, ImageIcon, Info, Link2, Play, Trash2 } from 'lucide-react'
 import type { Game, RemoteSource } from '@shared/types'
-import { himo, useGame } from '../lib/api'
+import { errorText, himo, useGame } from '../lib/api'
+import { toast } from '../App'
 import { GameArt } from '../components/GameArt'
 import { ModList } from '../components/ModList'
 import { Browse } from '../components/Browse'
-import { Badge, Button, Empty, Segmented, Spinner } from '../components/ui'
+import { Badge, Button, cx, Dialog, Empty, Segmented, Spinner } from '../components/ui'
 import { FindOnSites, LinkDialog, type Site } from '../components/SitePicker'
 
 export function GamePage() {
@@ -17,6 +19,17 @@ export function GamePage() {
   // Each game opens on its installed mods (or the tab the link asks for).
   useEffect(() => setTab(params.get('tab') === 'browse' ? 'browse' : 'mods'), [id, params])
   const [linking, setLinking] = useState<{ site?: Site } | null>(null)
+  const [artwork, setArtwork] = useState(false)
+
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  async function removeGame() {
+    try {
+      await himo.removeCustomGame(id)
+      client.setQueryData(['games'], await himo.listGames())
+      navigate('/')
+    } catch (e) { toast('error', errorText(e)) }
+  }
 
   if (isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
   if (error || !data) return <Empty title="Game not found">{String(error ?? '')}</Empty>
@@ -25,24 +38,29 @@ export function GamePage() {
   return (
     <div className="pb-12">
       <header className="relative h-60 overflow-hidden">
-        <GameArt appId={game.appId} name={game.name} kind="hero" className="absolute inset-0 size-full" />
+        <GameArt game={game} kind="hero" className="absolute inset-0 size-full" />
         <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-bg/10" />
         <div className="absolute inset-x-0 bottom-0 mx-auto flex max-w-[1400px] items-end gap-5 px-8 pb-5">
-          <GameArt appId={game.appId} name={game.name} className="hidden h-36 w-24 shrink-0 rounded-lg border border-line shadow-xl sm:block" />
+          <GameArt game={game} className="hidden h-36 w-24 shrink-0 rounded-lg border border-line shadow-xl sm:block" />
           <div className="min-w-0 flex-1">
             <h1 className="truncate text-3xl font-bold tracking-tight">{game.name}</h1>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               <SourceChips game={game} />
+              {game.store !== 'steam' && <Badge>{{ epic: 'Epic Games', gog: 'GOG', custom: 'Added by you', steam: 'Steam' }[game.store]}</Badge>}
               {game.bottle && <Badge>Bottle: {game.bottle}</Badge>}
               {game.windowsBuild && himo.platform === 'linux' && <Badge>Proton</Badge>}
               <button className="ml-1 inline-flex items-center gap-1 text-xs text-muted hover:text-accent" onClick={() => setLinking({})}>
                 <Link2 className="size-3.5" /> Link sites
               </button>
+              <button className="ml-1 inline-flex items-center gap-1 text-xs text-muted hover:text-accent" onClick={() => setArtwork(true)}>
+                <ImageIcon className="size-3.5" /> Change artwork
+              </button>
             </div>
           </div>
           <div className="flex shrink-0 gap-2">
             <Button icon={<FolderOpen className="size-4" />} onClick={() => void himo.openFolder(game.id, 'game')}>Game Folder</Button>
-            <Button variant="primary" icon={<Play className="size-4" />} onClick={() => void himo.openUrl(`steam://rungameid/${game.appId}`)}>Play</Button>
+            {game.store === 'custom' && <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => void removeGame()}>Remove</Button>}
+            {game.launch && <Button variant="primary" icon={<Play className="size-4" />} onClick={() => void himo.openUrl(game.launch!)}>Play</Button>}
           </div>
         </div>
       </header>
@@ -62,7 +80,38 @@ export function GamePage() {
         {tab === 'mods' ? <ModList detail={data} onBrowse={() => setTab('browse')} /> : <Browse game={game} installed={data.mods} />}
       </div>
       <LinkDialog game={game} open={!!linking} start={linking?.site} onClose={() => setLinking(null)} />
+      <ArtworkDialog game={game} open={artwork} onClose={() => setArtwork(false)} />
     </div>
+  )
+}
+
+/** The user's own pictures for a game: its cover, banner and wide header. */
+function ArtworkDialog({ game, open, onClose }: { game: Game; open: boolean; onClose: () => void }) {
+  const client = useQueryClient()
+  const kinds: Array<['capsule' | 'hero' | 'header', string, string]> = [
+    ['capsule', 'Cover', 'Tall (600×900) — the library'],
+    ['hero', 'Banner', 'Wide (3840×1240) — the top of this page'],
+    ['header', 'Header', 'Wide (920×430) — the sidebar'],
+  ]
+  async function done(work: Promise<Game>) {
+    try { await work; await client.invalidateQueries({ queryKey: ['games'] }); await client.invalidateQueries({ queryKey: ['game', game.id] }) }
+    catch (e) { toast('error', errorText(e)) }
+  }
+  return (
+    <Dialog open={open} onClose={onClose} title="Artwork" footer={<><Button variant="ghost" onClick={() => void done(himo.clearCustomArt(game.id))}>Use the Defaults</Button><Button variant="primary" onClick={onClose}>Done</Button></>}>
+      <div className="flex flex-col gap-3">
+        {kinds.map(([kind, label, detail]) => (
+          <div key={kind} className="flex items-center gap-3">
+            <GameArt game={game} kind={kind} label={false} className={cx('shrink-0 rounded-md border border-line', kind === 'capsule' ? 'h-24 w-16' : 'h-12 w-28')} />
+            <div className="min-w-0 flex-1">
+              <div className="text-sm font-medium">{label}</div>
+              <div className="text-xs text-muted">{detail}</div>
+            </div>
+            <Button size="sm" onClick={() => void done(himo.setCustomArt(game.id, kind))}>Choose…</Button>
+          </div>
+        ))}
+      </div>
+    </Dialog>
   )
 }
 

@@ -52,6 +52,7 @@ export class GameFolder {
     readonly install: string,
   ) {}
 
+  /** A Steam game's folder: in its library, so on the game's drive. */
   static for(library: string, appId: number, install: string): GameFolder {
     return new GameFolder(join(library, 'steamapps', 'himo', String(appId)), install)
   }

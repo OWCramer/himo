@@ -6,6 +6,7 @@ import { errorText, himo, useAccount } from '../lib/api'
 import { ago, plural } from '../lib/format'
 import { Button, Card, cx, Empty, Spinner } from '../components/ui'
 import { toast } from '../App'
+import { KeyringWarning } from './Settings'
 
 export function AccountPage() {
   const { data: account } = useAccount()
@@ -29,6 +30,7 @@ export function AccountPage() {
       <h1 className="mb-2 text-2xl font-bold tracking-tight">Account</h1>
       <p className="mb-6 text-sm text-muted">Sync your mod lists and settings between PCs. Mod files and API keys stay on each PC.</p>
 
+      <div className="mb-4"><KeyringWarning /></div>
       {account.error && <div className="mb-4 rounded-xl border border-danger/30 bg-danger/10 px-4 py-3 text-sm text-danger">{account.error}</div>}
 
       {!account.user ? (

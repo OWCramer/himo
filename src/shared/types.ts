@@ -39,9 +39,16 @@ export interface GameProfile {
 }
 
 export interface Game {
-  /** `<appid>`, or `<appid>@<bottle>` for a copy in a CrossOver/Whisky bottle. */
+  /** "<appid>" (Steam), "<appid>@<bottle>", "epic:<app>", "gog:<id>", or "custom:<key>". */
   id: string
+  /** The launcher it's from; custom is a folder the user added. */
+  store: 'steam' | 'epic' | 'gog' | 'custom'
+  /** Its Steam app id (the same game on Steam, for other launchers; 0 if Steam doesn't have it). */
   appId: number
+  /** A link that starts the game in its launcher. */
+  launch?: string
+  /** Changes when the user picks their own artwork, so the page shows it at once (0: none). */
+  artVersion: number
   name: string
   installPath: string
   library: string
@@ -253,6 +260,8 @@ export interface Settings {
   handleNxm: boolean
   /** Which builds Himo updates to: GitHub releases, or a build of every change to main. */
   updateChannel: 'release' | 'dev'
+  /** Folders added as games (Add a game…). */
+  customGames: Array<{ id: string; name: string; path: string }>
   /** Folders (under the game's) the user chose for a game's new mods, by game id. */
   modRoots: Record<string, string>
   /** Per-game links the user set (or Himo matched), by game id. */
@@ -348,6 +357,15 @@ export interface HimoApi {
   modFolders(gameId: string): Promise<ModFolder[]>
   /** A folder inside the game's, picked in the system's dialog ('' for the game folder). */
   chooseGameFolder(gameId: string): Promise<string | null>
+  /** A folder picked in the system's dialog (for Add a game…). */
+  pickFolder(): Promise<string | null>
+  /** The user's own picture for a game's capsule, header or hero (from a file they pick). */
+  setCustomArt(gameId: string, kind: 'capsule' | 'header' | 'hero'): Promise<Game>
+  clearCustomArt(gameId: string): Promise<Game>
+  addCustomGame(name: string, path: string): Promise<Game>
+  removeCustomGame(gameId: string): Promise<void>
+  /** Whether keys and the sign-in can be stored safely (false: no keyring on Linux). */
+  keyringAvailable(): Promise<boolean>
   checkForUpdates(): Promise<UpdateState>
   installUpdate(): Promise<void>
   version(): Promise<string>
@@ -357,7 +375,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

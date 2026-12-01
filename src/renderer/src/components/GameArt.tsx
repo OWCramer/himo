@@ -1,15 +1,18 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
+import type { Game } from '@shared/types'
 import { cx } from './ui'
 
-/** A game's Steam artwork, from Steam's own cache on the PC, else its CDN; the name if neither has it. */
-export function GameArt({ appId, name, kind = 'capsule', className }: { appId: number; name: string; kind?: 'capsule' | 'header' | 'hero'; className?: string }) {
+/** A game's artwork: the user's own picture, Steam's, or SteamGridDB's; the name if none has it. */
+export function GameArt({ game, kind = 'capsule', className, label = true }: { game: Pick<Game, 'id' | 'name' | 'artVersion'>; kind?: 'capsule' | 'header' | 'hero'; className?: string; label?: boolean }) {
   const [failed, setFailed] = useState(false)
+  // A new picture (or another game) is worth another try.
+  useEffect(() => setFailed(false), [game.id, game.artVersion])
   if (failed) {
     return (
       <div className={cx('flex items-center justify-center bg-gradient-to-br from-surface-3 to-surface-2 p-3 text-center text-sm font-semibold text-muted', className)}>
-        {kind === 'hero' ? null : name}
+        {kind === 'hero' || !label ? null : game.name}
       </div>
     )
   }
-  return <img src={`himo-art://${kind}/${appId}`} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className={cx('object-cover', className)} />
+  return <img src={`himo-art://${kind}/${encodeURIComponent(game.id)}?v=${game.artVersion}`} alt="" loading="lazy" draggable={false} onError={() => setFailed(true)} className={cx('object-cover', className)} />
 }

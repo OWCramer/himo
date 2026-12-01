@@ -13,7 +13,7 @@ import type { Game } from '../src/shared/types'
 const live = process.env.HIMO_LIVE === '1'
 
 function game(appId: number, name: string, links: Game['links']): Game {
-  return { id: String(appId), appId, name, installPath: '', library: '', buildId: '', windowsBuild: true, links, profile: {}, mods: 0, enabled: 0 }
+  return { id: String(appId), store: 'steam', artVersion: 0, appId, name, installPath: '', library: '', buildId: '', windowsBuild: true, links, profile: {}, mods: 0, enabled: 0 }
 }
 
 describe.skipIf(!live)('live sources', () => {

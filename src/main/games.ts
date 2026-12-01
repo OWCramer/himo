@@ -4,6 +4,7 @@
 
 import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder } from '@shared/types'
 import { known } from './catalog'
+import { customArtPath } from './art'
 import { engineOf, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
@@ -12,12 +13,15 @@ import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
-import { findSteamRoots, gameId, installedGames, type SteamGame } from './steam/library'
+import { findSteamRoots, gameId, installedGames } from './steam/library'
+import { otherLaunchers } from './launchers/others'
+import { steamAppIdFor } from './launchers/steamMatch'
+import type { FoundGame, LocalGame } from './launchers/types'
 import { readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
-interface Entry { steam: SteamGame; folder: GameFolder }
+interface Entry { game: LocalGame; folder: GameFolder }
 
 const entries = new Map<string, Entry>()
 let shiori: Record<string, unknown> = {}
@@ -25,12 +29,33 @@ let notify: (event: 'game-changed' | 'games-changed', gameId?: string) => void =
 
 export function onGamesChanged(fn: typeof notify): void { notify = fn }
 
-/** Rescans Steam. Cheap: manifests and a state.json per game. */
+/** Rescans every launcher (Steam, Epic, GOG, Heroic) and the user's own folders. */
 export async function scan(): Promise<Game[]> {
   const roots = await findSteamRoots()
+  const found: LocalGame[] = installedGames(roots).map((s) => ({
+    id: gameId(s),
+    store: 'steam',
+    name: s.name,
+    installPath: s.installPath,
+    appId: s.appId,
+    buildId: s.buildId,
+    windowsBuild: s.windowsBuild,
+    bottle: s.bottle,
+    steamRoot: s.steamRoot,
+    // Beside the Steam library, so on the game's drive (hardlinks need that).
+    stagingRoot: join(s.library, 'steamapps', 'himo', String(s.appId)),
+    launch: `steam://rungameid/${s.appId}`,
+  }))
+  // A made-up Steam library (the smoke test) stands alone: no real launchers' games.
+  const launchers = process.env.HIMO_STEAM_ROOT ? [] : await otherLaunchers().catch(() => [])
+  const others: FoundGame[] = [...launchers, ...customGames()]
+  for (const g of others) {
+    if (found.some((f) => f.installPath.toLowerCase() === g.installPath.toLowerCase())) continue
+    found.push({ ...g, appId: g.appId ?? (await steamAppIdFor(g.name)), stagingRoot: join(paths.data, 'games', g.id.replace(/[^\w.-]+/g, '_')) })
+  }
   entries.clear()
-  for (const steam of installedGames(roots)) {
-    entries.set(gameId(steam), { steam, folder: GameFolder.for(steam.library, steam.appId, steam.installPath) })
+  for (const game of found.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }))) {
+    entries.set(game.id, { game, folder: new GameFolder(game.stagingRoot, game.installPath) })
   }
   try { shiori = await shioriIndex() } catch { /* offline: no Shiori links this time */ }
   void matchMissing()
@@ -43,17 +68,45 @@ export function games(): Game[] {
 
 function entry(id: string): Entry {
   const e = entries.get(id)
-  if (!e) throw new Error('That game isn’t installed in Steam any more.')
+  if (!e) throw new Error('That game isn’t installed any more.')
   return e
 }
 
-export function steamGame(id: string): SteamGame { return entry(id).steam }
+export function localGame(id: string): LocalGame { return entry(id).game }
+
+/** Folders the user added as games (Add a game…). */
+function customGames(): FoundGame[] {
+  return (settings().customGames ?? []).map((c) => ({ id: c.id, store: 'custom' as const, name: c.name, installPath: c.path, buildId: '', windowsBuild: process.platform === 'win32' }))
+    .filter((c) => { try { return statSync(c.installPath).isDirectory() } catch { return false } })
+}
+
+export async function addCustomGame(name: string, path: string): Promise<Game> {
+  if (!statSync(path, { throwIfNoEntry: false })?.isDirectory()) throw new Error('That folder doesn’t exist.')
+  if (games().some((g) => g.installPath.toLowerCase() === path.toLowerCase())) throw new Error('That game is already in Himo.')
+  const id = `custom:${Math.random().toString(36).slice(2, 10)}`
+  updateSettings({ customGames: [...(settings().customGames ?? []), { id, name: name.trim() || path.split(/[\\/]/).pop()!, path }] })
+  await scan()
+  notify('games-changed')
+  return toGame(id)
+}
+
+/** Takes a folder the user added out of Himo, its mods out of the game first. */
+export async function removeCustomGame(id: string): Promise<void> {
+  if (!id.startsWith('custom:')) throw new Error('Only games you added can be removed.')
+  await serial(id, () => {
+    const f = folderOf(id)
+    purge(f, f.load())
+  })
+  updateSettings({ customGames: (settings().customGames ?? []).filter((c) => c.id !== id) })
+  await scan()
+  notify('games-changed')
+}
 export function folderOf(id: string): GameFolder { return entry(id).folder }
 
 function links(e: Entry, id: string): GameLinks {
-  const base = known(e.steam.appId)?.links ?? {}
+  const base = known(e.game.appId)?.links ?? {}
   const user = settings().links[id] ?? {}
-  return { ...base, ...user, shiori: String(e.steam.appId) in shiori }
+  return { ...base, ...user, shiori: e.game.appId > 0 && String(e.game.appId) in shiori }
 }
 
 export function toGame(id: string): Game {
@@ -61,16 +114,19 @@ export function toGame(id: string): Game {
   const state = e.folder.load()
   return {
     id,
-    appId: e.steam.appId,
-    name: e.steam.name,
-    installPath: e.steam.installPath,
-    library: e.steam.library,
-    buildId: e.steam.buildId,
-    windowsBuild: e.steam.windowsBuild,
-    bottle: e.steam.bottle,
+    store: e.game.store,
+    appId: e.game.appId,
+    name: e.game.name,
+    installPath: e.game.installPath,
+    library: e.game.stagingRoot,
+    buildId: e.game.buildId,
+    windowsBuild: e.game.windowsBuild,
+    bottle: e.game.bottle,
+    launch: e.game.launch,
+    artVersion: Math.max(0, ...(['capsule', 'header', 'hero'] as const).map((k) => statSync(customArtPath(id, k), { throwIfNoEntry: false })?.mtimeMs ?? 0)),
     links: links(e, id),
     // A folder the user chose for this game's mods wins over the one Himo knows.
-    profile: { ...(known(e.steam.appId)?.profile ?? {}), ...(settings().modRoots?.[id] !== undefined ? { modRoot: settings().modRoots[id] || undefined } : {}) },
+    profile: { ...(known(e.game.appId)?.profile ?? {}), ...(settings().modRoots?.[id] !== undefined ? { modRoot: settings().modRoots[id] || undefined } : {}) },
     mods: state.mods.length,
     enabled: state.mods.filter((m) => m.enabled).length,
   }
@@ -79,7 +135,7 @@ export function toGame(id: string): Game {
 export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
-  const engine = engineOf(e.steam.installPath)
+  const engine = engineOf(e.game.installPath)
   const locations = Object.fromEntries(state.mods.map((m) => [m.key, commonFolder(e.folder.files(m.key))]))
   // Unreal games only load .pak mods from under Content/Paks.
   const misplaced: Record<string, string> = {}
@@ -121,7 +177,7 @@ async function matchMissing(): Promise<void> {
     for (const source of [nexus, gamebanana, thunderstore]) {
       const key = source.id as 'nexus' | 'gamebanana' | 'thunderstore'
       if (current[key] !== undefined) continue
-      try { Object.assign(found, await source.match!({ appId: e.steam.appId, name: e.steam.name })) } catch { /* try again next time */ }
+      try { Object.assign(found, await source.match!({ appId: e.game.appId, name: e.game.name })) } catch { /* try again next time */ }
     }
     tried[id] = Date.now()
     writeJson(join(paths.cache, 'matched-v3.json'), tried)
@@ -303,7 +359,7 @@ function pruneEmpty(dir: string): void {
 /** Folders worth offering when moving one of a game's mods. */
 export function modFolders(id: string): ModFolder[] {
   const e = entry(id)
-  const install = e.steam.installPath
+  const install = e.game.installPath
   const engine = engineOf(install)
   const found: ModFolder[] = [{ path: '', label: 'The game’s folder' }]
   const add = (path: string, label: string): void => { if (!found.some((x) => x.path.toLowerCase() === path.toLowerCase())) found.push({ path, label }) }
@@ -319,7 +375,7 @@ export function modFolders(id: string): ModFolder[] {
 
 /** The folder the user picked, relative to the game's, or null when it isn't inside it. */
 export function relativeToGame(id: string, picked: string): string | null {
-  const rel = relative(entry(id).steam.installPath, picked)
+  const rel = relative(entry(id).game.installPath, picked)
   if (rel.startsWith('..') || /^[a-z]:/i.test(rel)) return null
   return rel.split(sep).join('/')
 }
