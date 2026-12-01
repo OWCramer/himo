@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { CloudUpload, History, LogOut } from 'lucide-react'
+import { Check, CloudUpload, History, LogOut } from 'lucide-react'
 import type { SignInProvider } from '@shared/types'
 import { errorText, himo, useAccount } from '../lib/api'
 import { ago, plural } from '../lib/format'
-import { Button, Card, Empty, Spinner } from '../components/ui'
+import { Button, Card, cx, Empty, Spinner } from '../components/ui'
 import { toast } from '../App'
 
 export function AccountPage() {
@@ -68,27 +68,36 @@ function Restore({ lastSync }: { lastSync?: string }) {
         <div className="text-sm text-muted">Nothing synced yet.</div>
       ) : (
         <>
+          {restorable.length === 0 && <div className="mb-2 text-sm text-muted">Everything’s installed on this PC.</div>}
           <div className="flex flex-col gap-1">
-            {(plan.data ?? []).map((p) => (
-              <label key={p.appId} className="flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm hover:bg-surface-2">
-                <input type="checkbox" className="accent-[var(--accent)]" disabled={!p.installed || p.toInstall.length === 0} checked={chosen.includes(p.appId)} onChange={(e) => setPicked(e.target.checked ? [...chosen, p.appId] : chosen.filter((x) => x !== p.appId))} />
-                <span className="flex-1 truncate">{p.name}</span>
-                <span className="text-xs text-muted">
-                  {!p.installed ? 'Not installed here' : p.toInstall.length === 0 ? 'Up to date' : `${plural(p.toInstall.length, 'mod')} to install`}
-                  {p.skipped.length > 0 && ` · ${p.skipped.length} local or forked skipped`}
-                </span>
-              </label>
-            ))}
+            {(plan.data ?? []).map((p) => {
+              const canRestore = p.installed && p.toInstall.length > 0
+              return (
+                <label key={p.appId} className={cx('flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm', canRestore && 'hover:bg-surface-2')}>
+                  {/* A checkbox only for games with mods to restore; the rest just show where they stand. */}
+                  {canRestore
+                    ? <input type="checkbox" className="accent-[var(--accent)]" checked={chosen.includes(p.appId)} onChange={(e) => setPicked(e.target.checked ? [...chosen, p.appId] : chosen.filter((x) => x !== p.appId))} />
+                    : p.installed ? <Check className="size-3.5 text-ok" /> : <span className="w-3.5" />}
+                  <span className={cx('flex-1 truncate', !p.installed && 'text-muted')}>{p.name}</span>
+                  <span className="text-xs text-muted">
+                    {!p.installed ? 'Not installed here' : p.toInstall.length === 0 ? 'Up to date' : `${plural(p.toInstall.length, 'mod')} to install`}
+                    {p.skipped.length > 0 && ` · ${p.skipped.length} local or forked skipped`}
+                  </span>
+                </label>
+              )
+            })}
           </div>
-          <div className="mt-4 flex justify-end">
-            <Button variant="primary" busy={busy} disabled={chosen.length === 0} onClick={async () => {
-              setBusy(true)
-              try {
-                const n = await himo.restore(chosen)
-                toast('info', `Restoring ${plural(n, 'mod')}.`)
-              } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
-            }}>Restore</Button>
-          </div>
+          {restorable.length > 0 && (
+            <div className="mt-4 flex justify-end">
+              <Button variant="primary" busy={busy} disabled={chosen.length === 0} onClick={async () => {
+                setBusy(true)
+                try {
+                  const n = await himo.restore(chosen)
+                  toast('info', `Restoring ${plural(n, 'mod')}.`)
+                } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+              }}>Restore</Button>
+            </div>
+          )}
         </>
       )}
     </Card>
