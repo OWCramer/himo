@@ -17,6 +17,15 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 - **Mashups.** Fork two mods into one; the agent resolves where they overlap.
 - **Sharing.** A fork can be exported as a zip with its changes listed, giving credit to the original authors. Uploading to the sites is left to the user, following each site’s rules on derivatives.
 
+## AI install helper
+
+*Install with AI*, next to Install on a mod's page (a menu on the button), for mods that don't install cleanly by themselves. Like the AI Modder it runs on the user's own `claude` or `codex` CLI, never an API.
+
+- **Installing.** The agent reads the mod's page and readme, looks inside the download, and works out where the files go: the folder layout, which optional files to pick, steps the author describes ("copy the contents of `Data` into…", "rename this"). It proposes a plan in Himo's panel; the user approves it before anything is placed. Files still go through Himo's staging, so the mod can be turned off, reordered and uninstalled like any other, and nothing is written to the game folder directly.
+- **Requirements.** It reads requirements the site doesn't list in a structured way (prose like "needs X 1.2 or newer"), checks what's installed, and offers to install what's missing.
+- **Recommendations.** Mods that go with this one: compatibility patches for mods already installed, popular companions, and fixes the author or comments point to. Suggestions only, each with why, installed with a click.
+- **Problems.** If the game or mod reports errors after installing (a loader's log, a crash), the agent can read the log and suggest what's wrong.
+
 ## Before a public launch
 
 - **Code signing.** macOS: a Developer ID Application certificate and notarization (no extra cost on the Apple Developer Program), which also lets the Mac build update itself. Windows: SignPath Foundation (free for open source) or Azure's signing service (about $10 a month). Certificates go in GitHub secrets, never in the repository.
