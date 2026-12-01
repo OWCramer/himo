@@ -48,7 +48,7 @@ function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): voi
 function openUrl(url: string): void {
   // Web pages, and steam:// to start a game. Nothing else leaves the app.
   // Web pages, and the links that start a game in its launcher. Nothing else leaves the app.
-  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$|com\.epicgames\.launcher:\/\/apps\/[\w%.-]+\?action=launch&silent=true$|goggalaxy:\/\/openGameView\/\d+$)/i.test(url)) void shell.openExternal(url)
+  if (/^(https?:\/\/|steam:\/\/rungameid\/\d+$|com\.epicgames\.launcher:\/\/apps\/[\w%.:-]+\?action=launch&silent=true$|goggalaxy:\/\/openGameView\/\d+$)/i.test(url)) void shell.openExternal(url)
 }
 
 function registerProtocols(): void {

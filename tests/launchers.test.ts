@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { otherLaunchers } from '../src/main/launchers/others'
+import { epicV2, otherLaunchers } from '../src/main/launchers/others'
 
 const home = (): string => mkdtempSync(join(tmpdir(), 'himo-home-'))
 const write = (path: string, text: string): void => { mkdirSync(join(path, '..'), { recursive: true }); writeFileSync(path, text) }
@@ -33,6 +33,34 @@ describe('other launchers', () => {
 })
 
 describe('added games', () => {
+  it('reads the new Epic launcher’s install log, last line per install, games only', () => {
+    const data = mkdtempSync(join(tmpdir(), 'himo-eglv2-'))
+    const dnf = join(data, 'DNFDUEL')
+    const dlc = join(data, 'DLC')
+    mkdirSync(dnf)
+    mkdirSync(dlc)
+    const line = (o: object) => JSON.stringify(o)
+    writeFileSync(join(data, 'installations.jsonl'), [
+      line({ version: 1, entries: 1 }),
+      line({ installationId: 'A', complete: false, dir: dnf, namespace: 'ns', itemId: 'item', artifactId: 'app', pendingVersion: '1.8.1-0' }),
+      line({ installationId: 'A', complete: true, dir: dnf, platform: 'Windows', namespace: 'ns', itemId: 'item', artifactId: 'app', version: '1.8.1-0' }),
+      line({ installationId: 'B', complete: true, dir: dlc, namespace: 'ns', itemId: 'dlc', artifactId: 'dlcapp' }),
+      line({ installationId: 'C', complete: true, dir: join(data, 'gone'), namespace: 'ns', itemId: 'x', artifactId: 'gone' }),
+      'not json',
+      '',
+    ].join('\n'))
+    mkdirSync(join(data, 'cache', 'prod'), { recursive: true })
+    writeFileSync(join(data, 'cache', 'prod', 'catalog-cache.json'), JSON.stringify({ items: {
+      item: { item: { title: 'DNF Duel', categories: [{ path: 'games' }, { path: 'applications' }], mainGameItem: null } },
+      dlc: { item: { title: 'DNF Duel Season Pass', categories: [{ path: 'addons' }], mainGameItem: { id: 'item' } } },
+    } }))
+    expect(epicV2(data)).toEqual([{
+      id: 'epic:app', store: 'epic', name: 'DNF Duel', installPath: dnf, buildId: '1.8.1-0', windowsBuild: true,
+      launch: 'com.epicgames.launcher://apps/ns:item:app?action=launch&silent=true',
+    }])
+    expect(epicV2(join(data, 'nowhere'))).toEqual([])
+  })
+
   it('adds a folder as a game, finds its Steam twin, and removes it with its mods taken out', async () => {
     const { paths } = await import('../src/main/store')
     paths.data = mkdtempSync(join(tmpdir(), 'himo-data-'))

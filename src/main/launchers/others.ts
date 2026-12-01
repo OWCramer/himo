@@ -11,7 +11,8 @@ import type { FoundGame } from './types'
 
 /**
  * Games from launchers other than Steam:
- *   Epic Games Launcher   its install manifests (*.item, JSON), on Windows and macOS
+ *   Epic Games Launcher   the new launcher's install list (installations.jsonl, Windows), and
+ *                         the old launcher's install manifests (*.item, JSON), on Windows and macOS
  *   GOG Galaxy / GOG      the Windows registry entries GOG installers write
  *   Heroic                its installed lists for Epic (Legendary) and GOG, on any system
  * Only games whose folder exists are listed.
@@ -22,7 +23,8 @@ const isDir = (p: string): boolean => { try { return statSync(p).isDirectory() }
 const readJson = <T>(p: string): T | null => { try { return JSON.parse(readFileSync(p, 'utf8')) as T } catch { return null } }
 
 export async function otherLaunchers(home = homedir()): Promise<FoundGame[]> {
-  const found = [...epic(home), ...heroic(home), ...(await gog())]
+  const v2 = process.platform === 'win32' && process.env.LOCALAPPDATA ? [join(process.env.LOCALAPPDATA, 'com.epicgames.eglv2')] : []
+  const found = [...v2.flatMap(epicV2), ...epic(home), ...heroic(home), ...(await gog())]
   // One entry per game, even when two launchers report it (Epic and Heroic, say).
   const seen = new Set<string>()
   return found.filter((g) => {
@@ -66,6 +68,62 @@ function epic(home: string): FoundGame[] {
         launch: `com.epicgames.launcher://apps/${encodeURIComponent(m.AppName)}?action=launch&silent=true`,
       })
     }
+  }
+  return games
+}
+
+interface EpicInstall {
+  installationId?: string
+  complete?: boolean
+  dir?: string
+  platform?: string
+  namespace?: string
+  itemId?: string
+  artifactId?: string
+  version?: string
+}
+
+interface EpicCatalogItem {
+  title?: string
+  categories?: Array<{ path?: string }>
+  mainGameItem?: unknown
+  customAttributes?: { FolderName?: { value?: string } }
+}
+
+/**
+ * The new Epic Games Launcher (2026, "eglv2"): %LOCALAPPDATA%\com.epicgames.eglv2\installations.jsonl,
+ * a log it appends to (a header, then a whole snapshot of an install each time it changes, so the
+ * last line for an install is the current one). Names, and whether it's a game rather than an
+ * add-on, come from its catalog cache. The app id (artifactId) is the old launcher's AppName.
+ */
+export function epicV2(dataDir: string): FoundGame[] {
+  let log = ''
+  try { log = readFileSync(join(dataDir, 'installations.jsonl'), 'utf8') } catch { return [] }
+  const latest = new Map<string, EpicInstall>()
+  for (const line of log.split(/\r?\n/)) {
+    if (!line.trim()) continue
+    let entry: EpicInstall
+    try { entry = JSON.parse(line) as EpicInstall } catch { continue }
+    if (!entry.installationId) continue // the header
+    latest.set(entry.installationId, entry)
+  }
+  const catalog = readJson<{ items?: Record<string, { item?: EpicCatalogItem }> }>(join(dataDir, 'cache', 'prod', 'catalog-cache.json'))?.items ?? {}
+  const games: FoundGame[] = []
+  for (const g of latest.values()) {
+    if (!g.complete || !g.dir || !g.artifactId || !isDir(g.dir)) continue
+    const item = g.itemId ? catalog[g.itemId]?.item : undefined
+    // Add-ons and DLC (they have a main game), and apps that aren't games.
+    if (item && (item.mainGameItem || (item.categories && !item.categories.some((c) => c.path === 'games')))) continue
+    const full = g.namespace && g.itemId ? `${g.namespace}:${g.itemId}:${g.artifactId}` : g.artifactId
+    games.push({
+      id: `epic:${g.artifactId}`,
+      store: 'epic',
+      name: item?.title || basename(g.dir),
+      installPath: g.dir,
+      buildId: g.version ?? '',
+      windowsBuild: (g.platform ?? 'Windows') === 'Windows',
+      launch: `com.epicgames.launcher://apps/${encodeURIComponent(full).replace(/%3A/g, ':')}?action=launch&silent=true`,
+    })
   }
   return games
 }
