@@ -13,8 +13,8 @@ In **Authentication → URL Configuration**, add `himo://auth/callback` to the r
 
 Optionally, turn off email sign-up in **Authentication → Providers → Email**: Himo doesn’t use it. (Steam users get an address like `<steamid>@steam.himo.invalid`; the function only signs into an account it created for that Steam ID, so registering one of those addresses gets nobody anything.)
 
-- **GitHub:** create an OAuth app at github.com/settings/developers with the callback URL Supabase shows, and paste its client ID and secret into the GitHub provider.
-- **Google:** create an OAuth client (Web application) in Google Cloud with the callback URL Supabase shows, and paste its ID and secret into the Google provider.
+Sign-in is Steam only.
+
 - **Steam:** Steam only speaks OpenID 2.0, so it goes through an edge function:
 
   ```bash
@@ -43,7 +43,7 @@ Never put the service role key in the app or the repository.
 
 - **Keys:** the app only carries the project URL and the public anon key. The service role key exists only in Supabase (the edge function reads it from its environment); it's never in the app, the repository or CI.
 - **Data:** row-level security on every table; each user reads and writes only their own rows. Signed-out requests have no grants at all. `steam_nonces` has no grants for API roles.
-- **Auth:** the only redirect allowed is `himo://auth/callback`; anonymous sign-in, manual linking and email/password sign-in are off; refresh tokens rotate; OAuth uses PKCE.
+- **Auth:** the only redirect allowed is `himo://auth/callback`; anonymous sign-in, manual linking and email/password sign-in are off; refresh tokens rotate.
 - **Steam:** answers must be signed by Steam over every field used, fresh (under five minutes), and unused (nonces are recorded); accounts are pinned to their Steam ID in `app_metadata`, which only the server can write.
 - **API:** only the `public` schema is exposed (no GraphQL); SSL is required for database connections.
 - `supabase/config.toml` holds these settings; `supabase config push --remote=<ref>` applies them, and `supabase db advisors --remote=<ref>` checks the database.

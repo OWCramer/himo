@@ -22,7 +22,7 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
 - **Settles conflicts by order.** Drag mods up and down; the higher one wins a file both have. Each mod shows what it overrides.
 - **Notices Steam.** If an update or Verify Files replaces a mod’s file, the game’s page says so and Deploy puts it back. Purge returns the game to Steam’s files.
 - **Forks.** Make an editable copy of any mod, turned on in place of the original; the start of the [AI Modder](ROADMAP.md).
-- **Accounts.** Sign in with Steam, GitHub or Google to keep each game’s setup (which mods, from where, on or off, in what order) and your settings. On another PC, *Restore* installs the same mods. Mod files and API keys never leave the PC.
+- **Accounts.** Sign in with Steam to keep each game’s setup (which mods, from where, on or off, in what order) and your settings. On another PC, *Restore* installs the same mods. Mod files and API keys never leave the PC.
 - **Updates itself** from GitHub: the Windows installer and the Linux AppImage in place. The macOS build isn’t signed yet, so it opens the release page instead. Settings → Updates picks the channel: **Release** follows GitHub releases; **Dev** gets a build of every change pushed to `main` (a pre-release numbered after the last release, so the next release still replaces it).
 
 ## Installing

@@ -1,6 +1,6 @@
 # Himo's Supabase project (accounts and sync). See docs/accounts.md.
-# `supabase config push` applies what's declared here; anything not declared (the GitHub and
-# Google sign-in apps) is left as set in the dashboard.
+# `supabase config push` applies what's declared here; anything not declared is left as set in
+# the dashboard.
 project_id = "himo"
 
 [api]
@@ -28,7 +28,7 @@ password_requirements = "lower_upper_letters_digits_symbols"
 sign_in_sign_ups = 30
 token_verifications = 30
 
-# Sign-in is Steam, GitHub or Google. Steam users get <steamid>@steam.himo.invalid addresses,
+# Sign-in is Steam only. Steam users get <steamid>@steam.himo.invalid addresses,
 # made only by the steam-auth function (which also pins each to its Steam ID).
 [auth.email]
 enabled = false

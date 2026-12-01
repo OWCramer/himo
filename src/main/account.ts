@@ -9,9 +9,9 @@ import { trackedInstall, trackedLink } from './jobs'
 import { secrets, settings, updateSettings } from './store'
 
 /**
- * Accounts and sync, through Supabase. The app signs in with PKCE in the user's browser and
- * comes back on himo://auth/callback; Steam sign-in goes through the steam-auth edge function
- * (Steam only speaks OpenID 2.0). The session is kept in the OS keychain.
+ * Accounts and sync, through Supabase. Sign-in is with Steam, in the user's browser, through the
+ * steam-auth edge function; it comes back on himo://auth/callback with a one-time token. The
+ * session is kept in the OS keychain.
  *
  * What syncs is each game's setup (which mods, from where, enabled, in what order) and the
  * settings; never mod files, API keys or local paths. Restoring re-downloads the mods.
@@ -72,30 +72,23 @@ export function accountState(): AccountState {
   return { ...state }
 }
 
-export async function signIn(provider: SignInProvider): Promise<void> {
+/** Sign-in is Steam's, through the steam-auth function (Steam only speaks OpenID 2.0). */
+export async function signIn(_provider: SignInProvider): Promise<void> {
   if (!client || !URL_) throw new Error('Accounts aren’t available in this build.')
-  if (provider === 'steam') {
-    openUrl(`${URL_}/functions/v1/steam-auth/start`)
-    return
-  }
-  const { data, error } = await client.auth.signInWithOAuth({ provider, options: { redirectTo: CALLBACK, skipBrowserRedirect: true } })
-  if (error || !data.url) throw new Error(error?.message ?? 'Couldn’t start signing in.')
-  openUrl(data.url)
+  openUrl(`${URL_}/functions/v1/steam-auth/start`)
 }
 
-/** himo://auth/callback?code=… (GitHub, Google) or ?token_hash=… (Steam, through the edge function). */
+/** himo://auth/callback?token_hash=…, from the steam-auth function: a one-time token for a session. */
 export async function handleAuthCallback(url: string): Promise<void> {
   if (!client) return
   const params = new URL(url).searchParams
   const fail = params.get('error_description') ?? params.get('error')
   try {
     if (fail) throw new Error(fail)
-    const code = params.get('code')
     const tokenHash = params.get('token_hash')
-    const result = code
-      ? await client.auth.exchangeCodeForSession(code)
-      : tokenHash ? await client.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' }) : null
-    if (result?.error) throw result.error
+    if (!tokenHash) return
+    const result = await client.auth.verifyOtp({ token_hash: tokenHash, type: 'magiclink' })
+    if (result.error) throw result.error
     state.error = undefined
     await syncNow()
   } catch (e) {

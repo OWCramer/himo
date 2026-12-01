@@ -268,7 +268,7 @@ export interface NexusStatus {
   error?: string
 }
 
-export type SignInProvider = 'steam' | 'github' | 'google'
+export type SignInProvider = 'steam'
 
 export interface AccountState {
   /** The build carries a Supabase project. */
