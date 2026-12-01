@@ -9,8 +9,12 @@ export interface Viewing extends ModTarget {
 }
 
 let stack: Viewing[] = []
-/** Pages Back left, newest last: Forward returns to them (until another mod is opened). */
+/** Pages Back left, newest last: Forward returns to them, while the app is still on the page
+ *  (history entry) they were left on, and no other mod has been opened since. */
 let ahead: Viewing[] = []
+let aheadAt: unknown = null
+/** react-router gives each history entry its own key. */
+const here = (): unknown => (history.state as { key?: string } | null)?.key ?? location.hash
 const listeners = new Set<() => void>()
 const emit = (): void => listeners.forEach((l) => l())
 
@@ -21,12 +25,16 @@ export const viewer = {
   back(): void {
     const left = stack[stack.length - 1]
     if (!left) return
+    if (aheadAt !== here()) ahead = []
     ahead = [...ahead, left]
+    aheadAt = here()
     stack = stack.slice(0, -1)
     emit()
   },
+  /** Whether Forward has a mod page to return to here. */
+  canForward: (): boolean => ahead.length > 0 && aheadAt === here(),
   forward(): void {
-    const next = ahead[ahead.length - 1]
+    const next = viewer.canForward() ? ahead[ahead.length - 1] : undefined
     if (!next) return
     ahead = ahead.slice(0, -1)
     stack = [...stack, next]

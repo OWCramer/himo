@@ -27,7 +27,8 @@ const clampWidth = (w: number): number => Math.round(Math.max(MIN_WIDTH, Math.mi
  * A mod's page, over whatever page is open: pictures, what it needs, its files, its description,
  * and Install. Links to other mods (in the description, or a requirement) open here too; Back
  * (the arrow, the mouse's back button, Alt+Left) returns to the one before, and closes the pane
- * from the first; Forward (the mouse's forward button, Alt+Right) goes the other way. The left edge drags to resize it.
+ * from the first; Forward (the mouse's forward button, Alt+Right) goes the other way. With no
+ * pane open they move between the app's pages instead. The left edge drags to resize it.
  */
 export function ModDrawer() {
   const { current, depth } = useViewer()
@@ -52,16 +53,22 @@ export function ModDrawer() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (layers.current.lightbox || layers.current.warning) return
-      if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) { e.preventDefault(); viewer.forward(); return }
+      if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) { e.preventDefault(); forward(); return }
+      if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) { e.preventDefault(); back(); return }
       if (!viewer.isOpen()) return
       if (e.key === 'Escape') viewer.close()
-      else if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) { e.preventDefault(); viewer.back() }
     }
-    // The mouse's back and forward buttons.
+    // Back and Forward, like a browser's: through the mod pages while one is open (or one Back
+    // just closed, on this page), otherwise through the app's pages.
+    const back = () => { if (viewer.isOpen()) viewer.back(); else history.back() }
+    const forward = () => {
+      if (viewer.canForward()) viewer.forward()
+      else if (!viewer.isOpen()) history.forward()
+    }
     const onMouse = (e: globalThis.MouseEvent) => {
       if (layers.current.lightbox) return
-      if (e.button === 4) { e.preventDefault(); viewer.forward() }
-      else if (e.button === 3 && viewer.isOpen()) { e.preventDefault(); viewer.back() }
+      if (e.button === 4) { e.preventDefault(); forward() }
+      else if (e.button === 3) { e.preventDefault(); back() }
     }
     const onResize = () => setWidth((w) => clampWidth(w))
     window.addEventListener('keydown', onKey)

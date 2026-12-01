@@ -216,8 +216,14 @@ async function screenshots(dir: string): Promise<void> {
       await js('window.dispatchEvent(new MouseEvent("mouseup", { button: 4 }))')
       await wait(800)
       if (await js('document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Forward didn’t reopen the mod page.'))
-      await js('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+      // …but not once the app is on another page.
+      await js('window.dispatchEvent(new MouseEvent("mouseup", { button: 3 }))')
       await wait(500)
+      await js('location.hash = "#/downloads"')
+      await wait(800)
+      await js('window.dispatchEvent(new MouseEvent("mouseup", { button: 4 }))')
+      await wait(800)
+      if (await js('!document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Forward reopened a mod page from another page.'))
     }
   }
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
