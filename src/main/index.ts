@@ -20,6 +20,8 @@ import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
+import * as studio from './studio/studio'
+import { stopMcp } from './studio/mcp'
 
 // The smoke test keeps its settings and cache apart from the user's.
 if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
@@ -249,6 +251,9 @@ async function screenshots(dir: string): Promise<void> {
       if (await js('!document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Forward reopened a mod page from another page.'))
     }
   }
+  // AI Studio, with the stand-in agent (development builds only: it's a script in the repository).
+  const fake = resolve(app.getAppPath(), 'scripts', 'fake-agent.mjs')
+  if (existsSync(fake) && list.some((g) => g.id === '489830')) await studioSmoke(dir, fake, wait)
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
   // over the page aren't part of the page's own picture.
   if (process.platform !== 'darwin' && modded) {
@@ -262,6 +267,35 @@ async function screenshots(dir: string): Promise<void> {
   // What the updater found on this channel (packaged builds only check).
   ;(await import('node:fs')).writeFileSync(join(dir, 'update.json'), JSON.stringify(updates.updateState(), null, 2))
   app.exit(existsSync(paths.log) ? 1 : 0)
+}
+
+/** The smoke test's AI Studio pass: the start page, then a project on the fake Skyrim's SkyUI
+ *  with the stand-in agent, through its question (allowed) to the change it made. */
+async function studioSmoke(dir: string, script: string, wait: (ms: number) => Promise<unknown>): Promise<void> {
+  const { writeFileSync, chmodSync, mkdtempSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const bin = mkdtempSync(join(tmpdir(), 'himo-agent-'))
+  const launcher = join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude')
+  writeFileSync(launcher, process.platform === 'win32' ? `@node "${script}" %*\r\n` : `#!/bin/sh\nexec node "${script}" "$@"\n`)
+  if (process.platform !== 'win32') chmodSync(launcher, 0o755)
+  process.env.HIMO_AGENT_CLAUDE = launcher
+  const js = (code: string) => window!.webContents.executeJavaScript(code)
+  const shot = async (name: string) => writeFileSync(join(dir, `${name}.png`), (await window!.webContents.capturePage()).toPNG())
+  await js('location.hash = "#/studio"')
+  await wait(2500)
+  await shot('studio')
+  const id: string = await js(`window.himo.studioCreate('489830', 'Red SkyUI', 'claude', 'a1b2c3d4').then((p) => window.himo.studioSend(p.id, 'Make the menus red', ['e5f6a7b8']).then(() => p.id))`)
+  await js(`location.hash = "#/studio/${id}"`)
+  const until = async (check: string) => { for (let n = 0; n < 60 && !(await js(check)); n++) await wait(250) }
+  await until(`window.himo.studioProject('${id}').then((p) => p.items.some((i) => i.kind === 'approval' && i.status === 'waiting'))`)
+  await wait(800)
+  await shot('studio-ask')
+  await js(`window.himo.studioProject('${id}').then((p) => window.himo.studioAnswer('${id}', p.items.find((i) => i.kind === 'approval').id, true))`)
+  await until(`window.himo.studioProject('${id}').then((p) => !p.running)`)
+  await wait(1200)
+  await shot('studio-done')
+  const ok = await js(`window.himo.studioProject('${id}').then((p) => p.items.some((i) => i.kind === 'changes') && p.items.some((i) => i.kind === 'assistant' && i.text.startsWith('Wrote')))`)
+  if (!ok) log(new Error('AI Studio: the stand-in agent’s change didn’t show up.'))
 }
 
 /** On Linux without a keyring, Electron falls back to a fixed password ("basic_text"): that
@@ -361,6 +395,16 @@ const api: HimoApi = {
     send('game-changed', id)
     return gamesApi.toGame(id)
   },
+  studioAgents: () => studio.studioAgents(),
+  studioProjects: async () => studio.projects(),
+  studioProject: async (id) => studio.project(id),
+  studioCreate: (gameId, name, agent, fromMod) => studio.create(gameId, name, agent, fromMod),
+  studioSend: (id, text, tags) => studio.send(id, text, tags),
+  studioStop: async (id) => studio.stop(id),
+  studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
+  studioUndo: (id, changesId) => studio.undo(id, changesId),
+  studioDiff: async (id, changesId, path) => studio.diff(id, changesId, path),
+  studioDelete: async (id) => studio.remove(id),
   switchProfile: (id, profileId) => gamesApi.switchProfile(id, profileId),
   createProfile: (id, name, copyCurrent) => gamesApi.createProfile(id, name, copyCurrent),
   renameProfile: (id, profileId, name) => gamesApi.renameGameProfile(id, profileId, name),
@@ -464,6 +508,7 @@ void app.whenReady().then(async () => {
     if (event === 'game-changed' && id) { send('game-changed', id); account.scheduleSync() }
     else send('games-changed', undefined)
   })
+  studio.onStudio((p) => send('studio', p))
   account.initAccount((s) => send('account', s), openUrl)
   updates.initUpdates((s) => send('update', s))
   createWindow()
@@ -486,4 +531,6 @@ app.on('web-contents-created', (_e, contents) => {
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
+// Agents AI Studio started stop with Himo.
+app.on('will-quit', () => { studio.stopAll(); stopMcp() })
 app.on('activate', () => { if (!window) createWindow() })

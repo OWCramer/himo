@@ -47,6 +47,12 @@ export function SettingsPage() {
           </Row>
         </Section>
 
+        <Section title="AI Studio">
+          <Row label="Ask before each change" detail="Claude Code asks in Himo’s chat before it edits a file or runs a command. Off: it follows its own permission settings. (Codex doesn’t ask; it can only change the mod’s folder, and Undo takes changes back.)">
+            <Switch label="Ask before each change" checked={settings.studioAsk !== false} onChange={(studioAsk) => void set({ studioAsk })} />
+          </Row>
+        </Section>
+
         <UpdatesSection />
       </div>
     </div>

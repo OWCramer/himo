@@ -16,3 +16,16 @@ describe('Nexus descriptions', () => {
     expect(html).toContain('<h3><strong>Installation instructions</strong></h3>')
   })
 })
+
+describe('diffLines', () => {
+  it('shows what changed, with context, and folds the rest', async () => {
+    const { diffLines } = await import('../src/renderer/src/lib/diff')
+    const before = Array.from({ length: 20 }, (_, i) => `line ${i}`).join('\n')
+    const after = before.replace('line 10', 'line ten').replace('line 19', 'line 19\nline 20')
+    const d = diffLines(before, after)!
+    expect(d.filter((l) => l.type !== 'same' && l.type !== 'gap')).toEqual([{ type: 'del', text: 'line 10' }, { type: 'add', text: 'line ten' }, { type: 'add', text: 'line 20' }])
+    expect(d[0]).toEqual({ type: 'gap', text: '7 unchanged lines' })
+    expect(diffLines('', 'new')).toEqual([{ type: 'add', text: 'new' }])
+    expect(diffLines('same', 'same')).toEqual([{ type: 'gap', text: '1 unchanged line' }])
+  })
+})

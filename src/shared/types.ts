@@ -279,6 +279,8 @@ export interface Settings {
   handleNxm: boolean
   /** Which builds Himo updates to: GitHub releases, or a build of every change to main. */
   updateChannel: 'release' | 'dev'
+  /** AI Studio: Claude Code asks in Himo's chat before each change (otherwise it follows its own permission settings). */
+  studioAsk: boolean
   /** Folders added as games (Add a game…). */
   customGames: Array<{ id: string; name: string; path: string }>
   /** Folders (under the game's) the user chose for a game's new mods, by game id. */
@@ -388,6 +390,23 @@ export interface HimoApi {
   steamGridDbArt(gameId: string, kind: 'capsule' | 'header' | 'hero'): Promise<Array<{ id: number; url: string; thumb: string; author?: string }>>
   /** Makes a picture from steamGridDbArt the game's own. */
   setCustomArtFromSteamGridDb(gameId: string, kind: 'capsule' | 'header' | 'hero', url: string): Promise<Game>
+  /** The coding agents AI Studio can use, and whether each is installed. */
+  studioAgents(): Promise<StudioAgent[]>
+  studioProjects(): Promise<StudioSummary[]>
+  studioProject(id: string): Promise<StudioProject>
+  /** A new project: a copy of `fromMod` to change, or a new, empty mod. */
+  studioCreate(gameId: string, name: string, agent: StudioAgentId, fromMod?: string): Promise<StudioProject>
+  /** Sends a message; `tags` are installed mods (by key) the agent should look at. */
+  studioSend(projectId: string, text: string, tags: string[]): Promise<void>
+  studioStop(projectId: string): Promise<void>
+  /** Answers the agent's request to change something. */
+  studioAnswer(projectId: string, approvalId: string, allow: boolean): Promise<void>
+  /** Puts the mod back as it was before a change. */
+  studioUndo(projectId: string, changesId: string): Promise<StudioProject>
+  /** A changed file's text before and after (null when it isn't text). */
+  studioDiff(projectId: string, changesId: string, path: string): Promise<{ before: string | null; after: string | null }>
+  /** Forgets the project's chat and history; the mod stays installed. */
+  studioDelete(projectId: string): Promise<void>
   /** Switches to another profile: its mods go into the game, the current one's come out. */
   switchProfile(gameId: string, profileId: string): Promise<GameDetail>
   /** A new profile, a copy of the current one or with every mod off, switched to. */
@@ -408,7 +427,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -423,8 +442,49 @@ export interface UpdateState {
   error?: string
 }
 
+// AI Studio
+
+export type StudioAgentId = 'claude' | 'codex'
+
+export interface StudioAgent {
+  id: StudioAgentId
+  name: string
+  /** Where it was found; undefined when it isn't installed. */
+  path?: string
+  version?: string
+}
+
+/** One entry in a Studio chat. */
+export type StudioItem =
+  | { kind: 'user'; id: string; at: string; text: string; tags: Array<{ key: string; name: string }> }
+  | { kind: 'assistant'; id: string; at: string; text: string }
+  | { kind: 'tool'; id: string; at: string; name: string; detail?: string; status: 'running' | 'done' | 'failed' }
+  | { kind: 'approval'; id: string; at: string; tool: string; detail: string; status: 'waiting' | 'allowed' | 'denied' }
+  | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean }
+  | { kind: 'note'; id: string; at: string; text: string; tone?: 'error' }
+
+export interface StudioProject {
+  id: string
+  gameId: string
+  /** The mod being made (a fork, or a new mod), by key. */
+  modKey: string
+  name: string
+  agent: StudioAgentId
+  /** The agent's own conversation id, to carry on from where it left off. */
+  sessionId?: string
+  forkedFrom?: string
+  createdAt: string
+  updatedAt: string
+  running: boolean
+  items: StudioItem[]
+}
+
+export type StudioSummary = Pick<StudioProject, 'id' | 'gameId' | 'modKey' | 'name' | 'agent' | 'createdAt' | 'updatedAt' | 'running'> & { gameName: string }
+
 /** What the main process pushes to the window. */
 export interface HimoEvents {
+  /** A Studio project changed (a message streaming in, an approval asked for…). */
+  studio: StudioProject
   jobs: Job[]
   'game-changed': string
   'games-changed': void

@@ -8,7 +8,7 @@ import { customArtPath } from './art'
 import { engineOf, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
-import { GameFolder, type GameState } from './mods/staging'
+import { GameFolder, newKey, type GameState } from './mods/staging'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
@@ -300,6 +300,57 @@ export function deleteProfile(id: string, profileId: string): Promise<GameDetail
       state = settle(folder, applyProfile(state, other.id), !!state.deployment)
     }
     folder.save(removeProfile(state, profileId))
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+// AI Studio's mods: forks (or new, empty mods) that an agent edits.
+
+/** A mod for AI Studio to work on: a copy of `from` (turned on in its place), or a new empty
+ *  mod. Returns its key. */
+export function studioMod(id: string, name: string, from?: string): Promise<string> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const s = folder.load()
+    const original = from ? s.mods.find((m) => m.key === from) : undefined
+    if (from && !original) throw new Error('That mod isn’t installed.')
+    let key: string
+    if (original) key = folder.fork(original.key)
+    else { key = newKey(); mkdirSync(folder.modDir(key), { recursive: true }) }
+    const mod: InstalledMod = {
+      ...(original ?? {}),
+      key,
+      source: 'fork',
+      sourceId: key,
+      fileId: undefined,
+      part: undefined,
+      url: original?.url,
+      name: name.trim().slice(0, 80) || (original ? `${original.name} (fork)` : 'New mod'),
+      forkedFrom: original?.key,
+      enabled: true,
+      priority: Math.max(0, ...s.mods.map((m) => m.priority)) + 1,
+      installedAt: new Date().toISOString(),
+      files: original?.files ?? 0,
+      dependency: undefined,
+      loader: undefined,
+      requires: original?.requires,
+    }
+    const mods = [...s.mods.map((m) => (m.key === from ? { ...m, enabled: false } : m)), mod]
+    folder.save({ ...s, mods })
+    notify('game-changed', id)
+    return key
+  })
+}
+
+/** After an agent changed a mod's files: its file count, and the game redeployed if Himo deploys by itself. */
+export function modEdited(id: string, key: string): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    let s = folder.load()
+    s = { ...s, mods: s.mods.map((m) => (m.key === key ? { ...m, files: folder.files(key).length } : m)) }
+    folder.save(s)
+    if (s.deployment && settings().autoDeploy && s.mods.find((m) => m.key === key)?.enabled) s = deploy(folder, s)
     notify('game-changed', id)
     return detail(id)
   })

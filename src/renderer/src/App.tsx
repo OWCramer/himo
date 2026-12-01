@@ -9,6 +9,7 @@ import { Button, cx, Dialog, IconButton, Ribbon } from './components/ui'
 import { LibraryPage } from './pages/Library'
 import { GamePage } from './pages/Game'
 import { DownloadsPage } from './pages/Downloads'
+import { StudioHome, StudioProjectPage } from './pages/Studio'
 import { AccountPage } from './pages/Account'
 import { SettingsPage } from './pages/Settings'
 import { ModDrawer } from './components/ModDrawer'
@@ -31,6 +32,8 @@ export function App() {
             <Route path="/" element={<LibraryPage />} />
             <Route path="/game/:id" element={<GamePage />} />
             <Route path="/downloads" element={<DownloadsPage />} />
+            <Route path="/studio" element={<StudioHome />} />
+            <Route path="/studio/:id" element={<StudioProjectPage />} />
             <Route path="/account" element={<AccountPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
@@ -60,6 +63,7 @@ function Sidebar() {
       </div>
       <nav className="flex flex-col gap-0.5 px-3">
         <NavLink to="/" end className={item}><Library className="size-4" /> Library</NavLink>
+        <NavLink to="/studio" className={item}><Sparkles className="size-4" /> AI Studio</NavLink>
         <NavLink to="/downloads" className={item}>
           <Download className="size-4" /> Downloads
           {active > 0 && <span className="ml-auto rounded-full bg-accent px-1.5 text-[11px] font-semibold text-white">{active}</span>}

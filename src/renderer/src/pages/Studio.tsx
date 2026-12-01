@@ -1,0 +1,461 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, AtSign, Check, CircleAlert, CircleX, FileText, FolderOpen, GitFork, Loader2, Play, Send, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
+import type { InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioProject } from '@shared/types'
+import { errorText, himo, useGame, useGames } from '../lib/api'
+import { ago } from '../lib/format'
+import { descriptionHtml } from '../lib/markup'
+import { diffLines } from '../lib/diff'
+import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Segmented, Spinner } from '../components/ui'
+import { GameArt } from '../components/GameArt'
+import { toast } from '../App'
+
+const AGENT_SITES: Record<StudioAgentId, string> = { claude: 'https://claude.com/product/claude-code', codex: 'https://developers.openai.com/codex/cli' }
+
+function useAgents() {
+  return useQuery({ queryKey: ['studio-agents'], queryFn: () => himo.studioAgents(), staleTime: 60_000 })
+}
+
+/**
+ * AI Studio's start: pick a game, start from one of its mods (a copy to change) or from nothing,
+ * say what you want, and the agent starts. Below, the projects so far.
+ */
+export function StudioHome() {
+  const navigate = useNavigate()
+  const [params] = useSearchParams()
+  const agents = useAgents()
+  const games = useGames()
+  const projects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
+  const installed = (agents.data ?? []).filter((a) => a.path)
+
+  const [gameId, setGameId] = useState<string>(params.get('game') ?? '')
+  const [from, setFrom] = useState<'copy' | 'new'>(params.get('mod') || !params.get('game') ? 'copy' : 'new')
+  const [modKey, setModKey] = useState<string>(params.get('mod') ?? '')
+  const [name, setName] = useState('')
+  const [agent, setAgent] = useState<StudioAgentId | ''>('')
+  const [prompt, setPrompt] = useState('')
+  const [tags, setTags] = useState<InstalledMod[]>([])
+  const [starting, setStarting] = useState(false)
+
+  const sorted = useMemo(() => [...(games.data ?? [])].sort((a, b) => b.mods - a.mods || a.name.localeCompare(b.name)), [games.data])
+  useEffect(() => { if (!gameId && sorted[0]) setGameId(sorted[0].id) }, [gameId, sorted])
+  const game = useGame(gameId || undefined)
+  const mods = game.data?.mods ?? []
+  useEffect(() => { if (from === 'copy' && !mods.some((m) => m.key === modKey) && mods[0]) setModKey(mods[0].key) }, [from, mods, modKey])
+  useEffect(() => { if (!agent && installed[0]) setAgent(installed[0].id) }, [agent, installed])
+  const base = from === 'copy' ? mods.find((m) => m.key === modKey) : undefined
+
+  async function start() {
+    if (!gameId || !agent || !prompt.trim()) return
+    setStarting(true)
+    try {
+      const p = await himo.studioCreate(gameId, name.trim() || (base ? `${base.name} (edited)` : 'New mod'), agent, from === 'copy' ? modKey : undefined)
+      await himo.studioSend(p.id, prompt, tags.map((t) => t.key))
+      navigate(`/studio/${p.id}`)
+    } catch (e) {
+      toast('error', errorText(e))
+    } finally {
+      setStarting(false)
+    }
+  }
+
+  const ideas = from === 'copy'
+    ? ['Change its colours to red and black', 'Translate its text into Spanish', 'Make it work alongside another mod: @', 'Explain what each of its files does']
+    : ['Make enemies deal half damage', 'Replace a texture with a picture I describe', 'Combine two mods into one: @', 'Add a new item to a shop']
+
+  return (
+    <div className="mx-auto max-w-[920px] px-8 pt-14 pb-12">
+      <div className="mb-6">
+        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Sparkles className="size-6 text-accent" /> AI Studio</h1>
+        <p className="mt-1 text-sm text-muted">Change a mod, or make a new one, by describing it. It runs on your own Claude Code or Codex, and asks before changing anything.</p>
+      </div>
+
+      {agents.isLoading ? (
+        <div className="flex justify-center py-16"><Spinner /></div>
+      ) : installed.length === 0 ? (
+        <NoAgent agents={agents.data ?? []} onCheck={() => void agents.refetch()} checking={agents.isFetching} />
+      ) : (
+        <Card className="p-6">
+          <div className="flex flex-col gap-6">
+            <Step n={1} title="Game">
+              <select value={gameId} onChange={(e) => { setGameId(e.target.value); setModKey(''); setTags([]) }} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
+                {sorted.map((g) => <option key={g.id} value={g.id}>{g.name}{g.mods ? ` · ${g.mods} mods` : ''}</option>)}
+              </select>
+            </Step>
+
+            <Step n={2} title="Start from">
+              <div className="flex flex-col gap-3">
+                <Segmented value={from} onChange={setFrom} options={[{ value: 'copy', label: <span className="flex items-center gap-1.5"><GitFork className="size-3.5" />A copy of a mod</span> }, { value: 'new', label: <span className="flex items-center gap-1.5"><Wand2 className="size-3.5" />A new mod</span> }]} />
+                {from === 'copy' && (
+                  mods.length === 0
+                    ? <p className="text-sm text-muted">This game has no mods installed yet. Install one to start from it, or start a new mod.</p>
+                    : (
+                      <>
+                        <select value={modKey} onChange={(e) => setModKey(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
+                          {mods.map((m) => <option key={m.key} value={m.key}>{m.name}{m.version ? ` ${m.version}` : ''}</option>)}
+                        </select>
+                        <p className="text-xs text-muted">Himo makes an editable copy and turns it on in place of the original. The original stays installed, so you can switch back.</p>
+                      </>
+                    )
+                )}
+                <Input placeholder={base ? `${base.name} (edited)` : 'Name for the new mod'} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+              </div>
+            </Step>
+
+            <Step n={3} title="What should it do?">
+              <Composer
+                value={prompt}
+                onChange={setPrompt}
+                tags={tags}
+                onTags={setTags}
+                mods={mods.filter((m) => m.key !== modKey || from === 'new')}
+                placeholder={from === 'copy' ? 'Make the sword red instead of blue… (type @ to point at another mod)' : 'Describe the mod… (type @ to point at a mod to learn from)'}
+                onSubmit={() => void start()}
+                rows={4}
+              />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {ideas.map((idea) => (
+                  <button key={idea} onClick={() => setPrompt(idea.endsWith('@') ? idea.slice(0, -1) : idea)} className="rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:border-accent/50 hover:text-text">{idea.replace(/: @$/, '…')}</button>
+                ))}
+              </div>
+            </Step>
+
+            <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
+              {installed.length > 1
+                ? <Segmented value={agent || installed[0]!.id} onChange={(v) => setAgent(v)} options={installed.map((a) => ({ value: a.id, label: a.name }))} />
+                : <span className="text-sm text-muted">Using {installed[0]!.name}</span>}
+              <Button variant="primary" icon={<Sparkles className="size-4" />} busy={starting} disabled={!gameId || !prompt.trim() || (from === 'copy' && !modKey)} onClick={() => void start()}>Start</Button>
+            </div>
+          </div>
+        </Card>
+      )}
+
+      {(projects.data?.length ?? 0) > 0 && (
+        <div className="mt-10">
+          <h2 className="mb-3 text-sm font-semibold tracking-wider text-faint uppercase">Your projects</h2>
+          <div className="grid gap-2">
+            {projects.data!.map((p) => (
+              <Link key={p.id} to={`/studio/${p.id}`} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 hover:border-accent/40">
+                <GameArt game={{ id: p.gameId, name: p.gameName, artVersion: 0 }} kind="header" label={false} className="h-9 w-20 shrink-0 rounded" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate font-medium">{p.name}</div>
+                  <div className="truncate text-xs text-muted">{p.gameName} · {p.agent === 'claude' ? 'Claude Code' : 'Codex'} · {ago(p.updatedAt)}</div>
+                </div>
+                {p.running && <Badge tone="accent"><Loader2 className="size-3 animate-spin" />Working</Badge>}
+              </Link>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[28px_1fr] gap-3">
+      <span className="flex size-7 items-center justify-center rounded-full bg-accent-soft text-sm font-semibold text-accent">{n}</span>
+      <div className="min-w-0">
+        <div className="mb-2 pt-0.5 text-sm font-semibold">{title}</div>
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function NoAgent({ agents, onCheck, checking }: { agents: StudioAgent[]; onCheck: () => void; checking: boolean }) {
+  return (
+    <Card>
+      <Empty icon={<Sparkles className="size-10" />} title="Install Claude Code or Codex" action={<Button busy={checking} onClick={onCheck}>Check Again</Button>}>
+        <span className="block max-w-md">AI Studio uses a coding agent installed on this computer, signed in with your own account. Himo doesn’t send anything anywhere itself.</span>
+        <span className="mt-3 flex justify-center gap-3">
+          {agents.map((a) => <button key={a.id} className="text-accent hover:underline" onClick={() => void himo.openUrl(AGENT_SITES[a.id])}>Get {a.name}</button>)}
+        </span>
+      </Empty>
+    </Card>
+  )
+}
+
+/**
+ * Where the user writes: a text box where "@" points at an installed mod (shown as a chip), so
+ * the agent gets to read it ("do it the way this mod does").
+ */
+function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, rows = 2, disabled }: {
+  value: string; onChange: (v: string) => void; tags: InstalledMod[]; onTags: (t: InstalledMod[]) => void
+  mods: InstalledMod[]; placeholder: string; onSubmit: () => void; rows?: number; disabled?: boolean
+}) {
+  const box = useRef<HTMLTextAreaElement>(null)
+  const [query, setQuery] = useState<string | null>(null)
+  const [pick, setPick] = useState(0)
+  const options = query === null ? [] : mods.filter((m) => !tags.some((t) => t.key === m.key) && m.name.toLowerCase().includes(query.toLowerCase())).slice(0, 8)
+
+  function onInput(text: string) {
+    onChange(text)
+    const caret = box.current?.selectionStart ?? text.length
+    const m = /(?:^|\s)@([^@\n]{0,40})$/.exec(text.slice(0, caret))
+    setQuery(m ? m[1]! : null)
+    setPick(0)
+  }
+
+  function choose(mod: InstalledMod) {
+    const caret = box.current?.selectionStart ?? value.length
+    const before = value.slice(0, caret).replace(/@[^@\n]{0,40}$/, '')
+    onChange(before + value.slice(caret))
+    onTags([...tags, mod])
+    setQuery(null)
+    box.current?.focus()
+  }
+
+  function onKey(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if (options.length) {
+      if (e.key === 'ArrowDown') { e.preventDefault(); setPick((p) => (p + 1) % options.length); return }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setPick((p) => (p - 1 + options.length) % options.length); return }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); choose(options[pick]!); return }
+      if (e.key === 'Escape') { e.preventDefault(); setQuery(null); return }
+    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); onSubmit() }
+  }
+
+  return (
+    <div className="relative">
+      <div className="rounded-xl border border-line bg-surface focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15">
+        {tags.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
+            {tags.map((t) => (
+              <span key={t.key} className="inline-flex items-center gap-1 rounded-md bg-accent-soft px-2 py-0.5 text-xs font-medium text-accent">
+                <AtSign className="size-3" />{t.name}
+                <button aria-label={`Remove ${t.name}`} onClick={() => onTags(tags.filter((x) => x.key !== t.key))}><X className="size-3" /></button>
+              </span>
+            ))}
+          </div>
+        )}
+        <textarea
+          ref={box}
+          value={value}
+          rows={rows}
+          disabled={disabled}
+          placeholder={placeholder}
+          onChange={(e) => onInput(e.target.value)}
+          onKeyDown={onKey}
+          onBlur={() => setTimeout(() => setQuery(null), 150)}
+          className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-faint"
+        />
+        <div className="flex items-center justify-between px-2 pb-2">
+          <button className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text" onClick={() => { onInput(`${value}${value && !/\s$/.test(value) ? ' ' : ''}@`); box.current?.focus() }} disabled={disabled || mods.length === 0}>
+            <AtSign className="size-3.5" />Point at a mod
+          </button>
+          <span className="text-[11px] text-faint">Enter to send · Shift+Enter for a new line</span>
+        </div>
+      </div>
+      {options.length > 0 && (
+        <div className="absolute bottom-full left-0 z-30 mb-1 w-80 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-xl">
+          {options.map((m, i) => (
+            <button key={m.key} onMouseDown={(e) => { e.preventDefault(); choose(m) }} className={cx('flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm', i === pick ? 'bg-surface-2' : 'hover:bg-surface-2')}>
+              <AtSign className="size-3.5 text-faint" /><span className="truncate">{m.name}</span>
+              {!m.enabled && <span className="ml-auto text-[11px] text-faint">off</span>}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A project: the chat with the agent, and what it changed. */
+export function StudioProjectPage() {
+  const { id } = useParams()
+  const navigate = useNavigate()
+  const client = useQueryClient()
+  const project = useQuery({ queryKey: ['studio', id], queryFn: () => himo.studioProject(id!), enabled: !!id })
+  const p = project.data
+  const game = useGame(p?.gameId)
+  const [text, setText] = useState('')
+  const [tags, setTags] = useState<InstalledMod[]>([])
+  const [diff, setDiff] = useState<{ changes: Extract<StudioItem, { kind: 'changes' }>; path: string } | null>(null)
+  const [deleting, setDeleting] = useState(false)
+  const end = useRef<HTMLDivElement>(null)
+  const count = p?.items.length ?? 0
+  const lastText = p?.items.at(-1)?.kind === 'assistant' ? (p.items.at(-1) as { text: string }).text.length : 0
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [count, lastText])
+
+  if (project.isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
+  if (!p) return <div className="p-10"><Empty title="That project is gone">It may have been deleted. <Link className="text-accent" to="/studio">Back to AI Studio</Link></Empty></div>
+  const mod = game.data?.mods.find((m) => m.key === p.modKey)
+  const set = (next: StudioProject) => client.setQueryData(['studio', p.id], next)
+
+  async function send() {
+    if (!text.trim() || p!.running) return
+    const message = text
+    const t = tags
+    setText('')
+    setTags([])
+    try { await himo.studioSend(p!.id, message, t.map((x) => x.key)) } catch (e) { setText(message); setTags(t); toast('error', errorText(e)) }
+  }
+  async function act(work: () => Promise<unknown>, done?: string) {
+    try { await work(); if (done) toast('success', done) } catch (e) { toast('error', errorText(e)) }
+  }
+
+  return (
+    <div className="flex h-full min-h-0">
+      <div className="flex min-w-0 flex-1 flex-col">
+        <div className="flex items-start gap-3 border-b border-line px-8 pt-12 pb-4">
+          <IconButton label="AI Studio" onClick={() => navigate('/studio')}><ArrowLeft className="size-4" /></IconButton>
+          <div className="min-w-0 flex-1">
+            <div className="truncate text-xs font-medium text-faint">{game.data?.game.name ?? 'Game'} · {p.agent === 'claude' ? 'Claude Code' : 'Codex'}</div>
+            <h1 className="truncate text-xl font-bold tracking-tight">{p.name}</h1>
+            {!mod && game.data && <div className="mt-1 text-xs text-danger">This project’s mod was uninstalled.</div>}
+            {mod && !mod.enabled && <div className="mt-1 text-xs text-muted">The mod is turned off, so the game doesn’t have it. Turn it on in the game’s mod list.</div>}
+          </div>
+          <Button icon={<Play className="size-4" />} disabled={!mod} onClick={() => void act(() => himo.deploy(p.gameId), 'The game has the mod as it is now.')}>Try in Game</Button>
+          <IconButton label="The mod’s folder" disabled={!mod} onClick={() => void act(() => himo.openFolder(p.gameId, 'mod', p.modKey))}><FolderOpen className="size-4" /></IconButton>
+          <IconButton label="Delete project" onClick={() => setDeleting(true)}><Trash2 className="size-4" /></IconButton>
+        </div>
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+          <div className="mx-auto flex max-w-[760px] flex-col gap-3">
+            {p.items.map((i) => <ChatItem key={i.id} item={i} project={p} onAnswer={(allow) => void act(() => himo.studioAnswer(p.id, i.id, allow))} onDiff={(path) => i.kind === 'changes' && setDiff({ changes: i, path })} onUndo={() => void act(async () => set(await himo.studioUndo(p.id, i.id)), 'Undone.')} />)}
+            {p.running && !p.items.some((i) => i.kind === 'approval' && i.status === 'waiting') && <div className="flex items-center gap-2 text-sm text-muted"><Loader2 className="size-4 animate-spin" />Working…</div>}
+            <div ref={end} />
+          </div>
+        </div>
+
+        <div className="border-t border-line px-8 py-4">
+          <div className="mx-auto max-w-[760px]">
+            <Composer value={text} onChange={setText} tags={tags} onTags={setTags} mods={(game.data?.mods ?? []).filter((m) => m.key !== p.modKey)} placeholder={p.running ? 'The agent is working…' : 'Ask for a change… (type @ to point at another mod)'} onSubmit={() => void send()} disabled={!mod} />
+            <div className="mt-2 flex justify-end gap-2">
+              {p.running
+                ? <Button icon={<Square className="size-3.5" />} onClick={() => void act(() => himo.studioStop(p.id))}>Stop</Button>
+                : <Button variant="primary" icon={<Send className="size-4" />} disabled={!text.trim() || !mod} onClick={() => void send()}>Send</Button>}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <ChangesPanel project={p} onDiff={(changes, path) => setDiff({ changes, path })} />
+      <DiffDialog project={p} open={diff} onClose={() => setDiff(null)} />
+      <Dialog open={deleting} onClose={() => setDeleting(false)} title={`Delete “${p.name}”?`} footer={<><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="danger" onClick={() => void act(async () => { await himo.studioDelete(p.id); await client.invalidateQueries({ queryKey: ['studio-projects'] }); navigate('/studio') })}>Delete Project</Button></>}>
+        <p className="text-sm text-muted">The chat and its history (Undo) go. The mod stays installed; uninstall it from the game’s mod list if you don’t want it.</p>
+      </Dialog>
+    </div>
+  )
+}
+
+function ChatItem({ item: i, project, onAnswer, onDiff, onUndo }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onDiff: (path: string) => void; onUndo: () => void }) {
+  const agent = project.agent === 'claude' ? 'Claude Code' : 'Codex'
+  switch (i.kind) {
+    case 'user':
+      return (
+        <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5 text-sm">
+          {i.tags.length > 0 && <div className="mb-1.5 flex flex-wrap gap-1">{i.tags.map((t) => <span key={t.key} className="inline-flex items-center gap-0.5 rounded bg-surface/70 px-1.5 py-0.5 text-[11px] font-medium text-accent"><AtSign className="size-3" />{t.name}</span>)}</div>}
+          <div className="whitespace-pre-wrap">{i.text}</div>
+        </div>
+      )
+    case 'assistant':
+      return <AssistantText text={i.text} />
+    case 'tool':
+      return (
+        <div className="flex min-w-0 items-center gap-2 text-xs text-muted">
+          {i.status === 'running' ? <Loader2 className="size-3.5 shrink-0 animate-spin" /> : i.status === 'failed' ? <CircleX className="size-3.5 shrink-0 text-danger" /> : <Check className="size-3.5 shrink-0 text-ok" />}
+          <span className="shrink-0 font-medium text-text/80">{i.name}</span>
+          {i.detail && <code className="truncate font-mono text-[11px] text-faint">{i.detail}</code>}
+        </div>
+      )
+    case 'approval':
+      return (
+        <div className={cx('rounded-xl border p-3', i.status === 'waiting' ? 'border-accent/50 bg-accent-soft/40' : 'border-line')}>
+          <div className="flex items-center gap-2 text-sm font-medium">
+            <ShieldQuestion className="size-4 text-accent" />{agent} wants to: {i.tool}
+            {i.status === 'allowed' && <Badge tone="ok"><Check className="size-3" />Allowed</Badge>}
+            {i.status === 'denied' && <Badge>Not allowed</Badge>}
+          </div>
+          <pre className="mt-2 max-h-56 overflow-auto rounded-lg bg-surface-2 p-2.5 font-mono text-[11px] whitespace-pre-wrap">{i.detail}</pre>
+          {i.status === 'waiting' && (
+            <div className="mt-2.5 flex justify-end gap-2">
+              <Button size="sm" onClick={() => onAnswer(false)}>Don’t Allow</Button>
+              <Button size="sm" variant="primary" onClick={() => onAnswer(true)}>Allow</Button>
+            </div>
+          )}
+        </div>
+      )
+    case 'changes':
+      return (
+        <div className={cx('rounded-xl border border-line px-3 py-2.5', i.undone && 'opacity-60')}>
+          <div className="flex items-center gap-2 text-sm">
+            <FileText className="size-4 text-faint" />
+            <span className="font-medium">{i.undone ? 'Undone: ' : ''}Changed {i.files.length} file{i.files.length === 1 ? '' : 's'}</span>
+            {!i.undone && <button className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-text" onClick={onUndo} disabled={project.running}><Undo2 className="size-3.5" />Undo</button>}
+          </div>
+          <div className="mt-1.5 flex flex-col gap-0.5">
+            {i.files.slice(0, 8).map((f) => <FileRow key={f.path} file={f} onClick={() => onDiff(f.path)} />)}
+            {i.files.length > 8 && <span className="text-xs text-faint">and {i.files.length - 8} more (see Changes)</span>}
+          </div>
+        </div>
+      )
+    case 'note':
+      return <div className={cx('flex items-start justify-center gap-1.5 text-center text-xs', i.tone === 'error' ? 'text-danger' : 'text-faint')}>{i.tone === 'error' && <CircleAlert className="mt-px size-3.5 shrink-0" />}<span className="whitespace-pre-wrap">{i.text}</span></div>
+  }
+}
+
+function AssistantText({ text }: { text: string }) {
+  // Sanitised in descriptionHtml (DOMPurify).
+  const html = useMemo(() => descriptionHtml(text, 'markdown'), [text])
+  return <div className="prose-mod max-w-none text-sm" dangerouslySetInnerHTML={{ __html: html }} />
+}
+
+function FileRow({ file, onClick }: { file: { path: string; change: 'added' | 'changed' | 'removed' }; onClick: () => void }) {
+  const tone = file.change === 'added' ? 'text-ok' : file.change === 'removed' ? 'text-danger' : 'text-accent'
+  return (
+    <button onClick={onClick} className="flex min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-surface-2">
+      <span className={cx('w-3 shrink-0 font-mono font-bold', tone)}>{file.change === 'added' ? '+' : file.change === 'removed' ? '−' : '~'}</span>
+      <span className="truncate font-mono">{file.path}</span>
+    </button>
+  )
+}
+
+/** Every change the agent made, newest first. */
+function ChangesPanel({ project, onDiff }: { project: StudioProject; onDiff: (c: Extract<StudioItem, { kind: 'changes' }>, path: string) => void }) {
+  const changes = project.items.filter((i): i is Extract<StudioItem, { kind: 'changes' }> => i.kind === 'changes').reverse()
+  return (
+    <aside className="hidden w-72 shrink-0 flex-col border-l border-line bg-surface-2/40 xl:flex">
+      <div className="px-4 pt-12 pb-3 text-sm font-semibold">Changes</div>
+      <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
+        {changes.length === 0
+          ? <p className="px-1 text-xs text-muted">Nothing yet. Each time the agent changes the mod, it’s listed here, to look at or undo.</p>
+          : changes.map((c) => (
+            <div key={c.id} className={cx('mb-3', c.undone && 'opacity-50')}>
+              <div className="mb-1 px-1 text-[11px] text-faint">{ago(c.at)}{c.undone ? ' · undone' : ''}</div>
+              {c.files.map((f) => <FileRow key={f.path} file={f} onClick={() => onDiff(c, f.path)} />)}
+            </div>
+          ))}
+      </div>
+    </aside>
+  )
+}
+
+function DiffDialog({ project, open, onClose }: { project: StudioProject; open: { changes: Extract<StudioItem, { kind: 'changes' }>; path: string } | null; onClose: () => void }) {
+  const diff = useQuery({
+    queryKey: ['studio-diff', project.id, open?.changes.id, open?.path],
+    enabled: !!open,
+    queryFn: () => himo.studioDiff(project.id, open!.changes.id, open!.path),
+  })
+  const lines = useMemo(() => (diff.data && diff.data.before !== null && diff.data.after !== null ? diffLines(diff.data.before, diff.data.after) : null), [diff.data])
+  return (
+    <Dialog open={!!open} onClose={onClose} title={open?.path ?? ''} wide>
+      {diff.isLoading ? <div className="flex justify-center py-10"><Spinner /></div>
+        : diff.error ? <p className="text-sm text-danger">{errorText(diff.error)}</p>
+        : diff.data && (diff.data.before === null || diff.data.after === null) ? <p className="text-sm text-muted">This isn’t a text file, so there’s nothing to show line by line. Try the mod in the game to see it.</p>
+        : !lines ? <p className="text-sm text-muted">This file is too big to compare here.</p>
+        : (
+          <pre className="max-h-[60vh] overflow-auto rounded-lg bg-surface-2 py-2 font-mono text-[11px] leading-5">
+            {lines.map((l, k) => (
+              <div key={k} className={cx('px-3 whitespace-pre-wrap', l.type === 'add' && 'bg-ok/15', l.type === 'del' && 'bg-danger/15', l.type === 'gap' && 'py-0.5 text-center text-faint italic')}>
+                {l.type === 'gap' ? `· · · ${l.text} · · ·` : `${l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '} ${l.text}`}
+              </div>
+            ))}
+          </pre>
+        )}
+    </Dialog>
+  )
+}
+

@@ -1,21 +1,14 @@
 # Roadmap
 
-## AI Modder
+## AI Studio
 
-Fork a mod and change it by describing the change: *“this sword is blue; make it red”*, *“merge these two outfit mods”*, *“translate this mod’s text to Spanish”*.
+**Shipped:** an *AI Studio* page: pick a game, start from a copy of a mod or a new one, and describe the change. It runs the user's own `claude` or `codex` in the mod's folder. `@` points the agent at other installed mods (read through Himo's MCP server, which only reads). Claude Code's requests to change files come to the chat as Allow/Don't Allow. Each change is snapshotted, with a diff and Undo, and *Try in Game* deploys it.
 
-- **It runs on the user’s own coding agent, not an API.** Himo looks for an installed CLI (`claude` from Claude Code, `codex` from OpenAI’s Codex CLI) and runs it inside the fork’s folder, as T3 Code does. It uses the user’s existing sign-in and plan, with no API keys in Himo and nothing sent anywhere by Himo itself.
-  - Claude Code: `claude -p "<task>" --output-format stream-json --verbose`, with the fork’s folder as the working directory. The JSON stream drives a chat panel in Himo, showing messages, tool calls and the files it touches.
-  - Codex: `codex exec --json "<task>"`.
-  - Permissions: the agent only gets the fork’s folder (`--add-dir` / working directory), and edits need the user’s approval in Himo’s panel, through the CLI’s permission prompt or plan mode.
-- **Forks are already plain folders** (`steamapps/himo/<appid>/mods/<key>/`), copies rather than hardlinks, so editing one never touches the original. *Fork* in the mod list makes one now. The AI Modder adds a chat panel on a fork, a diff of what changed, *Deploy* to try it in the game, and *Undo* back to any earlier state (a git repo inside the fork).
-- **Context Himo hands the agent.** The game, the original mod’s page and files, and the game’s profile (where mods go). Also tools for the formats mods use, found on the PC or offered to download:
-  - textures: `texconv` (DDS), ImageMagick;
-  - Unity: UnityPy for asset bundles;
-  - Bethesda: Spriggit or xEdit scripts for plugins;
-  - Ren’Py: `unrpa`.
-- **Mashups.** Fork two mods into one; the agent resolves where they overlap.
-- **Sharing.** A fork can be exported as a zip with its changes listed, giving credit to the original authors. Uploading to the sites is left to the user, following each site’s rules on derivatives.
+Next:
+- **Format tools**, found on the PC or offered to download, and described to the agent: `texconv` (DDS) and ImageMagick for textures, UnityPy for asset bundles, Spriggit or xEdit scripts for Bethesda plugins, `unrpa` for Ren'Py.
+- **Mashups:** start from two mods at once; the agent resolves where they overlap.
+- **Sharing:** export a project as a zip with its changes listed and credit to the original authors. Uploading stays with the user, following each site's rules on derivatives.
+- **Pictures in the chat:** drop a screenshot or reference image into a message.
 
 ## AI install helper
 
