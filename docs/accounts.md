@@ -19,7 +19,6 @@ Sign-in is Steam only.
 
   ```bash
   supabase functions deploy steam-auth --no-verify-jwt
-  supabase secrets set STEAM_WEB_API_KEY=<key>   # optional: Steam names and avatars
   ```
 
   The function checks Steam’s answer with Steam, makes a user for the Steam ID, and hands the app a one-time token on `himo://auth/callback`.

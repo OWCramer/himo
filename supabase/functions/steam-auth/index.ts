@@ -5,8 +5,8 @@
 //                          for that Steam ID, and hands the app a one-time sign-in token on
 //                          himo://auth/callback?token_hash=…, which it exchanges for a session.
 //
-// Needs the project's SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (set for every function), and
-// optionally STEAM_WEB_API_KEY for the user's Steam name and avatar. Deploy with
+// Needs the project's SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (set for every function). The
+// user's Steam name and avatar come from their public profile; no Steam key is needed. Deploy with
 // `supabase functions deploy steam-auth --no-verify-jwt` (browsers arrive without a JWT).
 import { createClient } from 'npm:@supabase/supabase-js@2'
 
@@ -83,13 +83,17 @@ async function signIn(query: URLSearchParams): Promise<string> {
   return `${APP_CALLBACK}?token_hash=${encodeURIComponent(link.data.properties.hashed_token)}&type=magiclink`
 }
 
+/** The user's Steam name and avatar, from their public profile (no Web API key needed). */
 async function steamProfile(steamId: string): Promise<{ name?: string; avatar_url?: string }> {
-  const key = Deno.env.get('STEAM_WEB_API_KEY')
-  if (!key) return {}
   try {
-    const r = await fetch(`https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/?key=${key}&steamids=${steamId}`)
-    const p = (await r.json()).response?.players?.[0]
-    return p ? { name: p.personaname, avatar_url: p.avatarfull } : {}
+    const xml = await (await fetch(`https://steamcommunity.com/profiles/${steamId}/?xml=1`, { signal: AbortSignal.timeout(8000) })).text()
+    const field = (tag: string): string | undefined => new RegExp(`<${tag}><!\\[CDATA\\[([^\\]]*)\\]\\]></${tag}>`).exec(xml)?.[1]?.trim() || undefined
+    const avatar = field('avatarFull')
+    return {
+      name: field('steamID')?.slice(0, 64),
+      // Only Steam's own image servers.
+      avatar_url: avatar && /^https:\/\/avatars\.[a-z.]*steamstatic\.com\//.test(avatar) ? avatar : undefined,
+    }
   } catch {
     return {}
   }
