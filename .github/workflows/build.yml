@@ -63,7 +63,7 @@ jobs:
             npx electron .
           fi || { cat "$HIMO_DATA/error.log" 2>/dev/null; exit 1; }
           ls screenshots
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screenshots-${{ runner.os }}
@@ -94,7 +94,7 @@ jobs:
           export HIMO_STEAM_ROOT="$RUNNER_TEMP/steam" HIMO_DATA="$RUNNER_TEMP/data-packaged" HIMO_SCREENSHOTS="$RUNNER_TEMP/shots-packaged"
           if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$app" --no-sandbox; else "$app"; fi || { cat "$HIMO_DATA/error.log" 2>/dev/null; exit 1; }
           ls "$HIMO_SCREENSHOTS"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: Himo-${{ runner.os }}
           path: |
