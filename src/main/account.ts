@@ -4,7 +4,9 @@
 
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
 import type { AccountState, RestorePlan, SignInProvider, SyncedSetup } from '@shared/types'
-import { folderOf, games, setEnabled, toGame } from './games'
+import { folderOf, games, serial, setEnabled, toGame } from './games'
+import { deploy } from './mods/deploy'
+import { applyProfile, currentProfiles } from './profiles'
 import { trackedInstall, trackedLink } from './jobs'
 import { secrets, settings, updateSettings } from './store'
 
@@ -119,14 +121,46 @@ export async function signOut(): Promise<AccountState> {
 
 function setupOf(gameId: string): SyncedSetup {
   const game = toGame(gameId)
-  const mods = folderOf(gameId).load().mods
+  const state = folderOf(gameId).load()
+  const mods = state.mods
+  const index = new Map(mods.map((m, i) => [m.key, i]))
+  const profiles = state.profiles ? currentProfiles(state) : undefined
   return {
     appId: game.appId,
     name: game.name,
     links: { nexus: game.links.nexus, gamebanana: game.links.gamebanana, thunderstore: game.links.thunderstore },
-    mods: mods.map(({ source, sourceId, fileId, name, version, enabled, priority, url, dependency }) => ({ source, sourceId, fileId, name, version, enabled, priority, url, dependency })),
+    mods: mods.map(({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency }) => ({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency })),
+    profiles: profiles && {
+      active: profiles.active,
+      list: profiles.list.map((p) => ({ id: p.id, name: p.name, mods: p.mods.filter((m) => index.has(m.key)).map((m) => ({ i: index.get(m.key)!, enabled: m.enabled, priority: m.priority })) })),
+    },
     updatedAt: new Date().toISOString(),
   }
+}
+
+/** After a restore: the synced profiles, for a game that has none of its own yet, with the
+ *  mods matched to the ones now installed. */
+async function restoreProfiles(gameId: string, setup: SyncedSetup): Promise<void> {
+  if (!setup.profiles || setup.profiles.list.length < 2) return
+  await serial(gameId, () => {
+    const folder = folderOf(gameId)
+    const state = folder.load()
+    if (state.profiles) return
+    const keyOf = (i: number): string | undefined => {
+      const m = setup.mods[i]
+      return m && state.mods.find((x) => x.source === m.source && x.sourceId === m.sourceId && (x.part ?? '') === (m.part ?? ''))?.key
+    }
+    const list = setup.profiles!.list.map((p) => ({
+      id: p.id,
+      name: p.name,
+      mods: p.mods.flatMap((m) => { const key = keyOf(m.i); return key ? [{ key, enabled: m.enabled, priority: m.priority }] : [] }),
+    }))
+    // The profile that was active on the account's last PC is active here too.
+    folder.save({ ...state, profiles: { active: setup.profiles!.active, list } })
+    const applied = applyProfile(folder.load(), setup.profiles!.active)
+    folder.save(applied)
+    if (applied.deployment || settings().autoDeploy) deploy(folder, applied)
+  })
 }
 
 /** Uploads every game's setup that has mods, and the settings. */
@@ -165,6 +199,9 @@ export function scheduleSync(): void {
   pending = setTimeout(() => { pending = null; void syncNow() }, 5000)
 }
 
+/** The synced setups restorePlan last read, by Steam app id. */
+const lastSetups = new Map<number, SyncedSetup>()
+
 /** What restoring would install: each synced game, and the mods it has that this PC doesn't. */
 export async function restorePlan(): Promise<RestorePlan[]> {
   if (!client || !session) throw new Error('Sign in first.')
@@ -177,8 +214,10 @@ export async function restorePlan(): Promise<RestorePlan[]> {
     updateSettings({ theme: s.theme ?? settings().theme, showAdult: s.showAdult ?? settings().showAdult, autoDeploy: s.autoDeploy ?? settings().autoDeploy })
   }
   const local = games()
+  lastSetups.clear()
   return (data ?? []).map((row) => {
     const setup = row.data as SyncedSetup
+    lastSetups.set(setup.appId, setup)
     // The same game from any launcher: its Steam copy first.
     const game = local.find((g) => g.appId === setup.appId && g.store === 'steam' && !g.bottle) ?? local.find((g) => g.appId === setup.appId && !g.bottle)
     const have = game ? folderOf(game.id).load().mods : []
@@ -204,14 +243,16 @@ export async function restore(appIds: number[]): Promise<number> {
     const game = all.find((g) => g.appId === p.appId && g.store === 'steam' && !g.bottle) ?? all.find((g) => g.appId === p.appId && !g.bottle)!
     const mods = [...p.toInstall].sort((a, b) => a.priority - b.priority)
     queued += mods.length
+    const setup = lastSetups.get(p.appId)
     void (async () => {
       for (const m of mods) {
         if (m.source === 'local' || m.source === 'fork') continue
-        const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId) : trackedInstall(game.id, m.source, m.sourceId, m.fileId)
+        const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId) : trackedInstall(game.id, m.source, m.sourceId, m.fileId, m.part ? { separate: '1' } : {})
         if (!(await done) || m.enabled) continue
-        const installed = folderOf(game.id).load().mods.find((x) => x.source === m.source && x.sourceId === m.sourceId)
+        const installed = folderOf(game.id).load().mods.find((x) => x.source === m.source && x.sourceId === m.sourceId && (x.part ?? '') === (m.part ?? ''))
         if (installed) await setEnabled(game.id, installed.key, false)
       }
+      if (setup) await restoreProfiles(game.id, setup).catch(() => {})
     })()
   }
   return queued

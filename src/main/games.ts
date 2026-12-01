@@ -16,6 +16,7 @@ import { thunderstore } from './sources/thunderstore'
 import { findSteamRoots, gameId, installedGames } from './steam/library'
 import { otherLaunchers } from './launchers/others'
 import { steamAppIdFor } from './launchers/steamMatch'
+import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
 import type { FoundGame, LocalGame } from './launchers/types'
 import { readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync } from 'node:fs'
@@ -147,9 +148,11 @@ export function detail(id: string): GameDetail {
       }
     }
   }
+  const profiles = currentProfiles(state)
   return {
     game: toGame(id),
     mods: [...state.mods].sort((a, b) => b.priority - a.priority),
+    profiles: { active: profiles.active, list: profiles.list.map((p) => ({ id: p.id, name: p.name, enabled: p.mods.filter((m) => m.enabled).length })) },
     deploy: deployState(e.folder, state),
     engine,
     unmet: unmetRequirements(e.folder, state.mods, engine),
@@ -248,6 +251,55 @@ export function purgeGame(id: string): Promise<GameDetail> {
   return serial(id, () => {
     const folder = folderOf(id)
     purge(folder, folder.load())
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+// Profiles (see profiles.ts).
+
+/** Puts the state's mods into the game when they were in it before, or Himo deploys by itself. */
+function settle(folder: GameFolder, state: GameState, wasDeployed: boolean): GameState {
+  folder.save(state)
+  return wasDeployed || settings().autoDeploy ? deploy(folder, state) : state
+}
+
+export function switchProfile(id: string, profileId: string): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const before = folder.load()
+    if (currentProfiles(before).active !== profileId) settle(folder, applyProfile(before, profileId), !!before.deployment)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+export function createProfile(id: string, name: string, copyCurrent: boolean): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const before = folder.load()
+    const made = addProfile(before, name, copyCurrent)
+    settle(folder, applyProfile(made.state, made.id), !!before.deployment)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+export function renameGameProfile(id: string, profileId: string, name: string): Promise<GameDetail> {
+  return change(id, (s) => renameProfile(s, profileId, name), false)
+}
+
+export function deleteProfile(id: string, profileId: string): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    let state = folder.load()
+    const profiles = currentProfiles(state)
+    if (profiles.list.length <= 1) throw new Error('A game always has one profile.')
+    if (profiles.active === profileId) {
+      const other = profiles.list.find((p) => p.id !== profileId)!
+      state = settle(folder, applyProfile(state, other.id), !!state.deployment)
+    }
+    folder.save(removeProfile(state, profileId))
     notify('game-changed', id)
     return detail(id)
   })

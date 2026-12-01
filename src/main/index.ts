@@ -199,6 +199,13 @@ async function screenshots(dir: string): Promise<void> {
     const image = await window!.webContents.capturePage()
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
+    if (name === 'game') {
+      // The profile menu, open.
+      await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-haspopup="menu"]\')?.click()')
+      await wait(600)
+      writeFileSync(join(dir, 'profiles.png'), (await window!.webContents.capturePage()).toPNG())
+      await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    }
     if (name === 'browse') {
       // Infinite scrolling: at the bottom, the next page should load by itself.
       const count = 'document.querySelectorAll("main button.group").length'
@@ -354,6 +361,10 @@ const api: HimoApi = {
     send('game-changed', id)
     return gamesApi.toGame(id)
   },
+  switchProfile: (id, profileId) => gamesApi.switchProfile(id, profileId),
+  createProfile: (id, name, copyCurrent) => gamesApi.createProfile(id, name, copyCurrent),
+  renameProfile: (id, profileId, name) => gamesApi.renameGameProfile(id, profileId, name),
+  deleteProfile: (id, profileId) => gamesApi.deleteProfile(id, profileId),
   clearCustomArt: async (id) => {
     for (const kind of ['capsule', 'header', 'hero'] as const) rmSync(customArtPath(id, kind), { force: true })
     send('game-changed', id)

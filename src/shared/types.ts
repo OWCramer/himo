@@ -200,9 +200,24 @@ export interface DeployState {
   replaced: number
 }
 
+/** A setup of a game's mods: which installed mods are on, and their order. The mods themselves
+ *  are shared by every profile; one in no profile's list is off in it. */
+export interface Profile {
+  id: string
+  name: string
+  mods: Array<{ key: string; enabled: boolean; priority: number }>
+}
+
+export interface Profiles {
+  active: string
+  list: Profile[]
+}
+
 export interface GameDetail {
   game: Game
   mods: InstalledMod[]
+  /** The game's profiles (one, "Default", until the user makes another), with how many mods each has on. */
+  profiles: { active: string; list: Array<{ id: string; name: string; enabled: number }> }
   deploy: DeployState
   engine: GameEngine
   /** Requirements that aren't met, by mod key (missing or turned off). */
@@ -297,7 +312,9 @@ export interface SyncedSetup {
   appId: number
   name: string
   links: GameLinks
-  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'name' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
+  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'part' | 'name' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
+  /** The game's profiles, when it has more than one; mods by their place in `mods`. */
+  profiles?: { active: string; list: Array<{ id: string; name: string; mods: Array<{ i: number; enabled: boolean; priority: number }> }> }
   updatedAt: string
 }
 
@@ -371,6 +388,13 @@ export interface HimoApi {
   steamGridDbArt(gameId: string, kind: 'capsule' | 'header' | 'hero'): Promise<Array<{ id: number; url: string; thumb: string; author?: string }>>
   /** Makes a picture from steamGridDbArt the game's own. */
   setCustomArtFromSteamGridDb(gameId: string, kind: 'capsule' | 'header' | 'hero', url: string): Promise<Game>
+  /** Switches to another profile: its mods go into the game, the current one's come out. */
+  switchProfile(gameId: string, profileId: string): Promise<GameDetail>
+  /** A new profile, a copy of the current one or with every mod off, switched to. */
+  createProfile(gameId: string, name: string, copyCurrent: boolean): Promise<GameDetail>
+  renameProfile(gameId: string, profileId: string, name: string): Promise<GameDetail>
+  /** Deletes a profile (never the last). Deleting the current one switches to another first. */
+  deleteProfile(gameId: string, profileId: string): Promise<GameDetail>
   addCustomGame(name: string, path: string): Promise<Game>
   removeCustomGame(gameId: string): Promise<void>
   /** Whether keys and the sign-in can be stored safely (false: no keyring on Linux). */
@@ -384,7 +408,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

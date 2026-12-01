@@ -7,6 +7,7 @@ import { errorText, himo } from '../lib/api'
 import { ago, plural } from '../lib/format'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
 import { toast } from '../App'
+import { ProfileBar } from './Profiles'
 
 export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
   const { game, mods, deploy } = detail
@@ -99,6 +100,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
 
   return (
     <div className="flex flex-col gap-4">
+      <ProfileBar detail={detail} />
       <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'Mods removed from the game.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
       <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />

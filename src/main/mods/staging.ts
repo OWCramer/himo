@@ -5,7 +5,7 @@
 import { randomUUID } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
-import type { GameProfile, InstalledMod } from '@shared/types'
+import type { GameProfile, InstalledMod, Profiles } from '@shared/types'
 import { writeJson } from '../store'
 import { planLayout, type LayoutHints } from './layout'
 
@@ -44,6 +44,9 @@ export interface Deployment {
 export interface GameState {
   mods: InstalledMod[]
   deployment: Deployment | null
+  /** Set once the user makes a second profile. The mods' enabled and priority are always the
+   *  active profile's; its saved copy is brought up to date when switching away. */
+  profiles?: Profiles
 }
 
 export class GameFolder {
@@ -70,7 +73,7 @@ export class GameFolder {
     if (!existsSync(this.stateFile)) return { mods: [], deployment: null }
     try {
       const state = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState
-      return { mods: state.mods ?? [], deployment: state.deployment ?? null }
+      return { mods: state.mods ?? [], deployment: state.deployment ?? null, ...(state.profiles?.list?.length ? { profiles: state.profiles } : {}) }
     } catch {
       // Unreadable (a crash mid-write, a bad edit): set it aside rather than lose track of
       // every mod and the game files they replaced.
