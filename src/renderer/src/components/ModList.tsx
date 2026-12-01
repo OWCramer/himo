@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GitFork, GripVertical, Layers, Link2, Package, RefreshCw, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GripVertical, Layers, Link2, Package, RefreshCw, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
 import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
@@ -20,6 +20,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   const [linking, setLinking] = useState(false)
   const [moving, setMoving] = useState<InstalledMod | null>(null)
   const navigate = useNavigate()
+  const studioProjects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
+
+  /** A mod being edited opens its project; any other starts one (on a copy, made by Studio). */
+  function editInStudio(m: InstalledMod) {
+    const open = studioProjects.data?.find((p) => p.gameId === game.id && p.modKey === m.key)
+    navigate(open ? `/studio/${open.id}` : `/studio?game=${encodeURIComponent(game.id)}&mod=${m.key}`)
+  }
 
   const shown = useMemo(() => (order ? order.map((k) => mods.find((m) => m.key === k)!).filter(Boolean) : mods), [order, mods])
 
@@ -162,8 +169,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
               <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
               <IconButton label="Move" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>
-              <IconButton label="Change with AI Studio" onClick={() => navigate(`/studio?game=${encodeURIComponent(game.id)}&mod=${m.key}`)}><Sparkles className="size-4" /></IconButton>
-              <IconButton label="Fork (editable copy)" onClick={() => run(m.key, () => himo.forkMod(game.id, m.key), `Forked ${m.name}.`)}><GitFork className="size-4" /></IconButton>
+              <IconButton label="Edit in AI Studio" onClick={() => editInStudio(m)}><Sparkles className="size-4" /></IconButton>
               <IconButton label="Uninstall" className="hover:text-danger" onClick={() => setRemoving(m)}><Trash2 className="size-4" /></IconButton>
             </div>
           </div>

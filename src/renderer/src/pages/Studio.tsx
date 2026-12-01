@@ -86,7 +86,7 @@ export function StudioHome() {
 
             <Step n={2} title="Start from">
               <div className="flex flex-col gap-3">
-                <Segmented value={from} onChange={setFrom} options={[{ value: 'copy', label: <span className="flex items-center gap-1.5"><GitFork className="size-3.5" />A copy of a mod</span> }, { value: 'new', label: <span className="flex items-center gap-1.5"><Wand2 className="size-3.5" />A new mod</span> }]} />
+                <Segmented value={from} onChange={setFrom} options={[{ value: 'copy', label: <span className="flex items-center gap-1.5"><GitFork className="size-3.5" />An installed mod</span> }, { value: 'new', label: <span className="flex items-center gap-1.5"><Wand2 className="size-3.5" />A new mod</span> }]} />
                 {from === 'copy' && (
                   mods.length === 0
                     ? <p className="text-sm text-muted">This game has no mods installed yet. Install one to start from it, or start a new mod.</p>
@@ -95,11 +95,11 @@ export function StudioHome() {
                         <select value={modKey} onChange={(e) => setModKey(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
                           {mods.map((m) => <option key={m.key} value={m.key}>{m.name}{m.version ? ` ${m.version}` : ''}</option>)}
                         </select>
-                        <p className="text-xs text-muted">Himo makes an editable copy and turns it on in place of the original. The original stays installed, so you can switch back.</p>
+                        <p className="text-xs text-muted">{base?.source === 'fork' ? 'This is already your own copy, so Studio edits it as it is.' : 'Studio edits a copy, turned on in place of the original. The original stays installed (switch back any time), and updates from the mod’s site never overwrite your changes.'}</p>
                       </>
                     )
                 )}
-                <Input placeholder={base ? `${base.name} (edited)` : 'Name for the new mod'} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />
+                {base?.source !== 'fork' && <Input placeholder={base ? `${base.name} (edited)` : 'Name for the new mod'} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
               </div>
             </Step>
 

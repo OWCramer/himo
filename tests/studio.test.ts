@@ -87,6 +87,12 @@ describe('AI Studio', () => {
     expect(existsSync(join(modDir, 'Data', 'SkyUI_SE.esp'))).toBe(true)
     expect(now.items.find((i) => i.id === changes.id)).toMatchObject({ undone: true })
 
+    // Editing the copy again works on it as it is: no copy of a copy.
+    const again = await studio.create('489830', 'ignored', 'claude', p.modKey)
+    expect(again.modKey).toBe(p.modKey)
+    expect(games.folderOf('489830').load().mods.filter((m) => m.source === 'fork')).toHaveLength(1)
+    studio.remove(again.id)
+
     // Busy projects refuse a second message; projects list; delete keeps the mod.
     expect(studio.projects().map((x) => [x.name, x.gameName])).toEqual([['Red SkyUI', 'The Elder Scrolls V: Skyrim Special Edition']])
     studio.remove(p.id)

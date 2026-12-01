@@ -85,7 +85,7 @@ export async function create(gameId: string, name: string, agent: StudioAgentId,
   const p: StudioProject = {
     id: randomUUID().replace(/-/g, '').slice(0, 12),
     gameId, modKey, name: mod.name, agent, forkedFrom: fromMod, createdAt: now, updatedAt: now, running: false,
-    items: [item('note', { text: fromMod ? `Made “${mod.name}”, a copy of the mod to change. The original is turned off while this one is on.` : `Made “${mod.name}”, a new mod. Its folder is the game’s folder: a file at Data/x goes to the game’s Data/x.` })],
+    items: [item('note', { text: fromMod === modKey ? `Editing “${mod.name}”, your own copy of the mod.` : fromMod ? `Made “${mod.name}”, a copy of the mod to change. The original stays installed, turned off while this one is on, and site updates never touch the copy.` : `Made “${mod.name}”, a new mod. Its folder is the game’s folder: a file at Data/x goes to the game’s Data/x.` })],
   }
   mkdirSync(join(dir(), 'projects'), { recursive: true })
   publish(p)
