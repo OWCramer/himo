@@ -9,16 +9,31 @@ export interface Viewing extends ModTarget {
 }
 
 let stack: Viewing[] = []
+/** Pages Back left, newest last: Forward returns to them (until another mod is opened). */
+let ahead: Viewing[] = []
 const listeners = new Set<() => void>()
 const emit = (): void => listeners.forEach((l) => l())
 
 export const viewer = {
-  open(target: Viewing): void { stack = [target]; emit() },
-  push(target: Viewing): void { stack = [...stack, target]; emit() },
-  /** The mod before this one; from the first, closes the pane. */
-  back(): void { stack = stack.slice(0, -1); emit() },
+  open(target: Viewing): void { stack = [target]; ahead = []; emit() },
+  push(target: Viewing): void { stack = [...stack, target]; ahead = []; emit() },
+  /** The mod before this one; from the first, closes the pane (Forward opens it again). */
+  back(): void {
+    const left = stack[stack.length - 1]
+    if (!left) return
+    ahead = [...ahead, left]
+    stack = stack.slice(0, -1)
+    emit()
+  },
+  forward(): void {
+    const next = ahead[ahead.length - 1]
+    if (!next) return
+    ahead = ahead.slice(0, -1)
+    stack = [...stack, next]
+    emit()
+  },
   isOpen: (): boolean => stack.length > 0,
-  close(): void { stack = []; emit() },
+  close(): void { stack = []; ahead = []; emit() },
 }
 
 export function useViewer(): { current: Viewing | undefined; depth: number } {

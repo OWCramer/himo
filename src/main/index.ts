@@ -212,6 +212,12 @@ async function screenshots(dir: string): Promise<void> {
       await js('document.querySelector(\'[data-mod-pane] button[aria-label="Close"]\')?.click()')
       await wait(800)
       if (await js('!document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Back on the first mod page didn’t close it.'))
+      // The mouse's forward button opens it again.
+      await js('window.dispatchEvent(new MouseEvent("mouseup", { button: 4 }))')
+      await wait(800)
+      if (await js('document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Forward didn’t reopen the mod page.'))
+      await js('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+      await wait(500)
     }
   }
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn

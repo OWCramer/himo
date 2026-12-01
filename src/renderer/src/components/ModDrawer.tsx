@@ -27,7 +27,7 @@ const clampWidth = (w: number): number => Math.round(Math.max(MIN_WIDTH, Math.mi
  * A mod's page, over whatever page is open: pictures, what it needs, its files, its description,
  * and Install. Links to other mods (in the description, or a requirement) open here too; Back
  * (the arrow, the mouse's back button, Alt+Left) returns to the one before, and closes the pane
- * from the first. The left edge drags to resize it.
+ * from the first; Forward (the mouse's forward button, Alt+Right) goes the other way. The left edge drags to resize it.
  */
 export function ModDrawer() {
   const { current, depth } = useViewer()
@@ -51,15 +51,17 @@ export function ModDrawer() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!viewer.isOpen() || layers.current.lightbox || layers.current.warning) return
+      if (layers.current.lightbox || layers.current.warning) return
+      if ((e.altKey && e.key === 'ArrowRight') || (e.metaKey && e.key === ']')) { e.preventDefault(); viewer.forward(); return }
+      if (!viewer.isOpen()) return
       if (e.key === 'Escape') viewer.close()
       else if ((e.altKey && e.key === 'ArrowLeft') || (e.metaKey && e.key === '[')) { e.preventDefault(); viewer.back() }
     }
-    // The mouse's back button.
+    // The mouse's back and forward buttons.
     const onMouse = (e: globalThis.MouseEvent) => {
-      if (e.button !== 3 || !viewer.isOpen() || layers.current.lightbox) return
-      e.preventDefault()
-      viewer.back()
+      if (layers.current.lightbox) return
+      if (e.button === 4) { e.preventDefault(); viewer.forward() }
+      else if (e.button === 3 && viewer.isOpen()) { e.preventDefault(); viewer.back() }
     }
     const onResize = () => setWidth((w) => clampWidth(w))
     window.addEventListener('keydown', onKey)
