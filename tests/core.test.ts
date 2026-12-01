@@ -255,6 +255,9 @@ describe('requirements and loaders', async () => {
     expect(loaderNeeded(['Mods/Cool.dll'], { ...mono, unity: false })).toBeNull() // Stardew's Mods/ isn't MelonLoader
     expect(loaderNeeded(['winhttp.dll', 'BepInEx/core/BepInEx.dll'], mono)).toBeNull() // BepInEx itself
     expect(loaderNamed('Requires BepInEx 6 to work', { ...mono, il2cpp: true })).toBe('bepinex6')
+    expect(loaderNamed('melonloder https://melonwiki.xyz/', mono)).toBe('melonloader')
+    expect(loaderNamed('Melon Loader', mono)).toBe('melonloader')
+    expect(loaderNamed('melons', mono)).toBeNull()
   })
   it('marks requirements installed, off or missing, and lists what enabled mods lack', () => {
     const { install, folder } = makeGame({ 'Game.exe': 'MZ', 'UnityPlayer.dll': '' })

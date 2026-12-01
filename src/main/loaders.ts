@@ -55,8 +55,9 @@ export function loaderNeeded(files: string[], engine: GameEngine): Loader | null
 /** The loader a mod's page names, for Unity games (where most mods list no requirements). */
 export function loaderNamed(text: string, engine: GameEngine): Loader | null {
   if (!engine.unity) return null
-  if (/melon\s?loader/i.test(text)) return 'melonloader'
-  if (/bepinex/i.test(text)) return bepinexFor(engine)
+  // By name (spelled loosely: authors write "melonloder", "Melon Loader") or by its site.
+  if (/melon\s?-?lo+a?de?r|melonwiki\.xyz|github\.com\/LavaGang\/MelonLoader/i.test(text)) return 'melonloader'
+  if (/bep\s?in\s?ex|docs\.bepinex\.dev/i.test(text)) return bepinexFor(engine)
   return null
 }
 

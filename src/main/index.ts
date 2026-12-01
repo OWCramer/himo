@@ -256,9 +256,11 @@ const api: HimoApi = {
       return target?.gameId === id ? r : { name: r.name, url: r.url, notes: r.notes }
     }))
     let requirements = own.map((r) => {
-      const named = !r.source && !r.loader ? loaderNamed(r.name, here.engine) : null
-      return named ? { ...r, ...loaderRequirement(named), name: r.name, notes: r.notes } : r
+      const named = !r.source && !r.loader ? loaderNamed(`${r.name} ${r.url ?? ''}`, here.engine) : null
+      return named ? { ...r, ...loaderRequirement(named), notes: r.notes } : r
     })
+    // The same loader listed twice (by the author and again by another name) is one requirement.
+    requirements = requirements.filter((r, i) => !r.loader || requirements.findIndex((q) => q.loader === r.loader) === i)
     const named = source === 'thunderstore' ? null : loaderNamed(`${detail.summary}\n${detail.description}`, here.engine)
     if (named && !requirements.some((r) => r.loader || r.source === 'thunderstore')) requirements = [loaderRequirement(named), ...requirements]
     return { ...detail, requirements: withStatus(requirements, here.mods, here.engine) }
