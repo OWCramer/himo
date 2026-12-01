@@ -68,7 +68,7 @@ export function installMod(gameId: string, source: RemoteSource, modId: string, 
 /** Like installMod, with a promise that settles when the job ends (true when it installed). */
 export function trackedInstall(gameId: string, source: RemoteSource, modId: string, fileId?: string, extra: Record<string, string> = {}, dependency = false): { id: string; done: Promise<boolean> } {
   // The same mod asked for again while it's installing (a double click): that install it is.
-  const what = `${gameId}|${source}|${modId}`
+  const what = `${gameId}|${source}|${modId}${extra.separate ? `|${fileId}` : extra.part ? `|${extra.part}` : ''}`
   const same = [...running.values()].find((x) => x.what === what && x.done && !['done', 'failed', 'cancelled'].includes(x.job.status))
   if (same) return { id: same.job.id, done: same.done! }
   const r = start(gameId, `Installing ${modId}`)
@@ -122,7 +122,9 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
     update(r.job, { title: resolved.name })
   }
 
-  const existing = folderOf(gameId).load().mods.find((m) => m.source === source && m.sourceId === resolved.sourceId)
+  // The mod installed before is replaced: the same file of it, when several are installed side by side.
+  const same = folderOf(gameId).load().mods.filter((m) => m.source === source && m.sourceId === resolved.sourceId)
+  const existing = resolved.part ? same.find((m) => m.part === resolved.part) : same.find((m) => !m.part)
   await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency)
 }
 
@@ -176,6 +178,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       source,
       sourceId: resolved.sourceId,
       fileId: resolved.fileId,
+      part: resolved.part,
       name: resolved.name,
       version: resolved.version,
       author: resolved.author,
@@ -282,16 +285,16 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
  * first, one at a time (a GitHub link installs as a link), then the mod. Requirements that fail
  * don't stop it; the installed list shows what's still missing.
  */
-export function installWithRequirements(gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, requirements: Requirement[]): string {
+export function installWithRequirements(gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, requirements: Requirement[], extra: Record<string, string> = {}): string {
   const installable = requirements.filter((q) => q.loader || (q.source && q.modId) || (q.url && /^https:\/\/github\.com\//i.test(q.url)))
-  if (installable.length === 0) return installMod(gameId, source, modId, fileId)
+  if (installable.length === 0) return installMod(gameId, source, modId, fileId, extra)
   void (async () => {
     for (const q of installable) {
       if (q.loader) await trackedLoader(gameId, q.loader).done
       else if (q.source && q.modId) await trackedInstall(gameId, q.source, q.modId).done
       else if (q.url) await trackedLink(gameId, q.url).done
     }
-    installMod(gameId, source, modId, fileId)
+    installMod(gameId, source, modId, fileId, extra)
   })()
   return 'queued'
 }
@@ -303,7 +306,7 @@ export function updateMod(gameId: string, key: string): { id: string; done: Prom
   if (mod.loader) return trackedLoader(gameId, mod.loader)
   if (mod.source === 'link') return trackedLink(gameId, mod.sourceId)
   if (mod.source === 'local' || mod.source === 'fork') throw new Error('Local files and forks have no updates.')
-  return trackedInstall(gameId, mod.source, mod.sourceId)
+  return trackedInstall(gameId, mod.source, mod.sourceId, undefined, mod.part ? { part: mod.part } : {})
 }
 
 /** Installs files the user picked (an archive, or a mod's loose files). */

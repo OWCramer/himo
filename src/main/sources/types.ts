@@ -34,6 +34,18 @@ export interface ResolvedInstall {
   dependencies?: Array<{ modId: string; fileId?: string }>
   /** A Windows installer (.exe) to run instead of unpacking (Shiori patches). */
   installer?: boolean
+  /** Which of the mod's files this is, when several are installed side by side (see partKey). */
+  part?: string
+}
+
+/** A file's name without its version or extension: "Equipment Plus - Hardcore v1.8.zip" and
+ *  "Equipment Plus - Hardcore v1.9.zip" are the same file of a mod, a version apart. */
+export function partKey(name: string): string {
+  return name.toLowerCase()
+    .replace(/\.(zip|7z|rar|pak|exe)$/i, '')
+    .replace(/\bv?\d+(?:[._]\d+)+[a-z]?\b|\bv\d+\b/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
 }
 
 /** The user has to do something in the browser first (Nexus's free download button). */

@@ -192,6 +192,26 @@ async function screenshots(dir: string): Promise<void> {
       const after = await window!.webContents.executeJavaScript(count)
       writeFileSync(join(dir, 'browse-scrolled.txt'), `${before} mods, then ${after} after scrolling to the bottom\n`)
       if (!(after > before)) log(new Error(`Infinite scrolling didn't load more mods (${before} → ${after}).`))
+
+      // A mod's page: its picture full size, then Back from the first page closes it.
+      const js = (code: string) => window!.webContents.executeJavaScript(code)
+      await js('document.querySelector("main button.group")?.click()')
+      await wait(5000)
+      writeFileSync(join(dir, 'mod.png'), (await window!.webContents.capturePage()).toPNG())
+      const picture = '[data-mod-pane] button[title="View full size"], [data-mod-pane] .prose-mod img'
+      if (await js(`!!document.querySelector('${picture}')`)) {
+        await js(`document.querySelector('${picture}').click()`)
+        await wait(1500)
+        writeFileSync(join(dir, 'lightbox.png'), (await window!.webContents.capturePage()).toPNG())
+        if (!(await js('!!document.querySelector("[data-lightbox]")'))) log(new Error('Clicking a picture didn’t show it full size.'))
+        await js('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+        await wait(500)
+        if (await js('!!document.querySelector("[data-lightbox]")')) log(new Error('Escape didn’t close the full-size picture.'))
+        if (await js('document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Escape on the full-size picture closed the mod page too.'))
+      }
+      await js('document.querySelector(\'[data-mod-pane] button[aria-label="Close"]\')?.click()')
+      await wait(800)
+      if (await js('!document.querySelector("[data-mod-pane]").className.includes("translate-x-full")')) log(new Error('Back on the first mod page didn’t close it.'))
     }
   }
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
@@ -228,7 +248,14 @@ const api: HimoApi = {
     const here = gamesApi.detail(id)
     // A loader named as a plain requirement ("BepInEx", from another site) becomes one Himo
     // installs; for Unity games whose mods list nothing, the loader the page names.
-    let requirements = detail.requirements.map((r) => {
+    // A GameBanana mod named as a requirement may be for another game: then it's a link (opened in
+    // its own game, or the browser), never something to install into this one.
+    const own = await Promise.all(detail.requirements.map(async (r) => {
+      if (r.source !== 'gamebanana' || !r.modId || !r.url) return r
+      const target = await resolveModLink(r.url, gamesApi.games(), id).catch(() => null)
+      return target?.gameId === id ? r : { name: r.name, url: r.url, notes: r.notes }
+    }))
+    let requirements = own.map((r) => {
       const named = !r.source && !r.loader ? loaderNamed(r.name, here.engine) : null
       return named ? { ...r, ...loaderRequirement(named), name: r.name, notes: r.notes } : r
     })
@@ -236,7 +263,10 @@ const api: HimoApi = {
     if (named && !requirements.some((r) => r.loader || r.source === 'thunderstore')) requirements = [loaderRequirement(named), ...requirements]
     return { ...detail, requirements: withStatus(requirements, here.mods, here.engine) }
   },
-  install: async (id, source, modId, fileId, requirements) => (requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements) : installMod(id, source, modId, fileId)),
+  install: async (id, source, modId, fileId, requirements, separate) => {
+    const extra: Record<string, string> = separate ? { separate: '1' } : {}
+    return requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements, extra) : installMod(id, source, modId, fileId, extra)
+  },
   installLoader: async (id, loader) => trackedLoader(id, loader).id,
   confirmInstall: async (token, install) => {
     const pending = pendingInstalls.get(token)

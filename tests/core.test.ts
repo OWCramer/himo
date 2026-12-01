@@ -12,6 +12,9 @@ import { planLayout } from '../src/main/mods/layout'
 import { GameFolder } from '../src/main/mods/staging'
 import type { GameState } from '../src/main/mods/staging'
 import { parseNxm } from '../src/main/sources/nexus'
+import { partKey } from '../src/main/sources/types'
+import { requirementFromLink } from '../src/main/sources/requirements'
+import { withStatus } from '../src/main/loaders'
 import { parseDependency } from '../src/main/sources/thunderstore'
 import { libraries, readManifest } from '../src/main/steam/library'
 import { parseVdf, str } from '../src/main/steam/vdf'
@@ -288,5 +291,24 @@ describe('Unreal Engine games', () => {
     const b = join(root, 'b')
     write(b, { 'Content/Paks/~mods/y.pak': '', 'Content/Movies/z.mp4': '' })
     expect(planLayout(b, install, {}, { source: 'nexus' }).map('Movies/z.mp4')).toBe('DS/Content/Movies/z.mp4')
+  })
+})
+
+describe('several files of one mod', () => {
+  it('knows the same file a version apart', () => {
+    expect(partKey('Equipment Plus - Hardcore v1.8.zip')).toBe(partKey('Equipment Plus - Hardcore v1.9.zip'))
+    expect(partKey('Equipment Plus - Hardcore v1.8.zip')).not.toBe(partKey('Equipment Plus - Normal v1.8.zip'))
+    expect(partKey('JP Voices 2.0.1')).toBe(partKey('JP Voices 2.1'))
+  })
+})
+
+describe('requirements Himo can’t install', () => {
+  it('labels GameBanana tools and finds ones installed by hand', () => {
+    const efmi = requirementFromLink('EFMI', 'https://gamebanana.com/tools/21846')
+    expect(efmi).toEqual({ name: 'EFMI', url: 'https://gamebanana.com/tools/21846', notes: 'GameBanana tool' })
+    const engine = { unity: false, il2cpp: false, bepinex: false, melonloader: false }
+    expect(withStatus([efmi], [], engine)[0]!.status).toBe('manual')
+    const mod = { key: 'a', source: 'local', sourceId: 'x', name: 'EFMI v1.2', enabled: true, priority: 1, installedAt: '', files: 3 } as InstalledMod
+    expect(withStatus([efmi], [mod], engine)[0]!.status).toBe('installed')
   })
 })

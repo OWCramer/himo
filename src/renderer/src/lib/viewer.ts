@@ -15,7 +15,9 @@ const emit = (): void => listeners.forEach((l) => l())
 export const viewer = {
   open(target: Viewing): void { stack = [target]; emit() },
   push(target: Viewing): void { stack = [...stack, target]; emit() },
+  /** The mod before this one; from the first, closes the pane. */
   back(): void { stack = stack.slice(0, -1); emit() },
+  isOpen: (): boolean => stack.length > 0,
   close(): void { stack = []; emit() },
 }
 

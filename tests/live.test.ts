@@ -29,6 +29,18 @@ describe.skipIf(!live)('live sources', () => {
     const d = await nexus.detail(g, '2400')
     expect(d.files.length).toBeGreaterThan(0)
     expect(d.descriptionFormat).toBe('bbcode')
+    expect(d.name).toMatch(/SMAPI/)
+    // The mod's whole gallery (v3), not just its main picture.
+    const gallery = await nexus.detail(game(3000001, 'DragonSword: Awakening', { nexus: 'dragonswordawakening' }), '126')
+    expect(gallery.images.length).toBeGreaterThan(5)
+    const next = await nexus.browse(g, { page: 1 })
+    expect(next.items[0]?.id).not.toBe(top.items[0]?.id)
+  }, 30_000)
+
+  it('GameBanana: a requirement that is a tool is a link, not a mod', async () => {
+    const d = await gamebanana.detail(game(0, 'Arknights: Endfield', { gamebanana: 21842 }), '677039')
+    expect(d.requirements).toContainEqual(expect.objectContaining({ name: 'EFMI', notes: 'GameBanana tool' }))
+    expect(d.requirements.some((r) => r.source)).toBe(false)
   }, 30_000)
 
   it('GameBanana: matches, lists and resolves a download', async () => {

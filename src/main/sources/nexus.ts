@@ -6,16 +6,18 @@ import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, N
 import { AUTO_LINK, pick } from '../match'
 import { secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
-import { NeedsBrowser, type ModSource, type ResolvedInstall } from './types'
+import { NeedsBrowser, partKey, type ModSource, type ResolvedInstall } from './types'
 
 /**
- * Nexus Mods. Browsing, search, descriptions and file lists use the public GraphQL API (v2),
- * which needs no key. Download links need the user's personal API key (v1): Premium accounts
+ * Nexus Mods. Browsing, search and mod pages use Nexus's documented API (v3,
+ * api-docs.nexusmods.com), which needs no key for these. File lists, requirements and version
+ * checks use the public GraphQL API (v2), which has them without a key (v3 asks for one). Download links need the user's personal API key (v1): Premium accounts
  * get them straight away; free accounts click "Mod Manager Download" on the site, which sends
  * an nxm:// link back to Himo with a one-time key.
  */
 const GRAPHQL = 'https://api.nexusmods.com/v2/graphql'
 const REST = 'https://api.nexusmods.com/v1'
+const V3 = 'https://api.nexusmods.com/v3'
 const PAGE = 24
 let appVersion = '0.1.0'
 export function setNexusAppVersion(version: string): void { appVersion = version }
@@ -103,38 +105,59 @@ export async function nexusStatus(): Promise<NexusStatus> {
   }
 }
 
-interface GqlMod {
-  modId: number
+interface V3Summary {
+  game_scoped_id: string
   name: string
   summary?: string
-  uploader?: { name: string }
-  author?: string
-  thumbnailUrl?: string
-  pictureUrl?: string
-  downloads?: number
-  endorsements?: number
-  updatedAt?: string
   version?: string
-  adultContent?: boolean
-  description?: string
+  author?: { name?: string }
+  thumbnail_url?: string
+  endorsements?: number
+  downloads?: number
+  updated_at?: string
+  adult?: boolean
 }
 
-const MOD_FIELDS = 'modId name summary author uploader { name } thumbnailUrl pictureUrl downloads endorsements updatedAt version adultContent'
-
-function summary(domain: string, m: GqlMod): ModSummary {
+function v3Summary(domain: string, m: V3Summary): ModSummary {
   return {
     source: 'nexus',
-    id: String(m.modId),
+    id: m.game_scoped_id,
     name: m.name,
-    author: m.author || m.uploader?.name || '',
+    author: m.author?.name ?? '',
     summary: m.summary ?? '',
-    thumbnail: m.thumbnailUrl ?? m.pictureUrl,
+    thumbnail: m.thumbnail_url,
     downloads: m.downloads,
     likes: m.endorsements,
-    updated: m.updatedAt,
+    updated: m.updated_at,
     version: m.version,
-    url: `https://www.nexusmods.com/${domain}/mods/${m.modId}`,
-    adult: m.adultContent,
+    url: `https://www.nexusmods.com/${domain}/mods/${m.game_scoped_id}`,
+    adult: m.adult,
+  }
+}
+
+interface V3Mod {
+  name: string
+  summary?: string
+  description?: string
+  version?: string
+  author?: string
+  uploader?: { name?: string }
+  adult_content?: boolean
+  updated_at?: string
+  stats?: { downloads?: number; endorsements?: number }
+  primary_image?: { url?: string; thumbnail_url?: string }
+  gallery_images?: Array<{ url?: string }>
+}
+
+/** A mod's page: GET /v3/games/{domain}/mods/{id}. */
+async function v3Mod(domain: string, modId: string): Promise<V3Mod> {
+  try {
+    const r = await getJson<{ data: V3Mod }>(`${V3}/games/${encodeURIComponent(domain)}/mods/${encodeURIComponent(modId)}`, { headers: appHeaders() })
+    return r.data
+  } catch (e) {
+    if (e instanceof SourceError && e.status === 404) throw new SourceError('This mod is hidden or was removed.')
+    if (e instanceof SourceError && (e.status === 451 || e.status === 403)) throw new SourceError('Nexus Mods only shows this adult mod to signed-in, age-verified accounts.')
+    throw e
   }
 }
 
@@ -197,38 +220,54 @@ export const nexus: ModSource = {
   async browse(game: Game, query: BrowseQuery): Promise<BrowseResult> {
     if (!game.links.nexus) return { items: [], hasMore: false, unavailable: 'Not linked to Nexus Mods. Use Link sites on the game page.' }
     const domain = game.links.nexus
-    const filter: Record<string, unknown> = { gameDomainName: [{ value: domain, op: 'EQUALS' }] }
-    if (query.query?.trim()) filter.nameStemmed = [{ value: query.query.trim(), op: 'MATCHES' }]
-    if (!settings().showAdult) filter.adultContent = [{ value: false, op: 'EQUALS' }]
-    const sortKey = query.sort === 'updated' ? 'updatedAt' : query.sort === 'new' ? 'createdAt' : query.query ? 'relevance' : 'downloads'
-    const sort = sortKey === 'relevance' ? [] : [{ [sortKey]: { direction: 'DESC' } }]
+    const text = query.query?.trim() ?? ''
     const page = query.page ?? 0
-    const data = await gql<{ mods: { totalCount: number; nodes: GqlMod[] } }>(
-      `query($f: ModsFilter, $s: [ModsSort!], $c: Int, $o: Int){ mods(filter: $f, sort: $s, count: $c, offset: $o){ totalCount nodes { ${MOD_FIELDS} } } }`,
-      { f: filter, s: sort, c: PAGE, o: page * PAGE },
-    )
-    return { items: data.mods.nodes.map((m) => summary(domain, m)), hasMore: (page + 1) * PAGE < data.mods.totalCount }
+    // Page numbers stop at 100 (2,400 mods), which is as far as anyone scrolls.
+    if (page >= 100) return { items: [], hasMore: false }
+    const body = {
+      ...(text.replace(/\s/g, '').length >= 2 ? { query: text.slice(0, 100) } : {}),
+      filters: { games: [domain], adult: settings().showAdult ? 'include' : 'exclude' },
+      sort: { field: query.sort === 'updated' ? 'updated' : query.sort === 'new' ? 'new' : text ? 'endorsements' : 'downloads', direction: 'desc' },
+      pagination: { type: 'page', page: page + 1, page_size: PAGE },
+    }
+    const r = await getJson<{ data: { mods: V3Summary[] }; meta: { total_count?: number } }>(`${V3}/mods/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', ...appHeaders() },
+      body: JSON.stringify(body),
+    })
+    const total = r.meta.total_count ?? 0
+    return { items: r.data.mods.map((m) => v3Summary(domain, m)), hasMore: (page + 1) * PAGE < total && page + 1 < 100 }
   },
 
   async detail(game: Game, modId: string): Promise<ModDetail> {
     const domain = domainOf(game)
-    const [data, files, requirements] = await Promise.all([
-      gql<{ legacyModsByDomain: { nodes: GqlMod[] } }>(
-        `query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { ${MOD_FIELDS} description } } }`,
-        { ids: [{ gameDomain: domain, modId: Number(modId) }] },
-      ),
-      modFiles(domain, modId),
-      nexusRequirements(domain, modId),
-    ])
-    const mod = data.legacyModsByDomain.nodes[0]
-    if (!mod) throw new SourceError('This mod is hidden or was removed.')
-    return { ...summary(domain, mod), description: mod.description ?? '', descriptionFormat: 'bbcode', images: mod.pictureUrl ? [mod.pictureUrl] : [], files, requirements }
+    const [mod, files, requirements] = await Promise.all([v3Mod(domain, modId), modFiles(domain, modId), nexusRequirements(domain, modId)])
+    const images = [...new Set([mod.primary_image?.url, ...(mod.gallery_images ?? []).map((g) => g.url)].filter((u): u is string => !!u?.startsWith('https://')))]
+    return {
+      source: 'nexus',
+      id: modId,
+      name: mod.name,
+      author: mod.author || mod.uploader?.name || '',
+      summary: mod.summary ?? '',
+      thumbnail: mod.primary_image?.thumbnail_url,
+      downloads: mod.stats?.downloads,
+      likes: mod.stats?.endorsements,
+      updated: mod.updated_at,
+      version: mod.version,
+      url: `https://www.nexusmods.com/${domain}/mods/${modId}`,
+      adult: mod.adult_content,
+      description: mod.description ?? '',
+      descriptionFormat: 'bbcode',
+      images,
+      files,
+      requirements,
+    }
   },
 
   async resolve(game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const domain = domainOf(game)
     const files = await modFiles(domain, modId)
-    const file = fileId ? files.find((f) => f.id === fileId) : files[0]
+    const file = fileId ? files.find((f) => f.id === fileId) : (extra.part && files.find((f) => partKey(f.name) === extra.part)) || files[0]
     if (!file) throw new SourceError('This mod has no files to download.')
     const key = nexusKey.get()
     if (!key) throw new SourceError('Connect Nexus Mods in Settings to download.')
@@ -254,6 +293,7 @@ export const nexus: ModSource = {
       fileId: file.id,
       name: file.name,
       version: file.version,
+      part: extra.separate || extra.part ? partKey(file.name) : undefined,
       url: `https://www.nexusmods.com/${domain}/mods/${modId}`,
       downloads: [{ host: 'direct', url: first.URI, size: file.size }],
       hints: {},

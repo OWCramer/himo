@@ -123,7 +123,8 @@ export interface Requirement {
   optional?: boolean
   notes?: string
   /** For the game being looked at: whether it's there (and on). */
-  status?: 'installed' | 'disabled' | 'missing'
+  /** missing: Himo can install it; manual: Himo can't, and no installed mod goes by its name. */
+  status?: 'installed' | 'disabled' | 'missing' | 'manual'
 }
 
 /** What a game's folder says about how it's modded. */
@@ -161,6 +162,9 @@ export interface InstalledMod {
   /** The mod's id at its source (a Nexus mod id, a Thunderstore Namespace-Name…). */
   sourceId: string
   fileId?: string
+  /** One of several files of the same mod, installed as its own entry: the file's name without
+   *  its version, so an update finds the same file again. */
+  part?: string
   name: string
   version?: string
   author?: string
@@ -316,7 +320,8 @@ export interface HimoApi {
   browse(gameId: string, source: RemoteSource, query: BrowseQuery): Promise<BrowseResult>
   modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
   /** Installs a mod, after the requirements given (the ones the user kept ticked). */
-  install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[]): Promise<string>
+  /** `separate`: one of several files of the mod picked at once, kept as its own entry. */
+  install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[], separate?: boolean): Promise<string>
   installLoader(gameId: string, loader: Loader): Promise<string>
   /** Answers a confirm-install event. */
   confirmInstall(token: string, install: boolean): Promise<void>

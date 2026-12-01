@@ -7,7 +7,7 @@ import { AUTO_LINK, pick, searchTerms } from '../match'
 import { requirementFromLink } from './requirements'
 import { settings } from '../store'
 import { getJson, SourceError } from './http'
-import type { ModSource, ResolvedInstall } from './types'
+import { partKey, type ModSource, type ResolvedInstall } from './types'
 
 /** GameBanana's public API (apiv11): no key, files checked against their MD5. */
 const API = 'https://gamebanana.com/apiv11'
@@ -33,7 +33,8 @@ interface GbRecord {
   _sInitialVisibility?: string
   _aFiles?: GbFile[]
   /** [name, link] pairs the author lists as needed. */
-  _aRequirements?: Array<[string, string]>
+  /** [name, link, …status labels and colours GameBanana shows next to it]. */
+  _aRequirements?: Array<[string, string, ...string[]]>
 }
 interface GbFile { _idRow: number; _sFile: string; _nFilesize?: number; _sDownloadUrl: string; _sMd5Checksum?: string; _tsDateAdded?: number; _sDescription?: string; _sVersion?: string }
 interface GbList { _aMetadata: { _nRecordCount: number; _nPerpage: number; _bIsComplete: boolean }; _aRecords: GbRecord[] }
@@ -120,15 +121,17 @@ export const gamebanana: ModSource = {
     }
   },
 
-  async resolve(_game: Game, modId: string, fileId?: string): Promise<ResolvedInstall> {
+  async resolve(_game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const r = await profile(modId)
     const files = r._aFiles ?? []
-    const file = fileId ? files.find((f) => String(f._idRow) === fileId) : files[0]
+    const file = fileId ? files.find((f) => String(f._idRow) === fileId) : (extra.part && files.find((f) => partKey(f._sFile) === extra.part)) || files[0]
+    const part = extra.separate || extra.part ? partKey(file?._sFile ?? '') : undefined
     if (!file) throw new SourceError('This mod has no files to download.')
     return {
       sourceId: modId,
       fileId: String(file._idRow),
-      name: r._sName,
+      name: part ? `${r._sName} — ${file._sFile.replace(/\.(zip|7z|rar)$/i, '')}` : r._sName,
+      part,
       version: r._sVersion || undefined,
       author: r._aSubmitter?._sName,
       url: r._sProfileUrl,

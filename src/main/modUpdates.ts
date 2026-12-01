@@ -7,6 +7,7 @@ import { folderOf, games, toGame } from './games'
 import { getJson } from './sources/http'
 import { nexusModVersions } from './sources/nexus'
 import { shioriFileId } from './sources/shiori'
+import { partKey } from './sources/types'
 
 /**
  * Newer versions of installed mods. Nexus and GameBanana answer for many mods in one request;
@@ -16,18 +17,17 @@ import { shioriFileId } from './sources/shiori'
  *   Thunderstore   its latest version isn't the installed one
  *   Shiori         the patch's files changed
  *   GitHub link    the latest release isn't the installed one
- * Found updates are kept by mod (source and id) with the version they were found against, so
+ * Found updates are kept by installed mod with the version they were found against, so
  * they disappear once that mod is updated.
  */
 const found = new Map<string, { from: string | undefined; update: ModUpdate }>()
-const id = (m: Pick<InstalledMod, 'source' | 'sourceId'>): string => `${m.source}:${m.sourceId}`
 const norm = (v: string | undefined): string => (v ?? '').trim().replace(/^v(?=\d)/i, '').toLowerCase()
 
 /** Updates for a game's mods, by mod key. */
 export function updatesFor(gameId: string, mods: InstalledMod[]): Record<string, ModUpdate> {
   const out: Record<string, ModUpdate> = {}
   for (const m of mods) {
-    const hit = found.get(`${gameId}|${id(m)}`)
+    const hit = found.get(`${gameId}|${m.key}`)
     if (hit && hit.from === (m.fileId ?? m.version)) out[m.key] = hit.update
   }
   return out
@@ -36,8 +36,8 @@ export function updatesFor(gameId: string, mods: InstalledMod[]): Record<string,
 /** Looks for updates to the mods of the given games (all modded games by default). Returns how many it found. */
 export async function checkUpdates(gameIds?: string[]): Promise<number> {
   const targets = (gameIds ?? games().filter((g) => g.mods > 0).map((g) => g.id)).map((gid) => ({ gid, mods: folderOf(gid).load().mods }))
-  for (const { gid, mods } of targets) for (const m of mods) found.delete(`${gid}|${id(m)}`)
-  const mark = (gid: string, m: InstalledMod, update: ModUpdate): void => { found.set(`${gid}|${id(m)}`, { from: m.fileId ?? m.version, update }) }
+  for (const { gid, mods } of targets) for (const m of mods) found.delete(`${gid}|${m.key}`)
+  const mark = (gid: string, m: InstalledMod, update: ModUpdate): void => { found.set(`${gid}|${m.key}`, { from: m.fileId ?? m.version, update }) }
   await Promise.all([nexusPass(targets, mark), gamebananaPass(targets, mark), onePass(targets, mark)])
   return targets.reduce((n, t) => n + Object.keys(updatesFor(t.gid, t.mods)).length, 0)
 }
@@ -60,7 +60,7 @@ async function nexusPass(targets: Target[], mark: Mark): Promise<void> {
   }
 }
 
-interface GbMulti { _idRow: number; _sVersion?: string; _aFiles?: Array<{ _idRow: number; _tsDateAdded?: number }> }
+interface GbMulti { _idRow: number; _sVersion?: string; _aFiles?: Array<{ _idRow: number; _sFile?: string; _tsDateAdded?: number }> }
 
 async function gamebananaPass(targets: Target[], mark: Mark): Promise<void> {
   const wanted = targets.flatMap(({ gid, mods }) => mods.filter((m) => m.source === 'gamebanana' && m.fileId).map((m) => ({ gid, m })))
@@ -70,7 +70,9 @@ async function gamebananaPass(targets: Target[], mark: Mark): Promise<void> {
     const rows = await getJson<GbMulti[]>(`https://gamebanana.com/apiv11/Mod/Multi?_csvRowIds=${ids}&_csvProperties=_idRow,_sVersion,_aFiles`).catch(() => [])
     for (const w of chunk) {
       const row = rows.find((r) => String(r._idRow) === w.m.sourceId)
-      const newest = [...(row?._aFiles ?? [])].sort((a, b) => (b._tsDateAdded ?? 0) - (a._tsDateAdded ?? 0))[0]
+      // One of several files installed side by side: the newest copy of that file.
+      const files = (row?._aFiles ?? []).filter((f) => !w.m.part || partKey(f._sFile ?? '') === w.m.part)
+      const newest = [...files].sort((a, b) => (b._tsDateAdded ?? 0) - (a._tsDateAdded ?? 0))[0]
       if (newest && String(newest._idRow) !== w.m.fileId) mark(w.gid, w.m, { version: row?._sVersion || undefined })
     }
   }

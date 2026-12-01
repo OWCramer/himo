@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs'
 import { LOADER_NAMES, type GameEngine, type InstalledMod, type Loader, type Requirement } from '@shared/types'
 import { resolveCaseInsensitive, unrealProject } from './mods/layout'
 import type { GameFolder } from './mods/staging'
+import { words } from './match'
 
 /**
  * Mod loaders, and what needs them. Plenty of mods (MiSide's, most Unity games') list nothing
@@ -70,7 +71,12 @@ function loaderPresent(loader: Loader, engine: GameEngine, mods: InstalledMod[])
 export function withStatus(requirements: Requirement[], mods: InstalledMod[], engine: GameEngine): Requirement[] {
   return requirements.map((r) => {
     if (r.loader) return { ...r, status: loaderPresent(r.loader, engine, mods) }
-    if (!r.source || !r.modId) return r
+    if (!r.source || !r.modId) {
+      // Something Himo can't install: installed by hand (or from a file) if a mod has its name.
+      const name = words(r.name)
+      const found = name.length >= 3 ? mods.find((m) => words(m.name) === name || words(m.name).startsWith(`${name} `)) : undefined
+      return { ...r, status: found ? (found.enabled ? 'installed' : 'disabled') : 'manual' }
+    }
     const found = mods.find((m) => m.source === r.source && m.sourceId.toLowerCase() === r.modId!.toLowerCase())
     return { ...r, status: found ? (found.enabled ? 'installed' : 'disabled') : 'missing' }
   })
