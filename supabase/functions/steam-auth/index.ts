@@ -15,7 +15,10 @@ const APP_CALLBACK = 'himo://auth/callback'
 
 const supabaseUrl = Deno.env.get('SUPABASE_URL')!
 const admin = createClient(supabaseUrl, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!, { auth: { persistSession: false } })
-const base = `${supabaseUrl}/functions/v1/steam-auth`
+// Where Steam sends people back, and the name its page shows: Himo's own domain when
+// STEAM_LOGIN_BASE is set (login.himo.app, a Cloudflare Worker passing requests here; see
+// workers/login), else this function's own address.
+const base = Deno.env.get('STEAM_LOGIN_BASE') || `${supabaseUrl}/functions/v1/steam-auth`
 
 Deno.serve(async (req) => {
   const url = new URL(req.url)
