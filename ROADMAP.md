@@ -37,7 +37,7 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 ## Next
 
 - **Bethesda load order:** manage `plugins.txt` and `loadorder.txt`, sort with LOOT’s masterlist, and show missing masters.
-- **Profiles:** several setups per game (“Vanilla+”, “Full overhaul”), switched in one click, and shareable by link through the account.
+- **Sharing profiles:** a link to a profile that someone else can open to install the same mods (a small public read through the account backend).
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.
 - **Windows patch installers on Linux and macOS:** run Shiori’s `.exe` patches in the game’s Proton prefix or Wine bottle.
