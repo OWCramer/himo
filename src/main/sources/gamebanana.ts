@@ -141,3 +141,14 @@ export const gamebanana: ModSource = {
     }
   },
 }
+
+/**
+ * A GameBanana 1-Click link: "<scheme>:https://gamebanana.com/mmdl/<file id>,<item type>,<item id>",
+ * which GameBanana's 1-Click Install buttons open in the mod manager set up for the game. Only
+ * mods (item type "Mod") are installable.
+ */
+export function parseGameBananaLink(url: string): { fileId: string; modId: string } | null {
+  const m = /^[a-z][\w+.-]*:(?:\/\/)?https?:\/\/(?:files\.)?gamebanana\.com\/mmdl\/(\d+),(\w+),(\d+)\/?$/i.exec(url.trim())
+  if (!m || m[2]!.toLowerCase() !== 'mod') return null
+  return { fileId: m[1]!, modId: m[3]! }
+}

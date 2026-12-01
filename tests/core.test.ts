@@ -315,3 +315,16 @@ describe('requirements Himo can’t install', () => {
     expect(withStatus([efmi], [mod], engine)[0]!.status).toBe('installed')
   })
 })
+
+describe('GameBanana 1-Click links', () => {
+  it('reads the file and mod, mods only', async () => {
+    const { parseGameBananaLink } = await import('../src/main/sources/gamebanana')
+    expect(parseGameBananaLink('himo:https://gamebanana.com/mmdl/1414214,Mod,424541')).toEqual({ fileId: '1414214', modId: '424541' })
+    expect(parseGameBananaLink('himo://https://gamebanana.com/mmdl/12,Mod,42/')).toEqual({ fileId: '12', modId: '42' })
+    expect(parseGameBananaLink('himo:https://files.gamebanana.com/mmdl/13,Mod,42')).toEqual({ fileId: '13', modId: '42' })
+    expect(parseGameBananaLink('himo:https://gamebanana.com/mmdl/13,Sound,42')).toBeNull()
+    expect(parseGameBananaLink('himo:https://evil.example/mmdl/13,Mod,42')).toBeNull()
+    expect(parseGameBananaLink('himo:https://gamebanana.com.evil.example/mmdl/13,Mod,42')).toBeNull()
+    expect(parseGameBananaLink('himo://auth/callback?x=1')).toBeNull()
+  })
+})

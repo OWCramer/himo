@@ -23,11 +23,12 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 
 - **Register Himo with Nexus Mods** and switch to its sign-in (SSO). Their API policy only tolerates personal API keys while an app is being tested; see [docs/nexus.md](docs/nexus.md). The SSO code is in place and turns on with the slug.
 
+- **GameBanana 1-Click.** Himo already installs from GameBanana's 1-Click links (`himo:https://gamebanana.com/mmdl/<file>,Mod,<mod>`), asking first. GameBanana sets which mod manager each game's *1-Click Install* button opens: ask them (per game, or as a manager for any game) to use the scheme `himo`.
+
 ## Next
 
 - **Bethesda load order:** manage `plugins.txt` and `loadorder.txt`, sort with LOOT’s masterlist, and show missing masters.
 - **Profiles:** several setups per game (“Vanilla+”, “Full overhaul”), switched in one click, and shareable by link through the account.
-- **GameBanana 1-click:** register Himo’s link scheme with GameBanana so its *1-Click Install* buttons open Himo.
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.
 - **Windows patch installers on Linux and macOS:** run Shiori’s `.exe` patches in the game’s Proton prefix or Wine bottle.

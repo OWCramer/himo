@@ -15,6 +15,7 @@ import { checkUpdates } from './modUpdates'
 import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
+import { parseGameBananaLink } from './sources/gamebanana'
 import { paths, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 import { friendlyError } from './errors'
@@ -38,8 +39,15 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'himo-art', privileges: { standa
 
 let window: BrowserWindow | null = null
 const pendingLinks: string[] = []
-/** nxm:// downloads waiting for the user's yes. */
-const pendingInstalls = new Map<string, { gameId: string; link: NonNullable<ReturnType<typeof parseNxm>> }>()
+/** Downloads a web page asked for (Nexus's nxm://, GameBanana's 1-Click), waiting for the user's yes. */
+const pendingInstalls = new Map<string, { gameId: string; source: 'nexus' | 'gamebanana'; modId: string; fileId: string; extra: Record<string, string> }>()
+
+function askToInstall(p: { gameId: string; gameName: string; source: 'nexus' | 'gamebanana'; modId: string; fileId: string; extra?: Record<string, string> }): void {
+  const token = randomUUID()
+  pendingInstalls.set(token, { gameId: p.gameId, source: p.source, modId: p.modId, fileId: p.fileId, extra: p.extra ?? {} })
+  setTimeout(() => pendingInstalls.delete(token), 10 * 60_000).unref()
+  send('confirm-install', { token, source: p.source, gameId: p.gameId, gameName: p.gameName, modId: p.modId, fileId: p.fileId })
+}
 
 function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): void {
   window?.webContents.send(`event:${event}`, payload)
@@ -72,18 +80,26 @@ async function handleLink(url: string): Promise<void> {
     // Not one Himo asked for: any page can send an nxm:// link, so the user says yes first.
     const game = gamesApi.games().find((g) => g.links.nexus === link.domain)
     if (!game) return send('toast', { kind: 'error', message: `No installed game matches Nexus’s “${link.domain}”.` })
-    const token = randomUUID()
-    pendingInstalls.set(token, { gameId: game.id, link })
-    setTimeout(() => pendingInstalls.delete(token), 10 * 60_000).unref()
-    send('confirm-install', { token, gameId: game.id, gameName: game.name, modId: link.modId, fileId: link.fileId })
+    const extra: Record<string, string> = {}
+    if (link.key) extra.key = link.key
+    if (link.expires) extra.expires = link.expires
+    askToInstall({ gameId: game.id, gameName: game.name, source: 'nexus', modId: link.modId, fileId: link.fileId, extra })
   } else if (url.startsWith('himo://auth/')) {
     await account.handleAuthCallback(url)
     send('navigate', '/account')
+  } else if (url.startsWith('himo:')) {
+    // GameBanana's 1-Click Install. Any page can open such a link, so the user says yes first.
+    const link = parseGameBananaLink(url)
+    if (!link) return send('toast', { kind: 'error', message: 'Himo can only install mods from GameBanana’s 1-Click links.' })
+    const target = await resolveModLink(`https://gamebanana.com/mods/${link.modId}`, gamesApi.games())
+    const game = target && gamesApi.games().find((g) => g.id === target.gameId)
+    if (!game) return send('toast', { kind: 'error', message: 'That mod is for a game Himo hasn’t found on this PC (or that isn’t linked to GameBanana).' })
+    askToInstall({ gameId: game.id, gameName: game.name, source: 'gamebanana', modId: link.modId, fileId: link.fileId })
   }
 }
 
 function linkFrom(argv: string[]): string | undefined {
-  return argv.find((a) => /^(nxm|himo):\/\//i.test(a))
+  return argv.find((a) => /^(nxm:\/\/|himo:)/i.test(a))
 }
 
 app.on('second-instance', (_event, argv) => {
@@ -286,10 +302,7 @@ const api: HimoApi = {
     const pending = pendingInstalls.get(token)
     pendingInstalls.delete(token)
     if (!pending || !install) return
-    const extra: Record<string, string> = {}
-    if (pending.link.key) extra.key = pending.link.key
-    if (pending.link.expires) extra.expires = pending.link.expires
-    installMod(pending.gameId, 'nexus', pending.link.modId, pending.link.fileId, extra)
+    installMod(pending.gameId, pending.source, pending.modId, pending.fileId, pending.extra)
     send('navigate', '/downloads')
   },
   resolveModLink: (url, prefer) => resolveModLink(url, gamesApi.games(), prefer),

@@ -138,14 +138,15 @@ function Toasts() {
   )
 }
 
-/** A Nexus "Mod Manager Download" Himo didn't start: shown before anything downloads. */
+/** A download a web page asked for (Nexus's "Mod Manager Download", GameBanana's 1-Click Install)
+ *  that Himo didn't start: shown before anything downloads. */
 function ConfirmInstall() {
   const [ask, setAsk] = useState<HimoEvents['confirm-install'] | null>(null)
   useHimoEvent('confirm-install', setAsk)
   const mod = useQuery({
-    queryKey: ['mod', ask?.gameId, 'nexus', ask?.modId],
+    queryKey: ['mod', ask?.gameId, ask?.source, ask?.modId],
     enabled: !!ask,
-    queryFn: () => himo.modDetail(ask!.gameId, 'nexus', ask!.modId),
+    queryFn: () => himo.modDetail(ask!.gameId, ask!.source, ask!.modId),
   })
   const answer = (install: boolean): void => {
     if (ask) void himo.confirmInstall(ask.token, install)
@@ -153,7 +154,7 @@ function ConfirmInstall() {
   }
   const file = mod.data?.files.find((f) => f.id === ask?.fileId)
   return (
-    <Dialog open={!!ask} onClose={() => answer(false)} title="Install from Nexus Mods?" footer={<><Button onClick={() => answer(false)}>Cancel</Button><Button variant="primary" onClick={() => answer(true)}>Install</Button></>}>
+    <Dialog open={!!ask} onClose={() => answer(false)} title={`Install from ${ask?.source === 'gamebanana' ? 'GameBanana' : 'Nexus Mods'}?`} footer={<><Button onClick={() => answer(false)}>Cancel</Button><Button variant="primary" onClick={() => answer(true)}>Install</Button></>}>
       <p className="text-sm">
         <b>{mod.data?.name ?? `Mod ${ask?.modId}`}</b>{file ? ` (${file.name})` : ''} for <b>{ask?.gameName}</b>
         {mod.data?.author ? <span className="text-muted"> · by {mod.data.author}</span> : null}

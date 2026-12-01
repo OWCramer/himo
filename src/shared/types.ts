@@ -408,6 +408,6 @@ export interface HimoEvents {
   toast: { kind: 'info' | 'error' | 'success'; message: string }
   update: UpdateState
   /** A Nexus download Himo didn't ask for (a site's Mod Manager Download button): asked about first. */
-  'confirm-install': { token: string; gameId: string; gameName: string; modId: string; fileId: string }
+  'confirm-install': { token: string; source: 'nexus' | 'gamebanana'; gameId: string; gameName: string; modId: string; fileId: string }
   navigate: string
 }
