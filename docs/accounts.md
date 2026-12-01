@@ -23,6 +23,8 @@ Sign-in is Steam only.
 
   The function checks Steam’s answer with Steam, makes a user for the Steam ID, and hands the app a one-time token on `himo://auth/callback`.
 
+  So that Steam’s page names Himo’s domain, sign-in runs under **login.himo.app**: a Cloudflare Worker (`workers/login`, deployed with `npx wrangler deploy` there) passes `/steam/start` and `/steam/callback` to the function. The function's `STEAM_LOGIN_BASE` secret is `https://login.himo.app/steam`, and the app's `STEAM_LOGIN_URL` build variable is the same.
+
 ## 3. The build
 
 Set these as GitHub Actions **variables** (not secrets; they’re public), and in `.env` for `npm run dev`:

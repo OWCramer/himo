@@ -37,6 +37,7 @@ jobs:
       # The accounts backend. Unset (forks, PRs), the app builds without accounts.
       MAIN_VITE_SUPABASE_URL: ${{ vars.SUPABASE_URL }}
       MAIN_VITE_SUPABASE_ANON_KEY: ${{ vars.SUPABASE_ANON_KEY }}
+      MAIN_VITE_STEAM_LOGIN_URL: ${{ vars.STEAM_LOGIN_URL }}
       # Issued by Nexus Mods when it registers Himo (docs/nexus.md); turns on Nexus sign-in.
       MAIN_VITE_NEXUS_SLUG: ${{ vars.NEXUS_SLUG }}
     steps:

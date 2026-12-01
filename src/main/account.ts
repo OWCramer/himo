@@ -19,6 +19,8 @@ import { secrets, settings, updateSettings } from './store'
 const URL_ = import.meta.env.MAIN_VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.MAIN_VITE_SUPABASE_ANON_KEY as string | undefined
 export const CALLBACK = 'himo://auth/callback'
+/** Steam sign-in's public address (login.himo.app/steam), when the build has one. */
+const STEAM_LOGIN = (import.meta.env.MAIN_VITE_STEAM_LOGIN_URL as string | undefined) || undefined
 
 let client: SupabaseClient | null = null
 let session: Session | null = null
@@ -80,7 +82,7 @@ const SIGN_IN_WINDOW = 15 * 60_000
 export async function signIn(_provider: SignInProvider): Promise<void> {
   if (!client || !URL_) throw new Error('Accounts aren’t available in this build.')
   signingInSince = Date.now()
-  openUrl(`${URL_}/functions/v1/steam-auth/start`)
+  openUrl(`${STEAM_LOGIN ?? `${URL_}/functions/v1/steam-auth`}/start`)
 }
 
 /** himo://auth/callback?token_hash=…, from the steam-auth function: a one-time token for a session. */
