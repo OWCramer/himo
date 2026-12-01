@@ -26,7 +26,6 @@ Fork a mod and change it by describing the change: *“this sword is blue; make 
 ## Next
 
 - **Bethesda load order:** manage `plugins.txt` and `loadorder.txt`, sort with LOOT’s masterlist, and show missing masters.
-- **Mod updates:** check Nexus, GameBanana and Thunderstore for newer files and update in place, keeping order and on/off.
 - **Profiles:** several setups per game (“Vanilla+”, “Full overhaul”), switched in one click, and shareable by link through the account.
 - **GameBanana 1-click:** register Himo’s link scheme with GameBanana so its *1-Click Install* buttons open Himo.
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
