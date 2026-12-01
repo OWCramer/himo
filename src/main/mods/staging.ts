@@ -59,7 +59,11 @@ export class GameFolder {
   get stateFile(): string { return join(this.root, 'state.json') }
   get backupDir(): string { return join(this.root, 'backup') }
   get downloadsDir(): string { return join(this.root, 'downloads') }
-  modDir(key: string): string { return join(this.root, 'mods', key) }
+  modDir(key: string): string {
+    // Keys come from the window: never let one point outside the mods folder.
+    if (!/^[a-z0-9]{1,32}$/i.test(key)) throw new Error('That isn’t a mod Himo installed.')
+    return join(this.root, 'mods', key)
+  }
 
   load(): GameState {
     if (!existsSync(this.stateFile)) return { mods: [], deployment: null }

@@ -18,6 +18,15 @@ protocols:
     schemes: [nxm]
   - name: Himo
     schemes: [himo]
+# Closes the doors a packaged Electron app doesn't need: running as plain Node, Node's debugger
+# flags and NODE_OPTIONS; and only loads the app from its own, integrity-checked app.asar.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  enableCookieEncryption: true
+  enableEmbeddedAsarIntegrityValidation: true
+  onlyLoadAppFromAsar: true
 publish:
   provider: github
   owner: OWCramer
@@ -47,8 +56,9 @@ mac:
     - target: zip
       arch: [universal]
   artifactName: Himo-${version}-mac.${ext}
-  # Unsigned until there's a Developer ID: Gatekeeper asks first (right-click → Open).
-  identity: null
+  # Ad-hoc signed ("-") until there's a Developer ID: Apple silicon only runs signed code, and
+  # the fuses above change the binary. Gatekeeper still asks first (right-click → Open).
+  identity: '-'
   mergeASARs: false
   # 7-Zip ships one binary per architecture; the universal app carries both.
   x64ArchFiles: '**/node_modules/7zip-bin/**'

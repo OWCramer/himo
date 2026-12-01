@@ -78,6 +78,18 @@ jobs:
           else
             npx electron-builder ${{ matrix.target }} --publish never
           fi
+      - name: Smoke test the packaged app
+        # What users run: fuses on, signed (macOS ad hoc), loaded from app.asar.
+        shell: bash
+        run: |
+          case "$RUNNER_OS" in
+            Windows) app="dist/win-unpacked/Himo.exe" ;;
+            macOS) app="$(ls -d dist/mac*/Himo.app | head -1)/Contents/MacOS/Himo" ;;
+            Linux) app="dist/linux-unpacked/himo" ;;
+          esac
+          export HIMO_STEAM_ROOT="$RUNNER_TEMP/steam" HIMO_DATA="$RUNNER_TEMP/data-packaged" HIMO_SCREENSHOTS="$RUNNER_TEMP/shots-packaged"
+          if [ "$RUNNER_OS" = "Linux" ]; then xvfb-run -a "$app" --no-sandbox; else "$app"; fi || { cat "$HIMO_DATA/error.log" 2>/dev/null; exit 1; }
+          ls "$HIMO_SCREENSHOTS"
       - uses: actions/upload-artifact@v4
         with:
           name: Himo-${{ runner.os }}

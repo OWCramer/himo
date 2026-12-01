@@ -197,3 +197,11 @@ describe('errors', async () => {
     expect(friendlyError(new Error('Plain message'))).toBe('Plain message')
   })
 })
+
+describe('keys from the window', () => {
+  it('refuses a mod key that points outside the mods folder', () => {
+    const { folder } = game()
+    for (const bad of ['../..', '..', 'a/b', '', 'x'.repeat(40), 'C:\\Windows']) expect(() => folder.modDir(bad)).toThrow(/isn’t a mod/)
+    expect(folder.modDir('a1b2c3d4')).toContain('a1b2c3d4')
+  })
+})

@@ -1,24 +1,40 @@
 # Himo's Supabase project (accounts and sync). See docs/accounts.md.
+# `supabase config push` applies what's declared here; anything not declared (the GitHub and
+# Google sign-in apps) is left as set in the dashboard.
 project_id = "himo"
+
+[api]
+# Only the sync tables; no GraphQL endpoint.
+schemas = ["public"]
+max_rows = 1000
+
+[db.ssl_enforcement]
+enabled = true
 
 [auth]
 site_url = "himo://auth/callback"
+# Sign-in can only ever return to the app.
 additional_redirect_urls = ["himo://auth/callback"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+refresh_token_reuse_interval = 10
+enable_anonymous_sign_ins = false
+enable_manual_linking = false
+# No passwords are used; these only matter if email sign-in is ever turned on.
+minimum_password_length = 12
+password_requirements = "lower_upper_letters_digits_symbols"
 
-# No email sign-up: Steam users are addressed as <steamid>@steam.himo.invalid, and nobody else may
-# claim one of those addresses first. Sign-in is Steam, GitHub or Google only.
+[auth.rate_limit]
+sign_in_sign_ups = 30
+token_verifications = 30
+
+# Sign-in is Steam, GitHub or Google. Steam users get <steamid>@steam.himo.invalid addresses,
+# made only by the steam-auth function (which also pins each to its Steam ID).
 [auth.email]
-enable_signup = false
-
-[auth.external.github]
-enabled = true
-client_id = "env(SUPABASE_AUTH_GITHUB_CLIENT_ID)"
-secret = "env(SUPABASE_AUTH_GITHUB_SECRET)"
-
-[auth.external.google]
-enabled = true
-client_id = "env(SUPABASE_AUTH_GOOGLE_CLIENT_ID)"
-secret = "env(SUPABASE_AUTH_GOOGLE_SECRET)"
+enabled = false
+enable_confirmations = true
+secure_password_change = true
+double_confirm_changes = true
 
 [functions.steam-auth]
 # Browsers arrive from Steam without a Supabase JWT.

@@ -292,8 +292,15 @@ const api: HimoApi = {
   installUpdate: async () => updates.installNow(),
 }
 
+/** Only Himo's own page may call in (not a page a link or a description managed to load). */
+function fromHimo(event: Electron.IpcMainInvokeEvent): boolean {
+  const url = event.senderFrame?.url ?? ''
+  return event.sender === window?.webContents && (process.env.ELECTRON_RENDERER_URL ? url.startsWith(process.env.ELECTRON_RENDERER_URL) : url.startsWith('file://'))
+}
+
 for (const method of API_METHODS) {
-  ipcMain.handle(method, async (_event, ...args: unknown[]) => {
+  ipcMain.handle(method, async (event, ...args: unknown[]) => {
+    if (!fromHimo(event)) throw new Error('Not allowed.')
     try {
       return await (api[method] as (...a: unknown[]) => Promise<unknown>)(...args)
     } catch (e) {
@@ -306,7 +313,9 @@ for (const method of API_METHODS) {
 
 void app.whenReady().then(async () => {
   useCipher({
-    available: () => safeStorage.isEncryptionAvailable(),
+    // On Linux without a keyring, Electron falls back to a fixed password ("basic_text"): that
+    // isn't storage keys belong in, so it counts as no keychain.
+    available: () => safeStorage.isEncryptionAvailable() && !(process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text'),
     encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
     decrypt: (data) => safeStorage.decryptString(Buffer.from(data, 'base64')),
   })

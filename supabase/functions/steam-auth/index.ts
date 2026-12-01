@@ -47,21 +47,37 @@ async function signIn(query: URLSearchParams): Promise<string> {
   if (query.get('openid.op_endpoint') !== STEAM) throw new Error('That answer didn’t come from Steam.')
   const claimed = /^https:\/\/steamcommunity\.com\/openid\/id\/(\d{17})$/.exec(query.get('openid.claimed_id') ?? '')
   if (!claimed) throw new Error('Steam didn’t say who signed in.')
+  // Steam must have signed every field this relies on.
+  const signed = (query.get('openid.signed') ?? '').split(',')
+  for (const field of ['op_endpoint', 'claimed_id', 'identity', 'return_to', 'response_nonce', 'assoc_handle']) {
+    if (!signed.includes(field)) throw new Error('Steam’s answer wasn’t fully signed.')
+  }
+  // A fresh answer only: the nonce starts with the time Steam made it.
+  const nonce = query.get('openid.response_nonce') ?? ''
+  const madeAt = Date.parse(nonce.slice(0, 20))
+  if (!madeAt || Math.abs(Date.now() - madeAt) > 5 * 60_000) throw new Error('That Steam sign-in expired. Try again.')
   const check = new URLSearchParams()
   for (const [k, v] of query) if (k.startsWith('openid.')) check.set(k, v)
   check.set('openid.mode', 'check_authentication')
   const verdict = await (await fetch(STEAM, { method: 'POST', body: check, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).text()
   if (!/is_valid\s*:\s*true/.test(verdict)) throw new Error('Steam couldn’t confirm the sign-in.')
+  // Each answer works once (the callback URL can't be replayed).
+  const used = await admin.from('steam_nonces').insert({ nonce })
+  if (used.error) throw new Error('That Steam sign-in was already used. Try again.')
+  await admin.from('steam_nonces').delete().lt('used_at', new Date(Date.now() - 86_400_000).toISOString())
 
   const steamId = claimed[1]!
   const profile = await steamProfile(steamId)
   // Supabase users need an email; this address is never mailed (sign-in links are made here).
   const email = `${steamId}@steam.himo.invalid`
   const metadata = { provider: 'steam', steam_id: steamId, ...profile }
-  const created = await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: metadata })
+  // The Steam ID also goes in app_metadata, which only the server can write: an account is only
+  // ever signed into for the Steam user it was made for, even if someone registered the address.
+  const created = await admin.auth.admin.createUser({ email, email_confirm: true, user_metadata: metadata, app_metadata: { steam_id: steamId } })
   if (created.error && !/already/i.test(created.error.message)) throw created.error
   const link = await admin.auth.admin.generateLink({ type: 'magiclink', email })
   if (link.error || !link.data.properties?.hashed_token) throw link.error ?? new Error('Couldn’t make a sign-in link.')
+  if (link.data.user?.app_metadata?.steam_id !== steamId) throw new Error('That Steam account can’t sign in here.')
   // A returning user: keep their Steam name and picture current.
   if (created.error && profile.name && link.data.user) await admin.auth.admin.updateUserById(link.data.user.id, { user_metadata: metadata })
   return `${APP_CALLBACK}?token_hash=${encodeURIComponent(link.data.properties.hashed_token)}&type=magiclink`
