@@ -323,18 +323,16 @@ export function installFiles(gameId: string, files: string[]): string {
   return r.job.id
 }
 
-/** An nxm:// link from Nexus's "Mod Manager Download" button: resumes the job waiting for it,
- *  or starts one (the user began on the website). */
-export function handleNxm(link: { domain: string; modId: string; fileId: string; key?: string; expires?: string }, gameFor: (domain: string) => string | undefined): string | null {
+/** An nxm:// link from Nexus's "Mod Manager Download" button: resumes the install waiting for it.
+ *  (A link Himo didn't ask for is confirmed by the user first; see index.ts.) */
+export function handleNxm(link: { domain: string; modId: string; fileId: string; key?: string; expires?: string }): string | null {
   const extra: Record<string, string> = {}
   if (link.key) extra.key = link.key
   if (link.expires) extra.expires = link.expires
   const waitKey = `nexus:${link.domain}:${link.modId}:${link.fileId}`
   const w = waiting.get(waitKey)
   if (w) { waiting.delete(waitKey); w.resume(extra); return w.id }
-  const gameId = gameFor(link.domain)
-  if (!gameId) return null
-  return installMod(gameId, 'nexus', link.modId, link.fileId, extra)
+  return null
 }
 
 export function cleanWork(root: string): void {

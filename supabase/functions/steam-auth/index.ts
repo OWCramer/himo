@@ -2,8 +2,8 @@
 //
 //   /steam-auth/start      sends the browser to Steam's sign-in page
 //   /steam-auth/callback   checks Steam's answer with Steam itself, makes (or finds) the user
-//                          for that Steam ID, and hands the app a one-time sign-in token on
-//                          himo://auth/callback?token_hash=…, which it exchanges for a session.
+//                          for that Steam ID, and redirects to himo://auth/callback?token_hash=…
+//                          with a one-time sign-in token, which the app exchanges for a session.
 //
 // Needs the project's SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (set for every function). The
 // user's Steam name and avatar come from their public profile; no Steam key is needed. Deploy with
@@ -99,14 +99,13 @@ async function steamProfile(steamId: string): Promise<{ name?: string; avatar_ur
   }
 }
 
-/** Browsers ask before opening an app from a redirect, so this page offers a button too. */
+/**
+ * Back to the app. A redirect, not a page: Supabase serves function HTML as plain text in a
+ * sandbox, so a page couldn't send the browser on. The browser asks before opening Himo.
+ */
 function page(target: string): Response {
-  const safe = target.replace(/&/g, '&amp;').replace(/"/g, '&quot;')
-  const html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>Himo</title>
-<style>body{font:16px system-ui,sans-serif;background:#141117;color:#f2eef5;display:grid;place-items:center;height:100vh;margin:0}
-main{text-align:center}a{display:inline-block;margin-top:16px;padding:10px 18px;border-radius:10px;background:#e55a70;color:#fff;text-decoration:none;font-weight:600}</style>
-<main><p>Returning to Himo…</p><a href="${safe}">Open Himo</a></main>
-<script>location.href=${JSON.stringify(target)}</script>`
-  return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' } })
+  return new Response(null, {
+    status: 302,
+    headers: { Location: target, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' },
+  })
 }

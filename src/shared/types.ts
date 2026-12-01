@@ -309,6 +309,8 @@ export interface HimoApi {
   /** Installs a mod, after the requirements given (the ones the user kept ticked). */
   install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[]): Promise<string>
   installLoader(gameId: string, loader: Loader): Promise<string>
+  /** Answers a confirm-install event. */
+  confirmInstall(token: string, install: boolean): Promise<void>
   /** A mod site's link, as a mod Himo can open itself (null: open it in the browser). */
   resolveModLink(url: string, preferGameId?: string): Promise<ModTarget | null>
   installFromFile(gameId: string): Promise<string | null>
@@ -354,7 +356,7 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
   'restore', 'version', 'forkMod', 'moveMod', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
@@ -378,5 +380,7 @@ export interface HimoEvents {
   account: AccountState
   toast: { kind: 'info' | 'error' | 'success'; message: string }
   update: UpdateState
+  /** A Nexus download Himo didn't ask for (a site's Mod Manager Download button): asked about first. */
+  'confirm-install': { token: string; gameId: string; gameName: string; modId: string; fileId: string }
   navigate: string
 }

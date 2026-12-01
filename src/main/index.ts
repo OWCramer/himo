@@ -2,9 +2,10 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+import { randomUUID } from 'node:crypto'
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { findArt, imageType, steamGridDbKey, type ArtKind } from './art'
@@ -36,6 +37,8 @@ protocol.registerSchemesAsPrivileged([{ scheme: 'himo-art', privileges: { standa
 
 let window: BrowserWindow | null = null
 const pendingLinks: string[] = []
+/** nxm:// downloads waiting for the user's yes. */
+const pendingInstalls = new Map<string, { gameId: string; link: NonNullable<ReturnType<typeof parseNxm>> }>()
 
 function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): void {
   window?.webContents.send(`event:${event}`, payload)
@@ -63,9 +66,14 @@ async function handleLink(url: string): Promise<void> {
   if (url.startsWith('nxm:')) {
     const link = parseNxm(url)
     if (!link) return send('toast', { kind: 'error', message: 'Couldn’t read that Nexus link.' })
-    const started = handleNxm(link, (domain) => gamesApi.games().find((g) => g.links.nexus === domain)?.id)
-    if (!started) send('toast', { kind: 'error', message: `No installed game matches Nexus’s “${link.domain}”.` })
-    else send('navigate', '/downloads')
+    if (handleNxm(link)) { send('navigate', '/downloads'); return }
+    // Not one Himo asked for: any page can send an nxm:// link, so the user says yes first.
+    const game = gamesApi.games().find((g) => g.links.nexus === link.domain)
+    if (!game) return send('toast', { kind: 'error', message: `No installed game matches Nexus’s “${link.domain}”.` })
+    const token = randomUUID()
+    pendingInstalls.set(token, { gameId: game.id, link })
+    setTimeout(() => pendingInstalls.delete(token), 10 * 60_000).unref()
+    send('confirm-install', { token, gameId: game.id, gameName: game.name, modId: link.modId, fileId: link.fileId })
   } else if (url.startsWith('himo://auth/')) {
     await account.handleAuthCallback(url)
     send('navigate', '/account')
@@ -214,6 +222,16 @@ const api: HimoApi = {
   },
   install: async (id, source, modId, fileId, requirements) => (requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements) : installMod(id, source, modId, fileId)),
   installLoader: async (id, loader) => trackedLoader(id, loader).id,
+  confirmInstall: async (token, install) => {
+    const pending = pendingInstalls.get(token)
+    pendingInstalls.delete(token)
+    if (!pending || !install) return
+    const extra: Record<string, string> = {}
+    if (pending.link.key) extra.key = pending.link.key
+    if (pending.link.expires) extra.expires = pending.link.expires
+    installMod(pending.gameId, 'nexus', pending.link.modId, pending.link.fileId, extra)
+    send('navigate', '/downloads')
+  },
   resolveModLink: (url, prefer) => resolveModLink(url, gamesApi.games(), prefer),
   installFromFile: async (id) => {
     const result = await dialog.showOpenDialog(window!, {
@@ -322,6 +340,9 @@ void app.whenReady().then(async () => {
   setNexusAppVersion(app.getVersion())
   nativeTheme.themeSource = settings().theme
   protocol.handle('himo-art', artHandler)
+  // No page in Himo needs the camera, microphone, location, notifications or the like.
+  session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
+  session.defaultSession.setPermissionCheckHandler(() => false)
   registerProtocols()
   onJobs((list) => send('jobs', list), openUrl)
   gamesApi.onGamesChanged((event, id) => {
@@ -341,6 +362,12 @@ void app.whenReady().then(async () => {
   }
   lookForUpdates()
   setInterval(lookForUpdates, 6 * 3_600_000).unref()
+})
+
+// Whatever loads in Himo: no webviews, and no new windows.
+app.on('web-contents-created', (_e, contents) => {
+  contents.on('will-attach-webview', (event) => event.preventDefault())
+  contents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' } })
 })
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })

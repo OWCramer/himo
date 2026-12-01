@@ -14,11 +14,14 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Read-only unless a job says otherwise; only the jobs that upload and publish releases write.
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   build:
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -105,6 +108,8 @@ jobs:
   # Makes the draft public once every platform's files are in it.
   publish:
     needs: build
+    permissions:
+      contents: write
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
@@ -123,6 +128,8 @@ jobs:
   # Dev builds pile up: keep the newest five pre-releases.
   prune:
     needs: publish
+    permissions:
+      contents: write
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:

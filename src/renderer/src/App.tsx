@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { NavLink, Route, Routes, useNavigate } from 'react-router'
+import { useQuery } from '@tanstack/react-query'
 import { CircleUserRound, Download, Library, Settings as SettingsIcon, Sparkles, X } from 'lucide-react'
 import type { HimoEvents, UpdateState } from '@shared/types'
 import { himo, useAccount, useGames, useHimoEvent, useJobs, useLiveUpdates } from './lib/api'
 import { GameArt } from './components/GameArt'
-import { Button, cx, IconButton, Ribbon } from './components/ui'
+import { Button, cx, Dialog, IconButton, Ribbon } from './components/ui'
 import { LibraryPage } from './pages/Library'
 import { GamePage } from './pages/Game'
 import { DownloadsPage } from './pages/Downloads'
@@ -36,6 +37,7 @@ export function App() {
         </div>
       </main>
       <ModDrawer />
+      <ConfirmInstall />
       <Toasts />
     </div>
   )
@@ -133,5 +135,30 @@ function Toasts() {
         </div>
       ))}
     </div>
+  )
+}
+
+/** A Nexus "Mod Manager Download" Himo didn't start: shown before anything downloads. */
+function ConfirmInstall() {
+  const [ask, setAsk] = useState<HimoEvents['confirm-install'] | null>(null)
+  useHimoEvent('confirm-install', setAsk)
+  const mod = useQuery({
+    queryKey: ['mod', ask?.gameId, 'nexus', ask?.modId],
+    enabled: !!ask,
+    queryFn: () => himo.modDetail(ask!.gameId, 'nexus', ask!.modId),
+  })
+  const answer = (install: boolean): void => {
+    if (ask) void himo.confirmInstall(ask.token, install)
+    setAsk(null)
+  }
+  const file = mod.data?.files.find((f) => f.id === ask?.fileId)
+  return (
+    <Dialog open={!!ask} onClose={() => answer(false)} title="Install from Nexus Mods?" footer={<><Button onClick={() => answer(false)}>Cancel</Button><Button variant="primary" onClick={() => answer(true)}>Install</Button></>}>
+      <p className="text-sm">
+        <b>{mod.data?.name ?? `Mod ${ask?.modId}`}</b>{file ? ` (${file.name})` : ''} for <b>{ask?.gameName}</b>
+        {mod.data?.author ? <span className="text-muted"> · by {mod.data.author}</span> : null}
+      </p>
+      <p className="mt-2 text-xs text-muted">A download link from your browser. Only install it if you clicked it.</p>
+    </Dialog>
   )
 }

@@ -72,15 +72,24 @@ export function accountState(): AccountState {
   return { ...state }
 }
 
+/** When the user last started signing in: a callback is only taken soon after. */
+let signingInSince = 0
+const SIGN_IN_WINDOW = 15 * 60_000
+
 /** Sign-in is Steam's, through the steam-auth function (Steam only speaks OpenID 2.0). */
 export async function signIn(_provider: SignInProvider): Promise<void> {
   if (!client || !URL_) throw new Error('Accounts aren’t available in this build.')
+  signingInSince = Date.now()
   openUrl(`${URL_}/functions/v1/steam-auth/start`)
 }
 
 /** himo://auth/callback?token_hash=…, from the steam-auth function: a one-time token for a session. */
 export async function handleAuthCallback(url: string): Promise<void> {
   if (!client) return
+  // Only a sign-in started here: otherwise any page could send a himo:// link that signs the user
+  // into someone else's account, whose mod lists Himo would then sync and restore.
+  if (!signingInSince || Date.now() - signingInSince > SIGN_IN_WINDOW) return
+  signingInSince = 0
   const params = new URL(url).searchParams
   const fail = params.get('error_description') ?? params.get('error')
   try {
