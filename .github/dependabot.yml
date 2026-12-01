@@ -1,0 +1,18 @@
+# Weekly dependency updates (one grouped pull request), so fixes in tools like electron-builder
+# arrive without anyone watching for them; CI builds and tests each one. Security fixes come as
+# soon as they're published, separately.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      dependencies:
+        patterns: ['*']
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
