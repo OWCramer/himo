@@ -46,15 +46,16 @@ export function AccountPage() {
             <Button icon={<CloudUpload className="size-4" />} busy={account.syncing} onClick={async () => client.setQueryData(['account'], await himo.syncNow())}>Sync Now</Button>
             <Button variant="ghost" icon={<LogOut className="size-4" />} onClick={async () => client.setQueryData(['account'], await himo.signOut())}>Sign Out</Button>
           </Card>
-          <Restore />
+          <Restore lastSync={account.lastSync} />
         </div>
       )}
     </div>
   )
 }
 
-function Restore() {
-  const plan = useQuery({ queryKey: ['restore-plan'], queryFn: () => himo.restorePlan() })
+function Restore({ lastSync }: { lastSync?: string }) {
+  // Asked again after each sync, so it shows what the account has now.
+  const plan = useQuery({ queryKey: ['restore-plan', lastSync], queryFn: () => himo.restorePlan() })
   const [picked, setPicked] = useState<number[] | null>(null)
   const [busy, setBusy] = useState(false)
   const restorable = (plan.data ?? []).filter((p) => p.installed && p.toInstall.length > 0)
