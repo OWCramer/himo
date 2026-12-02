@@ -46,17 +46,22 @@ function update(job: Job, patch: Partial<Job>, force = true): void {
   publish(jobs())
 }
 
+/** Stops a job; a finished one is just taken off the list. Either way it goes from the list. */
 export function cancel(id: string): void {
   const r = running.get(id)
   if (!r) return
-  r.abort.abort()
-  for (const [key, w] of waiting) if (w.id === id) waiting.delete(key)
-  update(r.job, { status: 'cancelled' })
+  if (!['done', 'failed', 'cancelled'].includes(r.job.status)) {
+    r.abort.abort()
+    for (const [key, w] of waiting) if (w.id === id) waiting.delete(key)
+  }
+  running.delete(id)
+  publish(jobs())
 }
 
 /** Finished jobs stay listed for a while so the user sees what happened. */
 function finish(r: Running, patch: Partial<Job>): void {
-  update(r.job, patch)
+  if (!running.has(r.job.id)) return // dismissed already
+  update(r.job, { message: undefined, ...patch })
   setTimeout(() => { running.delete(r.job.id); publish(jobs()) }, patch.status === 'done' ? 8000 : 60_000)
 }
 
@@ -73,6 +78,8 @@ export function trackedInstall(gameId: string, source: RemoteSource, modId: stri
   if (same) return { id: same.job.id, done: same.done! }
   const r = start(gameId, `Installing ${modId}`)
   r.what = what
+  // Its name, once the site says (the job starts before Himo knows it).
+  void SOURCES[source].detail(toGame(gameId), modId).then((d) => { if (d.name && r.job.title === `Installing ${modId}`) update(r.job, { title: d.name }) }).catch(() => {})
   const done = (async () => {
     try {
       await installInner(r, gameId, source, modId, fileId, extra, dependency)

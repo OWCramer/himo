@@ -46,7 +46,7 @@ export function DownloadsPage() {
                     {job.error && <div className="selectable mt-1.5 text-sm text-danger">{job.error}</div>}
                     {!finished && job.status !== 'waiting' && <Progress className="mt-2.5" value={job.status === 'downloading' || job.status === 'extracting' ? fraction : undefined} />}
                   </div>
-                  {!finished && <IconButton label="Cancel" onClick={() => void himo.cancelJob(job.id)}><X className="size-4" /></IconButton>}
+                  <IconButton label={finished ? 'Dismiss' : 'Cancel'} onClick={() => void himo.cancelJob(job.id)}><X className="size-4" /></IconButton>
                 </div>
               </Card>
             )
