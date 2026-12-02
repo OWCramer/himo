@@ -96,21 +96,25 @@ export async function previewAsset(gameId: string, key: string, archive: string,
     // The asset by the name the tool knows it by (its paths can start differently from repak's).
     // The pak on its own first; if that finds nothing, the folder it's in (the mod's own files).
     let read = ['--pak', file, ...settingsArgs]
-    let { names: known, said } = await assetNames(file, read)
-    if (!known.length) {
+    const first = await assetNames(file, read)
+    let known = first.names
+    let said = first.said
+    // A pak CUE4Parse can't open (some tools that make paks leave out the index it looks things up
+    // in, "No path hash index", though the game and repak don't need it): the folder won't open
+    // either, so straight to unpacking.
+    if (!known.length && !first.unopenable) {
       const inFolder = ['-i', dirname(file), ...settingsArgs]
       const again = await assetNames(file, inFolder)
       if (again.names.length) { read = inFolder; known = again.names } else said = again.said || said
     }
     if (!known.length) {
-      // CUE4Parse couldn't open the pak itself (it says "0 matches" and no more), but repak, which
-      // listed it, can: unpacked, its files are loose assets CUE4Parse reads without the pak.
+      // repak, which listed the pak, unpacks it; CUE4Parse reads the files loose, without the pak.
       const loose = await unpacked(file)
-      if (loose) {
-        const fromLoose = ['-i', loose, ...settingsArgs]
+      if ('dir' in loose) {
+        const fromLoose = ['-i', loose.dir, ...settingsArgs]
         const third = await assetNames(file, fromLoose)
         if (third.names.length) { read = fromLoose; known = third.names } else said = third.said || said
-      }
+      } else said = `${said} Unpacking it with repak didn’t work either: ${loose.error}`.trim()
     }
     const key = matchAsset(asset, known)
     if (!key) {
@@ -120,7 +124,7 @@ export async function previewAsset(gameId: string, key: string, archive: string,
         files: [],
         error: known.length ? `CUE4Parse didn’t find ${asset.split('/').pop()} in this pak.`
           : ioStore ? 'This mod keeps its assets in its .utoc (Unreal 5’s IoStore), which can only be read with the game’s own files, so Himo can’t show them.'
-          : `CUE4Parse found no assets it can read in this pak.${said ? ` It said: ${said}` : ''} Try another Unreal version${mappings ? '' : ', or a mappings file'} under Options.`,
+          : `CUE4Parse found no assets it can read in this pak.${said ? ` It said: ${said}` : ''}${/repak/.test(said) ? '' : ` Try another Unreal version${mappings ? '' : ', or a mappings file'} under Options.`}`,
       }
     }
     const log = await runDevTool('cue4parse', [...read, '-p', key, '-o', out, '--mesh-format', 'Gltf2', '--texture-format', 'Png', '-y'], dirname(file), 3 * 60_000)
@@ -138,37 +142,55 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   }
 }
 
-/** The pak's files, unpacked by repak into the preview cache (kept while the pak is the same). */
-async function unpacked(file: string): Promise<string | null> {
+/**
+ * The pak's files, unpacked by repak into the preview cache (kept while the pak is the same).
+ * Read from the project's folder (Pal/, holding Content/…) when the pak has one, so the names
+ * CUE4Parse gives them are the game's own (Pal/Content/…).
+ */
+async function unpacked(file: string): Promise<{ dir: string } | { error: string }> {
   const st = statSync(file)
   const dir = join(exportsDir(), `unpacked-${createHash('sha256').update([file, st.size, st.mtimeMs].join('|')).digest('hex').slice(0, 24)}`)
+  const into = join(dir, 'Pak')
   const done = join(dir, '.himo-done')
-  if (existsSync(done)) return join(dir, 'Pak')
+  const root = (): string => {
+    const top = readdirSync(into, { withFileTypes: true })
+    return top.length === 1 && top[0]!.isDirectory() ? join(into, top[0]!.name) : into
+  }
+  if (existsSync(done)) return { dir: root() }
   rmSync(dir, { recursive: true, force: true })
   try {
-    await runDevTool('repak', ['unpack', '--output', join(dir, 'Pak'), file], dirname(file), 2 * 60_000)
-  } catch {
-    // repak missing or failing: the message about the pak itself says enough.
+    await runDevTool('repak', ['unpack', '--output', into, file], dirname(file), 5 * 60_000)
+  } catch (e) {
     rmSync(dir, { recursive: true, force: true })
-    return null
+    if (e instanceof MissingTool) throw e
+    const message = (e as Error).message
+    console.warn('repak unpack failed', file, message)
+    return { error: message.split(/\r?\n/).filter(Boolean).slice(-2).join(' ').slice(0, 200) || 'it stopped without saying why.' }
   }
   writeFileSync(done, '')
-  return join(dir, 'Pak')
+  return { dir: root() }
 }
 
 const names = new Map<string, string[]>()
 /** The assets in a pak as CUE4Parse names them (its list mode), kept per pak and settings. */
-async function assetNames(file: string, read: string[]): Promise<{ names: string[]; said: string }> {
+async function assetNames(file: string, read: string[]): Promise<{ names: string[]; said: string; unopenable?: boolean }> {
   const st = statSync(file)
   const id = [file, st.size, st.mtimeMs, ...read].join('|')
   const have = names.get(id)
   if (have) return { names: have, said: '' }
-  const { stdout, stderr } = await runDevToolOutput('cue4parse', [...read, '-l'], dirname(file), 2 * 60_000)
-  const list = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(warning|error|loading|total|output|added|no matches)\b/i.test(l))
+  // -v: why a pak didn't open is only said in its detailed log (and it still exits as if fine).
+  const { stdout, stderr } = await runDevToolOutput('cue4parse', [...read, '-l', '-v'], dirname(file), 3 * 60_000)
+  const lines = `${stderr}\n${stdout}`.split(/\r?\n/).map((l) => l.trim()).filter(Boolean)
+  // Its list is one asset path a line; the detailed log's lines start "[time level]".
+  const list = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[^[\s][^\s]*\/[^\s]+\.[a-z0-9]+$/i.test(l))
   if (list.length) names.set(id, list)
-  // What it complained about, without its routine lines, for the message.
-  const said = `${stderr}\n${stdout}`.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/culture|^loading|^output format|^total assets: \d+$|^no matches/i.test(l)).slice(-3).join(' ').slice(0, 300)
-  return { names: list, said }
+  const failed = lines.filter((l) => /no path hash index|exception while loading pak|ParserException/i.test(l))
+  const unopenable = failed.length > 0
+  // What it complained about, for the message: why a pak didn't open, else its last real lines.
+  const said = unopenable
+    ? `${failed[0]!.replace(/^\[[^\]]*\]\s*/, '').slice(0, 200)}`
+    : lines.filter((l) => !/^\[/.test(l) && !/culture|^loading|^output format|^total assets: \d+$|^no matches|^added wildcard/i.test(l)).slice(-3).join(' ').slice(0, 300)
+  return { names: list, said, unopenable }
 }
 
 /** A mappings file in the game's folder: UE4SS writes Mappings.usmap there when asked to
