@@ -175,7 +175,7 @@ describe.skipIf(!live)('live mod updates', () => {
     await games.setEnabled('1966720', old.key, false)
     // A GitHub link whose recorded version is behind.
     expect(await jobs.trackedLink('1966720', 'https://github.com/BepInEx/BepInEx').done).toBe(true)
-    const state = join(steam, 'steamapps', 'himo', '1966720', 'state.json')
+    const state = join(steam, 'Himo', '1966720', 'state.json')
     const s = JSON.parse(readFileSync(state, 'utf8'))
     for (const m of s.mods) if (m.source === 'link') m.version = '5.4.20'
     writeFileSync(state, JSON.stringify(s))

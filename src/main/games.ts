@@ -10,6 +10,7 @@ import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { variantsToPick } from './mods/variants'
+import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
@@ -44,8 +45,8 @@ export async function scan(): Promise<Game[]> {
     windowsBuild: s.windowsBuild,
     bottle: s.bottle,
     steamRoot: s.steamRoot,
-    // Beside the Steam library, so on the game's drive (hardlinks need that).
-    stagingRoot: join(s.library, 'steamapps', 'himo', String(s.appId)),
+    // On the game's drive (hardlinks need that), outside Steam's folders; see mods/location.ts.
+    stagingRoot: stagingRoot({ library: s.library, steamRoot: s.steamRoot, appId: s.appId, id: gameId(s) }),
     launch: `steam://rungameid/${s.appId}`,
   }))
   // A made-up Steam library (the smoke test) stands alone: no real launchers' games.

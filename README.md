@@ -67,7 +67,7 @@ src/renderer/    React + Tailwind UI
 supabase/        Database (row-level security) and the Steam sign-in edge function
 ```
 
-Each game’s Himo folder sits in its Steam library: `steamapps/himo/<appid>/` holds `state.json`, `mods/<key>/`, `backup/` and `downloads/`.
+Each game’s Himo folder is on the game’s drive, outside Steam’s folders: `<drive>:\Himo\<appid>\` on Windows, `<library>/Himo/<appid>/` on Linux and macOS (Himo’s data folder for Steam’s own library). It holds `state.json`, `mods/<key>/`, `backup/` and `downloads/`. Himo 0.1 kept it in `steamapps/himo/<appid>/` and moves it from there once.
 
 ## Licence
 

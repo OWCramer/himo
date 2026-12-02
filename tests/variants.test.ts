@@ -59,3 +59,36 @@ describe('mods that come in versions', () => {
     expect(folder.signature(folder.load())).not.toBe(before)
   })
 })
+
+describe('where a game’s Himo folder lives', () => {
+  it('moves it out of steamapps once, and keeps it there after', async () => {
+    const { mkdirSync, writeFileSync, readFileSync } = await import('node:fs')
+    const { stagingRoot } = await import('../src/main/mods/location')
+    const library = mkdtempSync(join(tmpdir(), 'himo-lib-'))
+    const old = join(library, 'steamapps', 'himo', '42')
+    mkdirSync(join(old, 'mods', 'k1'), { recursive: true })
+    writeFileSync(join(old, 'state.json'), '{"mods":[]}')
+    const game = { library, steamRoot: undefined, appId: 42, id: '42' }
+    const root = stagingRoot(game)
+    expect(root).toBe(join(library, 'Himo', '42'))
+    expect(readFileSync(join(root, 'state.json'), 'utf8')).toBe('{"mods":[]}')
+    expect(existsSync(join(root, 'mods', 'k1'))).toBe(true)
+    expect(existsSync(join(library, 'steamapps', 'himo'))).toBe(false)
+    expect(stagingRoot(game)).toBe(root)
+  })
+
+  it.skipIf(process.platform === 'win32')('uses Himo’s data folder for Steam’s own library (Linux, macOS)', async () => {
+    const { stagingRoot } = await import('../src/main/mods/location')
+    const saved = process.env.HIMO_STEAM_ROOT
+    delete process.env.HIMO_STEAM_ROOT
+    try {
+      paths.data = mkdtempSync(join(tmpdir(), 'himo-data-'))
+      const steam = mkdtempSync(join(tmpdir(), 'himo-steamroot-'))
+      expect(stagingRoot({ library: steam, steamRoot: steam, appId: 7, id: '7@Bottle One' })).toBe(join(paths.data, 'games', '7_Bottle_One'))
+      const other = mkdtempSync(join(tmpdir(), 'himo-lib2-'))
+      expect(stagingRoot({ library: other, steamRoot: steam, appId: 7, id: '7' })).toBe(join(other, 'Himo', '7'))
+    } finally {
+      if (saved !== undefined) process.env.HIMO_STEAM_ROOT = saved
+    }
+  })
+})

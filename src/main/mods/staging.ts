@@ -10,13 +10,13 @@ import { writeJson } from '../store'
 import { planLayout, type LayoutHints } from './layout'
 
 /**
- * A game's Himo folder, in the same Steam library (so on the same drive) as the game, which
- * hardlinks need:
+ * A game's Himo folder, on the same drive as the game, which hardlinks need (where exactly:
+ * mods/location.ts; e.g. D:\Himo\<appid> on Windows):
  *
- *     <library>/steamapps/himo/<appid>/state.json      the mods and the last deploy
- *     <library>/steamapps/himo/<appid>/mods/<key>/     each mod's files, laid out as in the game
- *     <library>/steamapps/himo/<appid>/backup/         game files a mod replaced
- *     <library>/steamapps/himo/<appid>/downloads/      partial downloads
+ *     <root>/state.json      the mods and the last deploy
+ *     <root>/mods/<key>/     each mod's files, laid out as in the game
+ *     <root>/backup/         game files a mod replaced
+ *     <root>/downloads/      partial downloads
  *
  * Every mod is a plain folder, so it can be opened, edited or forked as it is.
  */
@@ -55,9 +55,9 @@ export class GameFolder {
     readonly install: string,
   ) {}
 
-  /** A Steam game's folder: in its library, so on the game's drive. */
+  /** A Steam game's folder beside its library (as for a made-up library in tests). */
   static for(library: string, appId: number, install: string): GameFolder {
-    return new GameFolder(join(library, 'steamapps', 'himo', String(appId)), install)
+    return new GameFolder(join(library, 'Himo', String(appId)), install)
   }
 
   get stateFile(): string { return join(this.root, 'state.json') }
