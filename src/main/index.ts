@@ -172,7 +172,8 @@ function createWindow(): void {
   else void window.loadFile(join(__dirname, '../renderer/index.html'))
   window.webContents.once('did-finish-load', () => {
     for (const link of pendingLinks.splice(0)) void handleLink(link)
-    if (process.env.HIMO_SCREENSHOTS) void screenshots(process.env.HIMO_SCREENSHOTS)
+    // A step that throws ends the smoke test with an error rather than leaving it running.
+    if (process.env.HIMO_SCREENSHOTS) screenshots(process.env.HIMO_SCREENSHOTS).catch((e) => { log(e); app.exit(1) })
   })
   window.on('closed', () => { window = null })
   if (process.platform !== 'darwin') {
@@ -258,7 +259,7 @@ async function screenshots(dir: string): Promise<void> {
   }
   // AI Studio, with the stand-in agent (development builds only: it's a script in the repository).
   const fake = resolve(app.getAppPath(), 'scripts', 'fake-agent.mjs')
-  if (existsSync(fake) && list.some((g) => g.id === '489830')) await studioSmoke(dir, fake, wait)
+  if (!app.isPackaged && existsSync(fake) && list.some((g) => g.id === '489830')) await studioSmoke(dir, fake, wait)
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
   // over the page aren't part of the page's own picture.
   if (process.platform !== 'darwin' && modded) {

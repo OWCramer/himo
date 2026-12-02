@@ -4,6 +4,8 @@ copyright: Copyright © 2026 OWCramer
 directories:
   output: dist
   buildResources: resources
+# The app's files. A platform's own `files` replaces this list rather than adding to it, so
+# Windows and Linux repeat it with their 7-Zip filter: keep the three lists the same.
 files:
   - out/**
   - resources/icon.png
@@ -37,6 +39,10 @@ win:
   # Only this build's own 7-Zip (one less program to sign, and smaller). macOS keeps both of its
   # own: the universal build joins the x64 and arm64 apps.
   files:
+    - out/**
+    - resources/icon.png
+    - resources/icon-glyph.png
+    - '!**/*.{map,md,ts}'
     - '!node_modules/7zip-bin/{mac,linux}/**'
     - '!node_modules/7zip-bin/win/!(${arch})/**'
   # Windows and Linux icons are the ribbon alone; macOS's sit on a tile.
@@ -73,6 +79,10 @@ mac:
 
 linux:
   files:
+    - out/**
+    - resources/icon.png
+    - resources/icon-glyph.png
+    - '!**/*.{map,md,ts}'
     - '!node_modules/7zip-bin/{mac,win}/**'
     - '!node_modules/7zip-bin/linux/!(${arch})/**'
   icon: resources/icon-glyph.png
