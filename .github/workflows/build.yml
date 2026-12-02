@@ -67,6 +67,7 @@ jobs:
       - run: npm run build
 
       - name: Smoke test
+        timeout-minutes: 10
         shell: bash
         run: |
           node scripts/fake-steam.mjs "$RUNNER_TEMP/steam"
@@ -128,6 +129,7 @@ jobs:
           $bad | ForEach-Object { Write-Output "::error::Not signed: $($_.FullName)" }
           if ($bad) { exit 1 }
       - name: Smoke test the packaged app
+        timeout-minutes: 10
         # What users run: fuses on, signed (macOS ad hoc), loaded from app.asar.
         shell: bash
         run: |
