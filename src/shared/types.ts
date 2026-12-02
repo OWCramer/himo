@@ -180,6 +180,9 @@ export interface InstalledMod {
   off?: string[]
   /** The user said to use every variant the mod comes with (no "Pick one"). */
   allVariants?: boolean
+  /** Its page says to use only one of its files ("select one to install"); checked once. */
+  pickOne?: boolean
+  pickOneChecked?: boolean
   /** Installed as a dependency of another Thunderstore package. */
   dependency?: boolean
   /** What its site said it needs, when it was installed. */

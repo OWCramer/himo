@@ -9,7 +9,7 @@ import { engineOf, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, newKey, type GameState } from './mods/staging'
-import { variantsToPick } from './mods/variants'
+import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
@@ -369,6 +369,33 @@ export function addRequirement(id: string, key: string, requirement: Requirement
     notify('game-changed', id)
     return detail(id)
   })
+}
+
+/** Mods with several paks side by side whose names don't say they're versions of one thing:
+ *  asks each one's page, once, whether it says to use only one ("Select one to install"). */
+const askingPages = new Set<string>()
+export async function checkPickOne(id: string): Promise<void> {
+  if (askingPages.has(id)) return
+  askingPages.add(id)
+  try {
+    const folder = folderOf(id)
+    const pages = { nexus, gamebanana, thunderstore } as const
+    const candidates = folder.load().mods.filter((m) => !m.pickOneChecked && !m.loader && m.source in pages && couldBeVariants(folder.files(m.key)))
+    for (const m of candidates) {
+      let says: boolean
+      try {
+        const d = await pages[m.source as keyof typeof pages].detail(toGame(id), m.sourceId)
+        says = PICK_ONE.test(`${d.summary ?? ''} ${d.description.replace(/<[^>]+>|\[[^\]]*\]/g, ' ')}`)
+      } catch { continue } // offline: try again next time
+      await serial(id, () => {
+        const s = folder.load()
+        folder.save({ ...s, mods: s.mods.map((x) => (x.key === m.key ? { ...x, pickOne: says || undefined, pickOneChecked: true } : x)) })
+      })
+      if (says) notify('game-changed', id)
+    }
+  } finally {
+    askingPages.delete(id)
+  }
 }
 
 /** Turns some of a mod's files off (they stay in its folder) and the rest on; puts the game in step. */

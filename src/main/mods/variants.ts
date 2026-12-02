@@ -25,10 +25,30 @@ export function variantsToPick(mod: InstalledMod, files: string[]): VariantGroup
   // A loader's builds for different runtimes (MelonLoader's net35, net6…) are all needed.
   if (mod.allVariants || mod.loader) return []
   const off = new Set(mod.off ?? [])
-  return findVariants(files).filter((g) => g.options.filter((o) => o.files.some((f) => !off.has(f))).length > 1)
+  let groups = findVariants(files)
+  // Its page said to pick one, and the names don't say which go together: every pak is an option.
+  if (!groups.length && mod.pickOne) groups = paksAsOptions(files)
+  return groups.filter((g) => g.options.filter((o) => o.files.some((f) => !off.has(f))).length > 1)
 }
 
-function siblingPaks(files: string[]): VariantGroup[] {
+/** A mod page telling you to use only one of the files ("Select one to install"). */
+export const PICK_ONE = /\b(select|choose|pick|install|use|keep)\s+(only\s+)?(one|1)\b(?!\s+(more|of\s+my|mod\b))|\bonly\s+(use|install|choose|pick|keep)\s+(one|1)\b|\bone\s+of\s+(them|these|the\s+(versions|variants|options|colou?rs|files))\b|\bnot\s+(both|all\s+of\s+them)\b/i
+
+/** Mods worth asking their page about: several paks in one folder, or sibling folders. */
+export function couldBeVariants(files: string[]): boolean {
+  return paksAsOptions(files).length > 0
+}
+
+function paksAsOptions(files: string[]): VariantGroup[] {
+  const out: VariantGroup[] = []
+  for (const [dir, bundles] of bundlesByDir(files)) {
+    if (bundles.size < 2) continue
+    out.push({ folder: dir, options: [...bundles].map(([base, fs]) => ({ label: base.replace(/_P$/i, '').replace(/[_\-.]+/g, ' ').trim() || base, files: fs })) })
+  }
+  return out
+}
+
+function bundlesByDir(files: string[]): Map<string, Map<string, string[]>> {
   const byDir = new Map<string, Map<string, string[]>>()
   for (const f of files.filter((x) => BUNDLE.test(x))) {
     const dir = f.includes('/') ? f.slice(0, f.lastIndexOf('/')) : ''
@@ -37,12 +57,16 @@ function siblingPaks(files: string[]): VariantGroup[] {
     bundles.set(base, [...(bundles.get(base) ?? []), f])
     byDir.set(dir, bundles)
   }
+  return byDir
+}
+
+function siblingPaks(files: string[]): VariantGroup[] {
   const out: VariantGroup[] = []
-  for (const [dir, bundles] of byDir) {
-    // Paks that start with the same word may be versions of one thing; others are separate mods.
+  for (const [dir, bundles] of bundlesByDir(files)) {
+    // Paks that start the same way may be versions of one thing; others are separate mods.
     const byFirst = new Map<string, string[]>()
     for (const base of bundles.keys()) {
-      const first = base.split(SEP)[0]!.toLowerCase()
+      const first = base.slice(0, 4).toLowerCase()
       byFirst.set(first, [...(byFirst.get(first) ?? []), base])
     }
     for (const bases of byFirst.values()) {
@@ -66,8 +90,21 @@ export function differences(names: string[]): string[] | null {
   let suf = 0
   while (suf < shortest - pre && same(suf, (w) => w[w.length - 1 - suf])) suf++
   const parts = words.map((w) => w.slice(pre, w.length - suf).join(' '))
-  if (words[0]!.slice(0, pre).join('').length < 3 || parts.some((p) => !p) || new Set(parts.map((p) => p.toLowerCase())).size !== parts.length) return null
-  return parts
+  const ok = (ps: string[], shared: number): boolean => shared >= 3 && ps.every(Boolean) && new Set(ps.map((p) => p.toLowerCase())).size === ps.length
+  if (ok(parts, words[0]!.slice(0, pre).join('').length)) return parts
+  // Glued on, not a word of its own: Remielle1_P and Remielle2_P.
+  const lower = names.map((n) => n.toLowerCase())
+  let cp = 0
+  while (lower.every((n) => cp < n.length && n[cp] === lower[0]![cp])) cp++
+  let cs = 0
+  const shortest2 = Math.min(...lower.map((n) => n.length))
+  while (cs < shortest2 - cp && lower.every((n) => n[n.length - 1 - cs] === lower[0]![lower[0]!.length - 1 - cs])) cs++
+  // Whole words at the end (the shared "_P"), so a name isn't cut mid-word there.
+  while (cs > 0 && !SEP.test(names[0]![names[0]!.length - cs]!)) cs--
+  const glued = names.map((n) => n.slice(cp, n.length - cs).replace(/^[_\-. ]+|[_\-. ]+$/g, '').replace(/[_\-.]+/g, ' ').trim())
+  // Only short tags (numbers, a letter or two): longer differences are separate things.
+  if (ok(glued, cp) && glued.every((g) => /^[\da-z]{1,3}$/i.test(g))) return glued
+  return null
 }
 
 /** Folders for a runtime or platform: a program's builds, which it picks from itself. */

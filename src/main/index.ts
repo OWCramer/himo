@@ -425,7 +425,7 @@ function keyringAvailable(): boolean {
 
 const api: HimoApi = {
   listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
-  getGame: async (id) => gamesApi.detail(id),
+  getGame: async (id) => { void gamesApi.checkPickOne(id).catch(() => {}); return gamesApi.detail(id) },
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
   findSiteGames: async (id, source, query) => SOURCES[source].findGames!(gamesApi.toGame(id).name, query),
   browse: async (id, source, query) => SOURCES[source].browse(gamesApi.toGame(id), query),

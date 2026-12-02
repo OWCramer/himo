@@ -24,6 +24,19 @@ describe('mods that come in versions', () => {
     expect(differences(['Suit_Black_P', 'Suit_Blue_P'])).toEqual(['Black', 'Blue'])
   })
 
+  it('reads numbered versions, and the mod page saying to pick one', async () => {
+    const { variantsToPick, PICK_ONE } = await import('../src/main/mods/variants')
+    expect(findVariants(['~mods/Remielle1_P.pak', '~mods/Remielle2_P.pak'])).toEqual([{ folder: '~mods', options: [{ label: '1', files: ['~mods/Remielle1_P.pak'] }, { label: '2', files: ['~mods/Remielle2_P.pak'] }] }])
+    // Names with nothing to go on: only the page's word makes them a choice.
+    const files = ['~mods/白色_P.pak', '~mods/黑色_P.pak']
+    const mod = { key: 'k', source: 'nexus', sourceId: '6160', name: 'Remielle', enabled: true, priority: 1, installedAt: '', files: 2 } as const
+    expect(variantsToPick({ ...mod }, files)).toEqual([])
+    expect(variantsToPick({ ...mod, pickOne: true }, files).map((g) => g.options.map((o) => o.label))).toEqual([['白色', '黑色']])
+    expect(variantsToPick({ ...mod, pickOne: true, off: ['~mods/黑色_P.pak'] }, files)).toEqual([])
+    for (const yes of ['It includes white and black two versions. Select one to install', 'Only use one of the paks', 'choose one of the colours', 'Install 1 of them, not both']) expect(PICK_ONE.test(yes)).toBe(true)
+    for (const no of ['Install one more mod first', 'Requires UE4SS', 'Use one of my other mods for the hair']) expect(PICK_ONE.test(no)).toBe(false)
+  })
+
   it('finds sibling folders with the same files', () => {
     const files = ['~mods/White/Remielle_P.pak', '~mods/Black/Remielle_P.pak', '~mods/readme.txt']
     expect(findVariants(files)).toEqual([{ folder: '~mods', options: [{ label: 'White', files: ['~mods/White/Remielle_P.pak'] }, { label: 'Black', files: ['~mods/Black/Remielle_P.pak'] }] }])
