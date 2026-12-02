@@ -21,7 +21,7 @@ Next:
 
 ## Before a public launch
 
-- **Code signing.** macOS: a Developer ID Application certificate and notarization (no extra cost on the Apple Developer Program), which also lets the Mac build update itself. Windows: SignPath Foundation (free for open source) or Azure's signing service (about $10 a month). Certificates go in GitHub secrets, never in the repository.
+- **Code signing.** Windows: Azure Trusted Signing is wired into the build (docs/signing.md) and turns on once its Azure account is set up. macOS: a Developer ID Application certificate and notarization (no extra cost on the Apple Developer Program), which also lets the Mac build update itself; certificates go in GitHub secrets, never in the repository.
 
 - **Register Himo with Nexus Mods** and switch to its sign-in (SSO). Their API policy only tolerates personal API keys while an app is being tested; see [docs/nexus.md](docs/nexus.md). The SSO code is in place and turns on with the slug.
 

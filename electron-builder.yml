@@ -40,6 +40,9 @@ win:
     - target: nsis
       arch: [x64, arm64]
   artifactName: Himo-Setup-${version}-${arch}.${ext}
+  # When the build signs (Azure Trusted Signing, docs/signing.md): the .exe files (Himo, its
+  # installer, elevate.exe, 7-Zip) and Electron's DLLs, so Smart App Control lets every part run.
+  signExts: ['.dll']
 nsis:
   # Per user, no admin prompt, like Shiori Patches; electron-updater updates it in place.
   oneClick: true
