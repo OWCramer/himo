@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, Download, ExternalLink, Eye, FileArchive, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Package, Play, Plus, Search, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, Wrench, X } from 'lucide-react'
-import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary, StudioToolId, StudioToolStatus } from '@shared/types'
+import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, Download, ExternalLink, Eye, FileArchive, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Package, Play, Plus, Search, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
+import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary, StudioToolId } from '@shared/types'
 import { errorText, himo, useGame, useGames, useSettings } from '../lib/api'
 import { ago } from '../lib/format'
 import { descriptionHtml } from '../lib/markup'
 import { FileDialog, FileView, previewKind, studioUrl, type OpenFile } from '../components/studio/Preview'
+import { ToolRow, useStudioTools } from '../components/studio/Tools'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Segmented, Spinner } from '../components/ui'
 import { GameArt } from '../components/GameArt'
 import { toast } from '../App'
@@ -680,32 +681,6 @@ function SuggestionCard({ item: i, onAnswer }: { item: Extract<StudioItem, { kin
           {i.status === 'dismissed' && <span className="text-xs text-faint">Not now</span>}
         </div>
       </div>
-    </div>
-  )
-}
-
-export function useStudioTools() {
-  return useQuery({ queryKey: ['studio-tools'], queryFn: () => himo.studioTools(), staleTime: 30_000 })
-}
-
-/** Installs a tool the agent needs (from its own GitHub release), or says how. */
-export function ToolRow({ tool, compact }: { tool: StudioToolStatus; compact?: boolean }) {
-  const client = useQueryClient()
-  const [busy, setBusy] = useState(false)
-  async function install() {
-    setBusy(true)
-    try { client.setQueryData(['studio-tools'], await himo.studioInstallTool(tool.id)); toast('success', `${tool.name} is installed.`) } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
-  }
-  return (
-    <div className={cx('flex items-center gap-3', !compact && 'py-1')}>
-      <Wrench className="size-4 shrink-0 text-faint" />
-      <div className="min-w-0 flex-1">
-        <div className="text-sm font-medium">{tool.name} <button className="text-xs font-normal text-accent hover:underline" onClick={() => void himo.openUrl(tool.site)}>(its page)</button></div>
-        <div className="text-xs text-muted">{tool.what}{!tool.installed && !tool.canInstall ? ` ${tool.otherwise}` : ''}</div>
-      </div>
-      {tool.installed
-        ? <Badge tone="ok"><Check className="size-3" />Installed</Badge>
-        : tool.canInstall && <Button size="sm" busy={busy} icon={<Download className="size-3.5" />} onClick={() => void install()}>Install</Button>}
     </div>
   )
 }

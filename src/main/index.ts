@@ -25,6 +25,7 @@ import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
 import { devTools, installDevTool } from './studio/devtools'
+import { listArchive, modFilePath, modFiles } from './inspect'
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
@@ -50,6 +51,8 @@ protocol.registerSchemesAsPrivileged([
   { scheme: 'himo-art', privileges: { standard: true, secure: true, supportFetchAPI: true } },
   // AI Studio's previews: a mod's files (now, at a point in its history, or in its work folder).
   { scheme: 'himo-studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+  // An installed mod's files, to look at (Inspect): himo-mod://m/<game>/<mod>/<path>.
+  { scheme: 'himo-mod', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
 ])
 
 let window: BrowserWindow | null = null
@@ -158,6 +161,20 @@ async function studioFileHandler(request: Request): Promise<Response> {
   }
 }
 
+/** himo-mod://m/<game>/<mod>/<path>: an installed mod's file, read only. */
+async function modFileHandler(request: Request): Promise<Response> {
+  try {
+    const [gameId, key, ...rest] = new URL(request.url).pathname.slice(1).split('/').map(decodeURIComponent)
+    const path = rest.join('/')
+    const file = gameId && key ? modFilePath(gameId, key, path) : null
+    if (!file) return new Response(null, { status: 404 })
+    const res = await net.fetch(pathToFileURL(file).toString())
+    return new Response(res.body, { status: res.status, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': previewType(path), 'Cache-Control': 'no-store' } })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+}
+
 function previewType(path: string): string {
   const ext = path.toLowerCase().split('.').pop() ?? ''
   return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'text/plain', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg', flac: 'audio/flac', gltf: 'model/gltf+json', glb: 'model/gltf-binary' } as Record<string, string>)[ext] ?? 'application/octet-stream'
@@ -243,6 +260,8 @@ async function screenshots(dir: string): Promise<void> {
   // A game with a mod whose requirement is missing (the fake MiSide's plugin without BepInEx).
   const needs = list.find((g) => Object.keys(gamesApi.detail(g.id).unmet).length > 0)
   if (needs) pages.push(['needs', `/game/${encodeURIComponent(needs.id)}`])
+  // Look inside a mod: the fake Unreal game's .pak mod.
+  if (list.some((g) => g.id === '3000001')) pages.push(['inspect', '/game/3000001'])
   pages.push(['downloads', '/downloads'], ['settings', '/settings'])
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
@@ -250,6 +269,12 @@ async function screenshots(dir: string): Promise<void> {
     const image = await window!.webContents.capturePage()
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
+    if (name === 'inspect') {
+      await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-label="Look inside"]\')?.click()')
+      await wait(1500)
+      writeFileSync(join(dir, 'inspect.png'), (await window!.webContents.capturePage()).toPNG())
+      await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    }
     if (name === 'game') {
       // The profile menu, open.
       await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-haspopup="menu"]\')?.click()')
@@ -474,6 +499,8 @@ const api: HimoApi = {
   studioExport: (id) => exportStudioMod(id),
   studioTools: async () => devTools(),
   studioInstallTool: (id) => installDevTool(id),
+  modFiles: async (gameId, key) => modFiles(gameId, key),
+  listModArchive: (gameId, key, path) => listArchive(gameId, key, path),
   studioSend: (id, text, tags) => studio.send(id, text, tags),
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
@@ -574,6 +601,7 @@ void app.whenReady().then(async () => {
   nativeTheme.themeSource = settings().theme
   protocol.handle('himo-art', artHandler)
   protocol.handle('himo-studio', studioFileHandler)
+  protocol.handle('himo-mod', modFileHandler)
   // No page in Himo needs the camera, microphone, location, notifications or the like.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)

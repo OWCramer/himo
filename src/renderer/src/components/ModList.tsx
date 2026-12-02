@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GripVertical, Layers, Link2, Package, RefreshCw, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GripVertical, Layers, Link2, Package, RefreshCw, ScanSearch, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
 import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
 import { ago, plural } from '../lib/format'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
 import { toast } from '../App'
+import { InspectMod } from './InspectMod'
 import { ProfileBar } from './Profiles'
 
 export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
@@ -19,6 +20,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   const [removing, setRemoving] = useState<InstalledMod | null>(null)
   const [linking, setLinking] = useState(false)
   const [moving, setMoving] = useState<InstalledMod | null>(null)
+  const [inspecting, setInspecting] = useState<InstalledMod | null>(null)
   const navigate = useNavigate()
   const studioProjects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
 
@@ -167,6 +169,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
             </div>
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
+              <IconButton label="Look inside" onClick={() => setInspecting(m)}><ScanSearch className="size-4" /></IconButton>
               <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
               <IconButton label="Move" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>
               <IconButton label="Edit in AI Studio" onClick={() => editInStudio(m)}><Sparkles className="size-4" /></IconButton>
@@ -176,6 +179,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
         ))}
       </Card>
 
+      {inspecting && <InspectMod gameId={game.id} mod={inspecting} onClose={() => setInspecting(null)} />}
       {moving && <MoveDialog gameId={game.id} mod={moving} current={detail.locations[moving.key] ?? ''} onClose={() => setMoving(null)} onMoved={(d) => client.setQueryData(['game', game.id], d)} />}
 
       <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Uninstall ${removing?.name ?? ''}?`} footer={

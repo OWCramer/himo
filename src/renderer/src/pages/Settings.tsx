@@ -5,7 +5,7 @@ import type { NexusStatus, Settings, UpdateState } from '@shared/types'
 import { errorText, himo, useHimoEvent, useSettings } from '../lib/api'
 import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/ui'
 import { toast } from '../App'
-import { ToolRow, useStudioTools } from './Studio'
+import { ToolRow, useStudioTools } from '../components/studio/Tools'
 
 export function SettingsPage() {
   const { data: settings } = useSettings()

@@ -720,7 +720,7 @@ function readPart(file: string, offset: number, length: number): Buffer {
 }
 
 /** A path inside a folder: never outside it, also through links. */
-function inside(root: string, rel: string): string {
+export function inside(root: string, rel: string): string {
   const target = resolve(root, rel.replace(/^[/\\]+/, ''))
   const realRoot = realpathSync(root)
   let real = target

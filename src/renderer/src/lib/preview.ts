@@ -14,3 +14,8 @@ export function previewKind(path: string): PreviewKind | null {
 export function studioUrl(projectId: string, rev: string, path: string): string {
   return `himo-studio://${projectId}/${encodeURIComponent(rev)}/${path.split('/').map(encodeURIComponent).join('/')}`
 }
+
+/** An installed mod's file (Inspect). */
+export function modUrl(gameId: string, key: string, path: string): string {
+  return `himo-mod://m/${encodeURIComponent(gameId)}/${encodeURIComponent(key)}/${path.split('/').map(encodeURIComponent).join('/')}`
+}

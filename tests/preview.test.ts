@@ -44,3 +44,32 @@ describe('texture previews', () => {
     expect(studioUrl('abc123abc123', 't1-b', 'Data/My File #1.png')).toBe('himo-studio://abc123abc123/t1-b/Data/My%20File%20%231.png')
   })
 })
+
+describe('looking inside a .pak', () => {
+  it('folds an asset’s parts together and guesses its kind', async () => {
+    const { pakAssets, assetSummary } = await import('../src/renderer/src/lib/assets')
+    const assets = pakAssets([
+      'Game/Characters/Hero/Outfit/SK_Hero_Dress.uasset', 'Game/Characters/Hero/Outfit/SK_Hero_Dress.uexp',
+      'Game/Characters/Hero/Outfit/Textures/T_Dress_D.uasset', 'Game/Characters/Hero/Outfit/Textures/T_Dress_D.uexp', 'Game/Characters/Hero/Outfit/Textures/T_Dress_D.ubulk',
+      'Game/Characters/Hero/Outfit/Textures/Dress_N.uasset',
+      'Game/Characters/Hero/Outfit/MI_Dress.uasset',
+      'Game/WwiseAudio/Media/12345.wem',
+      'Game/Characters/Hero/Outfit/Thing.uasset',
+    ])
+    expect(assets.map((a) => [a.path.split('/').pop(), a.kind, a.parts.length])).toEqual([
+      ['SK_Hero_Dress.uasset', 'mesh', 2],
+      ['Dress_N.uasset', 'texture', 1],
+      ['T_Dress_D.uasset', 'texture', 3],
+      ['MI_Dress.uasset', 'material', 1],
+      ['12345.wem', 'sound', 1],
+      ['Thing.uasset', 'other', 1],
+    ])
+    expect(assetSummary(assets)).toBe('1 mesh · 2 textures · 1 material · 1 sound · 1 other file')
+  })
+
+  it('reads the paths out of repak’s and retoc’s listings, and keeps mod files inside the mod', async () => {
+    const { archiveEntries } = await import('../src/main/inspect')
+    expect(archiveEntries('../../../Game/Content/A.uasset\r\nGame/Content/A.uexp\n\n')).toEqual(['Game/Content/A.uasset', 'Game/Content/A.uexp'])
+    expect(archiveEntries('  12  0x00ab  Game\\Content\\B.uasset')).toEqual(['Game/Content/B.uasset'])
+  })
+})

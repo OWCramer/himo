@@ -419,6 +419,10 @@ export interface HimoApi {
   /** Programs the agent can use that Himo doesn't ship (Unreal's .pak tools). */
   studioTools(): Promise<StudioToolStatus[]>
   studioInstallTool(id: StudioToolId): Promise<StudioToolStatus[]>
+  /** An installed mod's files, to look inside it (Inspect). */
+  modFiles(gameId: string, key: string): Promise<StudioFile[]>
+  /** The paths inside one of a mod's .pak or .utoc files. */
+  listModArchive(gameId: string, key: string, path: string): Promise<ArchiveListing>
   /** Switches to another profile: its mods go into the game, the current one's come out. */
   switchProfile(gameId: string, profileId: string): Promise<GameDetail>
   /** A new profile, a copy of the current one or with every mod off, switched to. */
@@ -439,7 +443,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -510,6 +514,9 @@ export interface StudioToolStatus {
   /** What to do when it hasn't. */
   otherwise: string
 }
+
+/** What a mod's .pak or .utoc holds; `missing` when the tool to read it isn't installed. */
+export interface ArchiveListing { entries: string[]; missing?: StudioToolId; error?: string }
 
 /** A file of a Studio mod, for the Files list. */
 export interface StudioFile { path: string; size: number }
