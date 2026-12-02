@@ -2,8 +2,17 @@
 
 Himo's Windows builds are signed with **Azure Trusted Signing** (Microsoft's service, also named
 Artifact Signing in the portal; about US$10 a month on the Basic plan). Signed builds run under Smart App
-Control, and SmartScreen and Defender stop treating each new build as an unknown program. The
-installers, Himo.exe, `elevate.exe`, the bundled 7-Zip and Electron's DLLs are all signed.
+Control, and SmartScreen and Defender stop treating each new build as an unknown program.
+
+What's signed: the `.exe` files (the installers and uninstallers, Himo.exe, `elevate.exe` and
+7-Zip), about 10 signatures per build. Electron's DLLs aren't: they're the same files in every
+Electron app of that version, which Smart App Control already knows. If it ever says "Part of this
+app has been blocked", Windows Security → Protection history names the file; add `signExts:
+['.dll']` under `win:` in `electron-builder.yml` to sign DLLs too.
+
+The Basic plan includes 5,000 signatures a month (then half a cent each). Dev builds stay well
+under that: pushes that only change text don't build, and a newer push to `main` cancels the dev
+build of an older one.
 
 How it fits together:
 

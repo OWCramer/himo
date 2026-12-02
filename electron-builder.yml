@@ -34,15 +34,20 @@ publish:
   releaseType: release
 
 win:
+  # Only this build's own 7-Zip (one less program to sign, and smaller). macOS keeps both of its
+  # own: the universal build joins the x64 and arm64 apps.
+  files:
+    - '!node_modules/7zip-bin/{mac,linux}/**'
+    - '!node_modules/7zip-bin/win/!(${arch})/**'
   # Windows and Linux icons are the ribbon alone; macOS's sit on a tile.
   icon: resources/icon-glyph.png
   target:
     - target: nsis
       arch: [x64, arm64]
   artifactName: Himo-Setup-${version}-${arch}.${ext}
-  # When the build signs (Azure Trusted Signing, docs/signing.md): the .exe files (Himo, its
-  # installer, elevate.exe, 7-Zip) and Electron's DLLs, so Smart App Control lets every part run.
-  signExts: ['.dll']
+  # When the build signs (Azure Trusted Signing, docs/signing.md), only .exe files are signed:
+  # Himo, its installer and uninstaller, elevate.exe and 7-Zip. Electron's DLLs are the same
+  # files in every Electron app, which Smart App Control already knows.
 nsis:
   # Per user, no admin prompt, like Shiori Patches; electron-updater updates it in place.
   oneClick: true
@@ -67,6 +72,9 @@ mac:
   x64ArchFiles: '**/node_modules/7zip-bin/**'
 
 linux:
+  files:
+    - '!node_modules/7zip-bin/{mac,win}/**'
+    - '!node_modules/7zip-bin/linux/!(${arch})/**'
   icon: resources/icon-glyph.png
   category: Game
   maintainer: OWCramer

@@ -11,8 +11,17 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+    # A change that's only text (the roadmap, docs, the README) isn't a new build. (Tags always
+    # build: GitHub doesn't apply path filters to them.)
+    paths-ignore: ['**.md', 'docs/**']
   pull_request:
   workflow_dispatch:
+
+# A newer push to main replaces the dev build still being made for an older one (each Windows
+# build is signed, and signatures are counted). Releases and pull requests run to the end.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref == 'refs/heads/main' }}
 
 # Read-only unless a job says otherwise; only the jobs that upload and publish releases write.
 permissions:
@@ -178,3 +187,13 @@ jobs:
           gh release list --limit 100 --json tagName,isPrerelease,isDraft,createdAt \
             --jq '[.[] | select(.isPrerelease and (.isDraft | not))] | sort_by(.createdAt) | reverse | .[5:] | .[].tagName' |
           while read -r tag; do gh release delete "$tag" --cleanup-tag --yes; done
+      - name: Delete drafts left by cancelled builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          # A build replaced by a newer push can stop after uploading to its draft. Drafts more
+          # than two hours old are those; a running build's draft is minutes old.
+          gh release list --limit 100 --json tagName,isDraft,createdAt \
+            --jq '.[] | select(.isDraft and ((.createdAt | fromdateiso8601) < (now - 7200))) | .tagName' |
+          while read -r tag; do gh release delete "$tag" --yes || true; done
