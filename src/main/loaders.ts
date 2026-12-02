@@ -21,6 +21,16 @@ export const LOADER_RELEASES: Record<Loader, { url: string; prefer: RegExp }> = 
   // BepInEx 6 is still a pre-release, but it's the BepInEx that loads IL2CPP games.
   bepinex6: { url: 'https://github.com/BepInEx/BepInEx/releases/tag/v6.0.0-pre.2', prefer: /Unity\.IL2CPP-win-x64/i },
   melonloader: { url: 'https://github.com/LavaGang/MelonLoader', prefer: /^MelonLoader\.x64\.zip$/i },
+  // Unreal's script loader (Lua and C++ mods, Palworld's and many others'); not the zDEV build.
+  ue4ss: { url: 'https://github.com/UE4SS-RE/RE-UE4SS', prefer: /^UE4SS_v[\d.]+\.zip$/i },
+}
+
+/** Where UE4SS goes: beside the game's real .exe, <Project>/Binaries/Win64 (WinGDK for Game Pass). */
+export function ue4ssFolder(install: string): string | null {
+  const project = unrealProject(install)
+  if (!project) return null
+  const gdk = `${project}/Binaries/WinGDK`
+  return existsSync(resolveCaseInsensitive(install, gdk)) && !existsSync(resolveCaseInsensitive(install, `${project}/Binaries/Win64`)) ? gdk : `${project}/Binaries/Win64`
 }
 
 function has(install: string, rel: string): boolean {
@@ -35,6 +45,7 @@ export function engineOf(install: string): GameEngine {
     bepinex: has(install, 'BepInEx/core') && (has(install, 'winhttp.dll') || has(install, 'doorstop_config.ini') || has(install, 'version.dll')),
     melonloader: has(install, 'MelonLoader') && has(install, 'version.dll'),
     unreal: unrealProject(install),
+    ue4ss: (() => { const f = ue4ssFolder(install); return !!f && (has(install, `${f}/ue4ss/UE4SS.dll`) || has(install, `${f}/UE4SS.dll`)) })(),
     renpy: has(install, 'renpy') && has(install, 'game'),
   }
 }
@@ -50,11 +61,14 @@ export function loaderNeeded(files: string[], engine: GameEngine): Loader | null
   if (lower.some((f) => f === 'winhttp.dll' || f === 'version.dll' || f.startsWith('melonloader/') || f.startsWith('bepinex/core/'))) return null
   if (lower.some((f) => f.startsWith('bepinex/'))) return bepinexFor(engine)
   if (engine.unity && lower.some((f) => /^(mods|plugins|userlibs)\/[^/]+\.dll$/.test(f))) return 'melonloader'
+  // UE4SS mods: a Lua mod's Scripts/main.lua, or anything in UE4SS's Mods folder (UE4SS itself has dwmapi.dll).
+  if (engine.unreal && !lower.some((f) => f.endsWith('/dwmapi.dll') || f.endsWith('/ue4ss.dll')) && lower.some((f) => /(^|\/)scripts\/main\.lua$/.test(f) || /(^|\/)ue4ss\/mods\//.test(f) || /\/binaries\/win64\/mods\/[^/]+\/(scripts|dlls)\//.test(f))) return 'ue4ss'
   return null
 }
 
 /** The loader a mod's page names, for Unity games (where most mods list no requirements). */
 export function loaderNamed(text: string, engine: GameEngine): Loader | null {
+  if (engine.unreal && /\bue4ss\b|re-ue4ss|github\.com\/UE4SS-RE/i.test(text)) return 'ue4ss'
   if (!engine.unity) return null
   // By name (spelled loosely: authors write "melonloder", "Melon Loader") or by its site.
   if (/melon\s?-?lo+a?de?r|melonwiki\.xyz|github\.com\/LavaGang\/MelonLoader/i.test(text)) return 'melonloader'
@@ -63,9 +77,9 @@ export function loaderNamed(text: string, engine: GameEngine): Loader | null {
 }
 
 function loaderPresent(loader: Loader, engine: GameEngine, mods: InstalledMod[]): 'installed' | 'disabled' | 'missing' {
-  const mine = mods.find((m) => m.loader === loader || (loader !== 'melonloader' && m.loader?.startsWith('bepinex')))
+  const mine = mods.find((m) => m.loader === loader || (loader.startsWith('bepinex') && m.loader?.startsWith('bepinex')))
   if (mine) return mine.enabled ? 'installed' : 'disabled'
-  const inFolder = loader === 'melonloader' ? engine.melonloader : engine.bepinex
+  const inFolder = loader === 'melonloader' ? engine.melonloader : loader === 'ue4ss' ? engine.ue4ss : engine.bepinex
   return inFolder ? 'installed' : 'missing'
 }
 

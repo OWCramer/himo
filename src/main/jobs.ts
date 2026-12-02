@@ -3,14 +3,14 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, renameSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { LOADER_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
-import { LOADER_RELEASES } from './loaders'
+import { LOADER_RELEASES, ue4ssFolder } from './loaders'
 import { friendlyError } from './errors'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
-import { addMod, folderOf, toGame } from './games'
+import { addMod, folderOf, localGame, modEdited, toGame } from './games'
 import { newKey } from './mods/staging'
 import { runInstaller, snapshot } from './installer'
 import { gamebanana } from './sources/gamebanana'
@@ -274,9 +274,16 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
   const done = (async () => {
     try {
       const { url, prefer } = LOADER_RELEASES[loader]
-      const resolved = { ...(await resolveLink(url, prefer)), name: LOADER_NAMES[loader] }
+      let resolved = { ...(await resolveLink(url, prefer)), name: LOADER_NAMES[loader] }
+      if (loader === 'ue4ss') {
+        // UE4SS goes beside the game's real .exe, not in the game's top folder.
+        const into = ue4ssFolder(localGame(gameId).installPath)
+        if (!into) throw new Error('UE4SS is for Unreal Engine games, and this doesn’t look like one.')
+        resolved = { ...resolved, hints: { ...resolved.hints, prefix: into } }
+      }
       const existing = folderOf(gameId).load().mods.find((m) => m.loader === loader)
       await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined, undefined, loader)
+      if (loader === 'ue4ss') await addMappingsScript(gameId)
       finish(r, { status: 'done' })
       return true
     } catch (e) {
@@ -285,6 +292,36 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
     }
   })()
   return { id: r.job.id, done }
+}
+
+/** A small UE4SS Lua mod that writes the game's mappings file (Mappings.usmap) once, a little
+ *  after the game starts: what Himo needs to read the game's Unreal assets, without the user
+ *  pressing UE4SS's key (Ctrl+Numpad 6, which many laptops don't have). It does nothing once the
+ *  file is there. Kept in the UE4SS mod Himo installed, so it goes when UE4SS does. */
+export const MAPPINGS_SCRIPT = `-- Himo: writes this game's mappings file (Mappings.usmap) once, so Himo can show its mods'
+-- meshes and textures. Does nothing when the file is already there. Delete this folder to stop it.
+local function exists(path)
+  local f = io.open(path, "rb")
+  if f then f:close() return true end
+  return false
+end
+if exists("Mappings.usmap") or exists("ue4ss/Mappings.usmap") then return end
+ExecuteWithDelay(15000, function()
+  DumpUSMAP()
+  print("[Himo] Wrote Mappings.usmap\n")
+end)
+`
+
+async function addMappingsScript(gameId: string): Promise<void> {
+  const folder = folderOf(gameId)
+  const mod = folder.load().mods.find((m) => m.loader === 'ue4ss')
+  const into = ue4ssFolder(localGame(gameId).installPath)
+  if (!mod || !into) return
+  const dir = join(folder.modDir(mod.key), ...into.split('/'), 'ue4ss', 'Mods', 'HimoMappings')
+  mkdirSync(join(dir, 'Scripts'), { recursive: true })
+  writeFileSync(join(dir, 'Scripts', 'main.lua'), MAPPINGS_SCRIPT)
+  writeFileSync(join(dir, 'enabled.txt'), '')
+  await modEdited(gameId, mod.key)
 }
 
 /**

@@ -102,12 +102,13 @@ export interface ModFile {
 }
 
 /** A mod loader Himo can install from its project's own releases. */
-export type Loader = 'bepinex5' | 'bepinex6' | 'melonloader'
+export type Loader = 'bepinex5' | 'bepinex6' | 'melonloader' | 'ue4ss'
 
 export const LOADER_NAMES: Record<Loader, string> = {
   bepinex5: 'BepInEx 5',
   bepinex6: 'BepInEx 6 (IL2CPP)',
   melonloader: 'MelonLoader',
+  ue4ss: 'UE4SS',
 }
 
 /** Something a mod needs: another mod, a mod loader, or something from another site. */
@@ -136,6 +137,8 @@ export interface GameEngine {
   melonloader: boolean
   /** An Unreal Engine game's project folder (its .pak mods go in <it>/Content/Paks/~mods). */
   unreal?: string
+  /** UE4SS (Unreal's script loader) is in the game's Binaries folder. */
+  ue4ss?: boolean
   /** A Ren'Py game (visual novels): its files are in game/, often packed in .rpa archives. */
   renpy?: boolean
 }

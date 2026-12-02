@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Box, ChevronDown, ChevronRight, Eye, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
+import { Box, ChevronDown, ChevronRight, Eye, Play, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
 import type { GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
@@ -227,7 +227,12 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
           : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the {rpa ? 'archive' : 'pak'}…</div>
           : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a .pak, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
           : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
-          : preview.data?.error ? <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
+          : preview.data?.error ? (
+            <>
+              <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
+              {!rpa && <MappingsHelp gameId={gameId} chosen={options.mappings} onRetry={() => void preview.refetch()} />}
+            </>
+          )
           : shown && preview.data?.id ? (
             <>
               {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
@@ -259,6 +264,42 @@ function TextOf({ url }: { url: string }) {
   if (text.isLoading) return <div className="flex justify-center py-8"><Spinner /></div>
   if (typeof text.data !== 'string') return <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">Himo can’t show this kind of file (compiled scripts, .rpyc, aren’t readable text).</p>
   return <pre className="max-h-[52vh] min-h-40 flex-1 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{text.data}</pre>
+}
+
+/**
+ * When an Unreal mod won't show and the game has no mappings file (many Unreal 5 games need one):
+ * the way to get one. UE4SS, installed by Himo, writes it by itself the first time the game runs.
+ */
+function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: string; onRetry: () => void }) {
+  const client = useQueryClient()
+  const game = useGame(gameId)
+  const found = useQuery({ queryKey: ['found-mappings', gameId], queryFn: () => himo.foundMappings(gameId), staleTime: 10_000 })
+  const [busy, setBusy] = useState(false)
+  if (chosen || found.isLoading || found.data || !game.data?.engine.unreal) return null
+  const d = game.data
+  const ue4ss = d.engine.ue4ss || d.mods.some((m) => m.loader === 'ue4ss' && m.enabled)
+  const himoUe4ss = d.mods.some((m) => m.loader === 'ue4ss')
+  async function install() {
+    setBusy(true)
+    try { await himo.installLoader(gameId, 'ue4ss'); toast('success', 'Installing UE4SS: see Downloads.') } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  async function check() {
+    await client.invalidateQueries({ queryKey: ['found-mappings', gameId] })
+    const now = await himo.foundMappings(gameId)
+    if (now) { toast('success', `Found ${now.split(/[\\/]/).pop()}.`); onRetry() } else toast('error', 'No mappings file in the game’s folder yet.')
+  }
+  return (
+    <div className="rounded-lg border border-accent/40 bg-accent-soft/30 p-3 text-xs">
+      <div className="mb-1 text-sm font-medium">{d.game.name} probably needs a mappings file</div>
+      <p className="mb-2 text-muted">Many Unreal 5 games can’t be read without one: it describes the game’s own code, so it’s made from the game while it runs.</p>
+      <ol className="mb-3 list-decimal space-y-1 pl-4 text-muted">
+        {!ue4ss && <li>Install UE4SS, the Unreal mod loader many mods need anyway. {!himoUe4ss && <Button size="sm" className="ml-1" busy={busy} onClick={() => void install()}>Install UE4SS</Button>}</li>}
+        <li>Start {d.game.name} and wait at its menu for about 20 seconds{himoUe4ss ? '' : ' (or press Ctrl+Numpad 6)'}. {d.game.launch && <Button size="sm" className="ml-1" icon={<Play className="size-3.5" />} onClick={() => void himo.openUrl(d.game.launch!)}>Play</Button>}</li>
+        <li>Close it and check here. <Button size="sm" className="ml-1" onClick={() => void check()}>Check Again</Button></li>
+      </ol>
+      <p className="text-faint">Or choose a .usmap someone shared for this game under Options below.</p>
+    </div>
+  )
 }
 
 /** How a game's mods are read: its Unreal version, and its mappings file if it needs one. */

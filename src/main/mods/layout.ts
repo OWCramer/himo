@@ -14,6 +14,8 @@ export interface LayoutHints {
   /** Shiori's install rules: "root" or Ren'Py's "game", and a wrapper folder to step into. */
   into?: string
   strip?: string
+  /** Everything goes under this folder of the game (UE4SS: <Project>/Binaries/Win64). */
+  prefix?: string
 }
 
 /** Maps a file's path inside the unpacked archive to its path under the game's root (or null to skip). */
@@ -79,6 +81,10 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
   if (hints.strip) {
     const inner = has(root, hints.strip)
     if (inner && isDir(join(root, inner))) root = join(root, inner)
+  }
+  if (hints.prefix) {
+    const prefix = hints.prefix
+    return { root, map: (rel) => (rel.split('/').some((p) => p.startsWith('.') || p === '__MACOSX') ? null : `${prefix}/${rel}`) }
   }
   const top = children(root)
   const join2 = (prefix: string, rel: string): string => (prefix ? `${prefix}/${rel}` : rel)

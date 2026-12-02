@@ -243,11 +243,34 @@ describe('requirements and loaders', async () => {
   const { requirementFromLink } = await import('../src/main/sources/requirements')
   it('tells Unity Mono from IL2CPP games, and sees loaders in the folder', () => {
     const { install } = makeGame({ 'MiSide.exe': 'MZ', 'UnityPlayer.dll': '', 'GameAssembly.dll': '' })
-    expect(engineOf(install)).toEqual({ unity: true, il2cpp: true, bepinex: false, melonloader: false, renpy: false })
+    expect(engineOf(install)).toEqual({ unity: true, il2cpp: true, bepinex: false, melonloader: false, renpy: false, ue4ss: false })
     write(install, { 'winhttp.dll': '', 'BepInEx/core/BepInEx.Core.dll': '' })
     expect(engineOf(install).bepinex).toBe(true)
     const renpy = makeGame({ 'Game.exe': 'MZ', 'renpy/__init__.py': '', 'game/archive.rpa': '' })
     expect(engineOf(renpy.install).renpy).toBe(true)
+  })
+  it('knows UE4SS: where it goes, when it’s there, and which mods need it', async () => {
+    const { ue4ssFolder } = await import('../src/main/loaders')
+    const { planLayout } = await import('../src/main/mods/layout')
+    const { install } = makeGame({ 'Palworld.exe': 'MZ', 'Pal/Binaries/Win64/Palworld-Win64-Shipping.exe': 'MZ', 'Pal/Content/Paks/Pal-Windows.pak': 'p' })
+    expect(ue4ssFolder(install)).toBe('Pal/Binaries/Win64')
+    const engine = engineOf(install)
+    expect(engine).toMatchObject({ unreal: 'Pal', ue4ss: false })
+    // Its zip (dwmapi.dll and ue4ss/) goes beside the game's real .exe.
+    const zip = join(root, 'ue4ss-zip')
+    write(zip, { 'dwmapi.dll': 'x', 'ue4ss/UE4SS.dll': 'x', 'ue4ss/Mods/Keybinds/Scripts/main.lua': 'x' })
+    const { map } = planLayout(zip, install, {}, { source: 'link', prefix: 'Pal/Binaries/Win64' })
+    expect(['dwmapi.dll', 'ue4ss/UE4SS.dll'].map(map)).toEqual(['Pal/Binaries/Win64/dwmapi.dll', 'Pal/Binaries/Win64/ue4ss/UE4SS.dll'])
+    write(install, { 'Pal/Binaries/Win64/ue4ss/UE4SS.dll': 'x' })
+    expect(engineOf(install).ue4ss).toBe(true)
+    // A Lua mod needs it; UE4SS itself and .pak mods don't.
+    expect(loaderNeeded(['Pal/Binaries/Win64/ue4ss/Mods/FastTravel/Scripts/main.lua'], engine)).toBe('ue4ss')
+    expect(loaderNeeded(['FastTravel/Scripts/main.lua'], engine)).toBe('ue4ss')
+    expect(loaderNeeded(['Pal/Binaries/Win64/dwmapi.dll', 'Pal/Binaries/Win64/ue4ss/UE4SS.dll', 'Pal/Binaries/Win64/ue4ss/Mods/Keybinds/Scripts/main.lua'], engine)).toBeNull()
+    expect(loaderNeeded(['Pal/Content/Paks/~mods/Outfit_P.pak'], engine)).toBeNull()
+    expect(loaderNamed('Requires UE4SS (RE-UE4SS 3.0+)', engine)).toBe('ue4ss')
+    const { MAPPINGS_SCRIPT } = await import('../src/main/jobs')
+    expect(MAPPINGS_SCRIPT).toContain('DumpUSMAP()')
   })
   it('works out the loader a mod needs from its files', () => {
     const mono = { unity: true, il2cpp: false, bepinex: false, melonloader: false }
