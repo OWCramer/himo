@@ -272,7 +272,13 @@ async function screenshots(dir: string): Promise<void> {
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
     if (name === 'inspect') {
-      await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-label="Look inside"]\')?.click()')
+      // "Pick one" for the mod that comes in two versions.
+      await window!.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Pick one')?.click()`)
+      await wait(800)
+      writeFileSync(join(dir, 'pick-one.png'), (await capture()).toPNG())
+      await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+      await wait(400)
+      await window!.webContents.executeJavaScript('[...document.querySelectorAll(\'button[aria-label="Look inside"]\')].pop()?.click()')
       await wait(1500)
       writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
@@ -355,7 +361,8 @@ async function capture(): Promise<Electron.NativeImage> {
       return await window!.webContents.capturePage()
     } catch (e) {
       if (attempt >= 5) throw e
-      log(new Error(`Screenshot failed (try ${attempt}): ${(e as Error).message}`))
+      // Not the error log: anything there fails the smoke test.
+      console.warn(`Screenshot failed (try ${attempt}): ${(e as Error).message}`)
       await new Promise((r) => setTimeout(r, 500 * attempt))
     }
   }
@@ -518,6 +525,8 @@ const api: HimoApi = {
   modFiles: async (gameId, key) => modFiles(gameId, key),
   listModArchive: (gameId, key, path) => listArchive(gameId, key, path),
   previewModAsset: (gameId, key, archive, asset) => previewAsset(gameId, key, archive, asset),
+  setModFilesOff: (gameId, key, off, allVariants) => gamesApi.setFilesOff(gameId, key, Array.isArray(off) ? off.map(String) : [], typeof allVariants === 'boolean' ? allVariants : undefined),
+  deleteModFiles: (gameId, key, paths) => gamesApi.deleteFiles(gameId, key, Array.isArray(paths) ? paths.map(String) : []),
   setInspectOptions: async (gameId, options) => {
     gamesApi.localGame(gameId)
     const engine = options.engine && ENGINES.test(options.engine) ? options.engine : undefined

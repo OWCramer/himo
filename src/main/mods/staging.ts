@@ -91,8 +91,17 @@ export class GameFolder {
     return state.mods.filter((m) => m.enabled).sort((a, b) => a.priority - b.priority)
   }
 
+  /** What's deployed depends on: the enabled mods, their order, and the files in their folders
+   *  now (read from the disk, so a file the user deleted there counts too). */
   signature(state: GameState): string {
-    return this.enabledInOrder(state).map((m) => `${m.key}:${m.files}:${m.installedAt}`).join('|')
+    // The same text as before files could be turned off, so existing deployments still match.
+    return this.enabledInOrder(state).map((m) => `${m.key}:${this.activeFiles(m).length}:${m.installedAt}${m.off?.length ? `:off${m.off.length}` : ''}`).join('|')
+  }
+
+  /** The mod's files that go into the game: all but those the user turned off. */
+  activeFiles(mod: InstalledMod): string[] {
+    const off = new Set(mod.off ?? [])
+    return this.files(mod.key).filter((f) => !off.has(f))
   }
 
   /** Files of a mod's folder, relative to it with forward slashes. */

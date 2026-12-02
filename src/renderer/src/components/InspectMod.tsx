@@ -1,8 +1,8 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Box, ChevronDown, ChevronRight, Eye, FileArchive, FileText, Film, Image, Layers, Music, Puzzle, Search, Shapes, Table } from 'lucide-react'
-import type { InstalledMod } from '@shared/types'
-import { errorText, himo, useSettings } from '../lib/api'
+import { Box, ChevronDown, ChevronRight, Eye, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
+import type { GameDetail, InstalledMod } from '@shared/types'
+import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
 import { assetSummary, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
 import { exportUrl, modUrl, previewKind } from '../lib/preview'
@@ -24,26 +24,52 @@ type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; a
  * Inspect: what's in an installed mod, without changing it. Its files, with a viewer for
  * pictures, textures, models and sounds; and what each Unreal .pak or .utoc in it holds.
  */
-export function InspectMod({ gameId, mod, onClose }: { gameId: string; mod: InstalledMod; onClose: () => void }) {
+export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mod: InstalledMod; onClose: () => void }) {
+  const client = useQueryClient()
+  const game = useGame(gameId)
+  // As it is now (turning files off or deleting them changes it).
+  const mod = game.data?.mods.find((m) => m.key === given.key) ?? given
   const files = useQuery({ queryKey: ['mod-files', gameId, mod.key, mod.files], queryFn: () => himo.modFiles(gameId, mod.key) })
   const [filter, setFilter] = useState('')
   const [pick, setPick] = useState<Pick | null>(null)
+  const [deleting, setDeleting] = useState<string[] | null>(null)
   const list = files.data ?? []
+  const off = new Set(mod.off ?? [])
+  // A .pak goes with its .utoc, .ucas and .sig: turned off or deleted together.
+  const bundle = (path: string): string[] => {
+    const base = path.replace(/\.(pak|utoc|ucas|sig)$/i, '')
+    return base === path ? [path] : list.map((f) => f.path).filter((f) => f.replace(/\.(pak|utoc|ucas|sig)$/i, '') === base)
+  }
+  async function change(work: () => Promise<GameDetail>, done: string) {
+    try {
+      client.setQueryData(['game', gameId], await work())
+      await client.invalidateQueries({ queryKey: ['mod-files', gameId, mod.key] })
+      toast('success', done)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+  const toggle = (path: string): void => {
+    const paths = bundle(path)
+    const turningOff = !paths.every((p) => off.has(p))
+    const next = new Set(off)
+    for (const p of paths) { if (turningOff) next.add(p); else next.delete(p) }
+    void change(() => himo.setModFilesOff(gameId, mod.key, [...next]), `${path.split('/').pop()} ${turningOff ? 'is off: it stays in the mod but not in the game' : 'is on again'}.`)
+  }
+  const actions = (path: string) => <FileActions off={bundle(path).every((p) => off.has(p))} onToggle={() => toggle(path)} onDelete={() => setDeleting(bundle(path))} />
   const archives = list.filter((f) => isArchive(f.path))
   const loose = list.filter((f) => !isArchive(f.path) && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter.toLowerCase()))
   const first = pick ?? (list.find((f) => previewKind(f.path)) ? { type: 'file' as const, path: list.find((f) => previewKind(f.path))!.path } : null)
 
   return (
-    <Dialog open onClose={onClose} title={`Inside ${mod.name}`} wide>
+    <Dialog open onClose={onClose} title={`Inside ${mod.name}`} huge>
       {files.isLoading ? <div className="flex justify-center py-10"><Spinner /></div>
         : files.error ? <p className="text-sm text-danger">{errorText(files.error)}</p>
         : list.length === 0 ? <p className="text-sm text-muted">This mod has no files.</p>
         : (
-          <div className="grid h-[62vh] grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-4">
+          <div className="grid h-[72vh] grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-5">
             <div className="flex min-h-0 flex-col">
               <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                {archives.map((a, i) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} bytes={a.size} filter={filter} open={i === 0} pick={pick} onPick={setPick} />)}
+                {archives.map((a, i) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} bytes={a.size} filter={filter} open={i === 0} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
                 {loose.length > 0 && (
                   <>
                     {archives.length > 0 && <div className="mt-3 mb-1 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Other files</div>}
@@ -51,11 +77,15 @@ export function InspectMod({ gameId, mod, onClose }: { gameId: string; mod: Inst
                       const kind = previewKind(f.path)
                       const on = first?.type === 'file' && first.path === f.path
                       return (
-                        <button key={f.path} onClick={() => setPick({ type: 'file', path: f.path })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
-                          {kind === 'image' || kind === 'texture' ? <Image className="size-3.5 shrink-0 text-accent" /> : kind === 'model' ? <Box className="size-3.5 shrink-0 text-accent" /> : kind === 'audio' ? <Music className="size-3.5 shrink-0 text-accent" /> : <FileText className="size-3.5 shrink-0 text-faint" />}
-                          <span className="min-w-0 flex-1 truncate font-mono">{f.path}</span>
-                          <span className="shrink-0 text-[10px] text-faint">{size(f.size)}</span>
-                        </button>
+                        <div key={f.path} className={cx('group/row flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
+                          <button onClick={() => setPick({ type: 'file', path: f.path })} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
+                            {kind === 'image' || kind === 'texture' ? <Image className="size-3.5 shrink-0 text-accent" /> : kind === 'model' ? <Box className="size-3.5 shrink-0 text-accent" /> : kind === 'audio' ? <Music className="size-3.5 shrink-0 text-accent" /> : <FileText className="size-3.5 shrink-0 text-faint" />}
+                            <span className={cx('min-w-0 flex-1 truncate font-mono', off.has(f.path) && 'line-through')}>{f.path}</span>
+                            {off.has(f.path) && <span className="shrink-0 text-[10px] font-medium text-faint uppercase">off</span>}
+                            <span className="shrink-0 text-[10px] text-faint">{size(f.size)}</span>
+                          </button>
+                          {actions(f.path)}
+                        </div>
                       )
                     })}
                   </>
@@ -69,11 +99,29 @@ export function InspectMod({ gameId, mod, onClose }: { gameId: string; mod: Inst
             </div>
           </div>
         )}
+      <Dialog
+        open={!!deleting}
+        onClose={() => setDeleting(null)}
+        title={`Delete ${deleting?.length === 1 ? deleting[0]!.split('/').pop() : `${deleting?.length} files`}?`}
+        footer={<><Button onClick={() => setDeleting(null)}>Cancel</Button><Button variant="danger" onClick={() => { const d = deleting!; setDeleting(null); setPick(null); void change(() => himo.deleteModFiles(gameId, mod.key, d), d.length === 1 ? 'Deleted.' : `Deleted ${d.length} files.`) }}>Delete</Button></>}
+      >
+        <p className="text-sm text-muted">{deleting && deleting.length > 1 ? <>{deleting.map((d) => d.split('/').pop()).join(', ')} go from the mod and the game. </> : 'It goes from the mod and the game. '}Reinstalling or updating the mod brings it back. To keep it but leave it out of the game, turn it off instead.</p>
+      </Dialog>
     </Dialog>
   )
 }
 
-function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick, onPick }: { gameId: string; mod: InstalledMod; path: string; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void }) {
+/** Turn a file off (it stays in the mod but not the game) or on, and delete it. */
+function FileActions({ off, onToggle, onDelete }: { off: boolean; onToggle: () => void; onDelete: () => void }) {
+  return (
+    <span className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover/row:opacity-100 focus-within:opacity-100">
+      <button title={off ? 'Turn on (put it in the game)' : 'Turn off (keep it, but not in the game)'} aria-label={off ? 'Turn on' : 'Turn off'} onClick={(e) => { e.stopPropagation(); onToggle() }} className={cx('flex size-6 items-center justify-center rounded hover:bg-surface-3', off ? 'text-accent' : 'text-muted hover:text-text')}><Power className="size-3.5" /></button>
+      <button title="Delete from the mod" aria-label="Delete" onClick={(e) => { e.stopPropagation(); onDelete() }} className="flex size-6 items-center justify-center rounded text-muted hover:bg-surface-3 hover:text-danger"><Trash2 className="size-3.5" /></button>
+    </span>
+  )
+}
+
+function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick, onPick, off, actions }: { gameId: string; mod: InstalledMod; path: string; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void; off: boolean; actions: React.ReactNode }) {
   const [open, setOpen] = useState(startOpen)
   const tools = useStudioTools()
   const listing = useQuery({ queryKey: ['mod-archive', gameId, mod.key, path, mod.files, tools.data?.map((t) => t.installed).join()], queryFn: () => himo.listModArchive(gameId, mod.key, path), enabled: open, staleTime: Infinity })
@@ -81,15 +129,18 @@ function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick,
   const shown = assets.filter((a) => a.path.toLowerCase().includes(filter.toLowerCase()))
   const missing = tools.data?.find((t) => t.id === listing.data?.missing)
   return (
-    <div className="mb-2 rounded-lg border border-line">
-      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-2 py-2 text-left">
-        {open ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
-        <FileArchive className="size-4 shrink-0 text-accent" />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate font-mono text-xs">{path}</span>
-          <span className="block text-[11px] text-muted">{size(bytes)}{assets.length ? ` · ${assetSummary(assets)}` : ''}</span>
-        </span>
-      </button>
+    <div className={cx('mb-2 rounded-lg border border-line', off && 'border-dashed')}>
+      <div className="group/row flex items-center gap-2 px-2 py-2">
+        <button onClick={() => setOpen((o) => !o)} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off && 'opacity-50')}>
+          {open ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
+          <FileArchive className="size-4 shrink-0 text-accent" />
+          <span className="min-w-0 flex-1">
+            <span className={cx('block truncate font-mono text-xs', off && 'line-through')}>{path}</span>
+            <span className="block text-[11px] text-muted">{off ? 'Off: not in the game · ' : ''}{size(bytes)}{assets.length ? ` · ${assetSummary(assets)}` : ''}</span>
+          </span>
+        </button>
+        {actions}
+      </div>
       {open && (
         <div className="border-t border-line px-1 py-1">
           {listing.isLoading ? <div className="flex justify-center py-3"><Spinner /></div>

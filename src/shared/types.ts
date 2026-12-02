@@ -176,6 +176,10 @@ export interface InstalledMod {
   files: number
   /** The key of the mod this was forked from. */
   forkedFrom?: string
+  /** Its files the user turned off: kept in its folder, not put into the game (paths). */
+  off?: string[]
+  /** The user said to use every variant the mod comes with (no "Pick one"). */
+  allVariants?: boolean
   /** Installed as a dependency of another Thunderstore package. */
   dependency?: boolean
   /** What its site said it needs, when it was installed. */
@@ -229,7 +233,13 @@ export interface GameDetail {
   misplaced: Record<string, string>
   /** Newer versions found for its mods, by key. */
   updates: Record<string, ModUpdate>
+  /** Mods that come with look-alike versions of the same thing side by side (white and black
+   *  outfits), more than one of them on: the user probably wants to pick one. By key. */
+  variants: Record<string, VariantGroup[]>
 }
+
+/** Versions of the same thing in one mod: each option is a set of its files. */
+export interface VariantGroup { folder: string; options: Array<{ label: string; files: string[] }> }
 
 /** A newer version of an installed mod. */
 export interface ModUpdate {
@@ -426,6 +436,10 @@ export interface HimoApi {
   modFiles(gameId: string, key: string): Promise<StudioFile[]>
   /** The paths inside one of a mod's .pak or .utoc files. */
   listModArchive(gameId: string, key: string, path: string): Promise<ArchiveListing>
+  /** Turns some of a mod's files off (kept, not put into the game), or back on; redeploys. */
+  setModFilesOff(gameId: string, key: string, off: string[], allVariants?: boolean): Promise<GameDetail>
+  /** Deletes files from a mod's folder (they come back if the mod is reinstalled or updated). */
+  deleteModFiles(gameId: string, key: string, paths: string[]): Promise<GameDetail>
   /** One asset of a mod's .pak as a model or picture (CUE4Parse); kept, so a second look is quick. */
   previewModAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview>
   /** The Unreal version and mappings file Inspect reads a game's mods with. */
@@ -452,7 +466,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

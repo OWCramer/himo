@@ -22,7 +22,7 @@ export function resolveFiles(folder: GameFolder, state: GameState): { winners: M
   const winners = new Map<string, { path: string; mod: string }>()
   const losers = new Map<string, string[]>()
   for (const mod of folder.enabledInOrder(state)) {
-    for (const path of folder.files(mod.key)) {
+    for (const path of folder.activeFiles(mod)) {
       // Windows games expect case-insensitive names, on every platform.
       const id = path.toLowerCase()
       const previous = winners.get(id)

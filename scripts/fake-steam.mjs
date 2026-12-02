@@ -58,8 +58,13 @@ write(join(miside, 'state.json'), JSON.stringify({
 const ds = join(apps, 'himo', '3000001')
 write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.pak'), 'voice')
 write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.utoc'), 'voice')
+// A mod that comes in two versions side by side ("select one to install").
+for (const v of ['White', 'Black']) for (const ext of ['pak', 'utoc', 'ucas']) write(join(ds, 'mods', 'b4c5d6e7', 'DS', 'Content', 'Paks', '~mods', `Remielle_${v}_P.${ext}`), v)
 write(join(ds, 'state.json'), JSON.stringify({
-  mods: [{ key: 'a0b1c2d3', source: 'nexus', sourceId: '103', name: 'Japanese voice Dub', enabled: true, priority: 1, installedAt: now, files: 2 }],
+  mods: [
+    { key: 'a0b1c2d3', source: 'nexus', sourceId: '103', name: 'Japanese voice Dub', enabled: true, priority: 1, installedAt: now, files: 2 },
+    { key: 'b4c5d6e7', source: 'nexus', sourceId: '6160', name: 'Remielle', enabled: true, priority: 2, installedAt: now, files: 6 },
+  ],
   deployment: null,
 }, null, 2))
 

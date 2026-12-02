@@ -19,11 +19,18 @@ import { parseDds } from '../../lib/dds'
 
 const ext = (path: string): string => path.toLowerCase().split('.').pop() ?? ''
 
-function useRenderer(host: React.RefObject<HTMLDivElement | null>, setup: (r: THREE.WebGLRenderer, size: () => { w: number; h: number }) => (() => void) | void, deps: unknown[]) {
+function useRenderer(host: React.RefObject<HTMLDivElement | null>, setup: (r: THREE.WebGLRenderer, size: () => { w: number; h: number }) => (() => void) | void, deps: unknown[], onNoGl?: () => void) {
   useEffect(() => {
     const el = host.current
     if (!el) return
-    const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false })
+    let renderer: THREE.WebGLRenderer
+    try {
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: false })
+    } catch {
+      // No WebGL (a computer without a usable graphics driver).
+      onNoGl?.()
+      return
+    }
     renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
     renderer.outputColorSpace = THREE.SRGBColorSpace
     el.appendChild(renderer.domElement)
@@ -142,7 +149,7 @@ export function ModelView({ url, path, className }: { url: string; path: string;
         for (const x of Array.isArray(m) ? m : m ? [m] : []) { for (const v of Object.values(x)) if (v instanceof THREE.Texture) v.dispose(); x.dispose() }
       })
     }
-  }, [url, path])
+  }, [url, path], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
 
   useEffect(() => api.current?.wire(wire), [wire])
   useEffect(() => api.current?.play(playing), [playing])
@@ -237,7 +244,7 @@ export function TextureView({ url, path, className }: { url: string; path: strin
       controls.dispose()
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose(); const mat = m.material as THREE.MeshBasicMaterial | undefined; mat?.map?.dispose(); mat?.dispose() })
     }
-  }, [url, path])
+  }, [url, path], () => setInfo({ error: 'This computer’s graphics can’t show this texture here (WebGL isn’t available).' }))
 
   return (
     <div className={cx('checker relative overflow-hidden rounded-lg', className)}>

@@ -2,13 +2,14 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder, Requirement } from '@shared/types'
+import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder, Requirement, VariantGroup } from '@shared/types'
 import { known } from './catalog'
 import { customArtPath } from './art'
 import { engineOf, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, newKey, type GameState } from './mods/staging'
+import { variantsToPick } from './mods/variants'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
 import { shioriIndex } from './sources/shiori'
@@ -19,7 +20,7 @@ import { steamAppIdFor } from './launchers/steamMatch'
 import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
 import type { FoundGame, LocalGame } from './launchers/types'
 import { readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
 interface Entry { game: LocalGame; folder: GameFolder }
@@ -149,9 +150,17 @@ export function detail(id: string): GameDetail {
     }
   }
   const profiles = currentProfiles(state)
+  // Counted from the disk: the user may have added or deleted files in a mod's folder.
+  const onDisk = new Map(state.mods.map((m) => [m.key, e.folder.files(m.key)]))
+  const variants: Record<string, VariantGroup[]> = {}
+  for (const m of state.mods) {
+    const groups = variantsToPick(m, onDisk.get(m.key)!)
+    if (groups.length) variants[m.key] = groups
+  }
   return {
     game: toGame(id),
-    mods: [...state.mods].sort((a, b) => b.priority - a.priority),
+    mods: [...state.mods].map((m) => ({ ...m, files: onDisk.get(m.key)!.filter((f) => !(m.off ?? []).includes(f)).length })).sort((a, b) => b.priority - a.priority),
+    variants,
     profiles: { active: profiles.active, list: profiles.list.map((p) => ({ id: p.id, name: p.name, enabled: p.mods.filter((m) => m.enabled).length })) },
     deploy: deployState(e.folder, state),
     engine,
@@ -361,6 +370,47 @@ export function addRequirement(id: string, key: string, requirement: Requirement
   })
 }
 
+/** Turns some of a mod's files off (they stay in its folder) and the rest on; puts the game in step. */
+export function setFilesOff(id: string, key: string, off: string[], allVariants?: boolean): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const s = folder.load()
+    const mod = s.mods.find((m) => m.key === key)
+    if (!mod) throw new Error('That mod isn’t installed.')
+    const files = new Set(folder.files(key))
+    const keep = [...new Set(off.filter((f) => files.has(f)))]
+    const next = { ...s, mods: s.mods.map((m) => (m.key === key ? { ...m, off: keep.length ? keep : undefined, allVariants: allVariants ?? m.allVariants } : m)) }
+    settle(folder, next, !!s.deployment)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+/** Deletes files from a mod's folder (a reinstall or update brings them back). */
+export function deleteFiles(id: string, key: string, paths: string[]): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const s = folder.load()
+    if (!s.mods.some((m) => m.key === key)) throw new Error('That mod isn’t installed.')
+    const root = folder.modDir(key)
+    const existing = new Set(folder.files(key))
+    for (const p of paths) {
+      if (!existing.has(p)) continue
+      rmSync(join(root, ...p.split('/')), { force: true })
+    }
+    // Folders left empty go too.
+    for (const p of paths) {
+      let dir = dirname(join(root, ...p.split('/')))
+      while (dir.length > root.length && existsSync(dir) && readdirSync(dir).length === 0) { rmSync(dir, { recursive: true, force: true }); dir = dirname(dir) }
+    }
+    const left = new Set(folder.files(key))
+    const next = { ...s, mods: s.mods.map((m) => (m.key === key ? { ...m, files: left.size, off: m.off?.filter((f) => left.has(f)) } : m)) }
+    settle(folder, next, !!s.deployment)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
 /** After an agent changed a mod's files: its file count, and the game redeployed if Himo deploys by itself. */
 export function modEdited(id: string, key: string): Promise<GameDetail> {
   return serial(id, () => {
@@ -405,7 +455,10 @@ export function addMod(id: string, mod: InstalledMod, replacing?: string): Promi
     const old = replacing ? state.mods.find((m) => m.key === replacing) : undefined
     if (old) {
       state = purge(folder, state)
-      mod = { ...mod, enabled: old.enabled, priority: old.priority }
+      // An update keeps what the user turned off (the files that are still there) and their choice of variants.
+      const now = new Set(folder.files(mod.key))
+      const off = (old.off ?? []).filter((f) => now.has(f))
+      mod = { ...mod, enabled: old.enabled, priority: old.priority, off: off.length ? off : undefined, allVariants: old.allVariants }
     } else {
       mod = { ...mod, priority: Math.max(0, ...state.mods.map((m) => m.priority)) + 1 }
     }

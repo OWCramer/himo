@@ -110,7 +110,7 @@ export function Progress({ value, className }: { value?: number; className?: str
 }
 
 /** A modal over the page; Escape or the backdrop closes it. */
-export function Dialog({ open, onClose, title, children, footer, wide }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean }) {
+export function Dialog({ open, onClose, title, children, footer, wide, huge }: { open: boolean; onClose: () => void; title: string; children: ReactNode; footer?: ReactNode; wide?: boolean; huge?: boolean }) {
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const d = ref.current
@@ -123,7 +123,7 @@ export function Dialog({ open, onClose, title, children, footer, wide }: { open:
       ref={ref}
       onClose={onClose}
       onClick={(e) => { if (e.target === ref.current) onClose() }}
-      className={cx('m-auto rounded-2xl border border-line bg-surface p-0 text-text shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]', wide ? 'w-[640px]' : 'w-[460px]', 'max-w-[calc(100vw-48px)]')}
+      className={cx('m-auto rounded-2xl border border-line bg-surface p-0 text-text shadow-2xl backdrop:bg-black/40 backdrop:backdrop-blur-[2px]', huge ? 'w-[1180px]' : wide ? 'w-[640px]' : 'w-[460px]', 'max-w-[calc(100vw-48px)]')}
     >
       {open && (
         <div className="flex max-h-[80vh] flex-col">

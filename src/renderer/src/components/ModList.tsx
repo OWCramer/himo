@@ -9,6 +9,7 @@ import { ago, plural } from '../lib/format'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
 import { toast } from '../App'
 import { InspectMod } from './InspectMod'
+import { PickVariant } from './PickVariant'
 import { ProfileBar } from './Profiles'
 
 export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
@@ -21,6 +22,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   const [linking, setLinking] = useState(false)
   const [moving, setMoving] = useState<InstalledMod | null>(null)
   const [inspecting, setInspecting] = useState<InstalledMod | null>(null)
+  const [picking, setPicking] = useState<InstalledMod | null>(null)
   const navigate = useNavigate()
   const studioProjects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
 
@@ -155,6 +157,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                   <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
                 </div>
               )}
+              {detail.variants?.[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">Comes in {detail.variants[m.key]![0]!.options.length} versions ({detail.variants[m.key]![0]!.options.map((o) => o.label).join(', ')}), all on</span>
+                  <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => setPicking(m)}>Pick one</button>
+                </div>
+              )}
               {(detail.unmet[m.key] ?? []).map((r) => (
                 <div key={r.loader ?? r.modId ?? r.url ?? r.name} className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
@@ -179,6 +188,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
         ))}
       </Card>
 
+      {picking && detail.variants?.[picking.key] && <PickVariant gameId={game.id} mod={picking} groups={detail.variants[picking.key]!} onClose={() => setPicking(null)} onDone={(d) => client.setQueryData(['game', game.id], d)} />}
       {inspecting && <InspectMod gameId={game.id} mod={inspecting} onClose={() => setInspecting(null)} />}
       {moving && <MoveDialog gameId={game.id} mod={moving} current={detail.locations[moving.key] ?? ''} onClose={() => setMoving(null)} onMoved={(d) => client.setQueryData(['game', game.id], d)} />}
 
