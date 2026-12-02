@@ -17,6 +17,7 @@ import { agents, findAgent, startAgent } from './agents'
 import { openRun, type McpContent, type McpTool } from './mcp'
 import { changesBetween, History, looksLikeText, walk } from './snapshots'
 import { DEV_TOOLS, MissingTool, runDevTool } from './devtools'
+import { extractRpa, readRpa } from '../rpa'
 
 /**
  * AI Studio: making and changing mods by talking to a coding agent (the user's Claude Code or
@@ -252,7 +253,7 @@ function instructions(p: StudioProject): string {
   const g = toGame(p.gameId)
   const local = localGame(p.gameId)
   const engine = engineOf(local.installPath)
-  const kind = engine.unreal ? `an Unreal Engine game (project folder ${engine.unreal})` : engine.unity ? `a Unity game${engine.il2cpp ? ' (IL2CPP)' : ''}${engine.bepinex ? ', with BepInEx' : ''}${engine.melonloader ? ', with MelonLoader' : ''}` : 'a game'
+  const kind = engine.renpy ? 'a Ren\'Py visual novel' : engine.unreal ? `an Unreal Engine game (project folder ${engine.unreal})` : engine.unity ? `a Unity game${engine.il2cpp ? ' (IL2CPP)' : ''}${engine.bepinex ? ', with BepInEx' : ''}${engine.melonloader ? ', with MelonLoader' : ''}` : 'a game'
   return [
     `You are working inside Himo, a mod manager, on a mod for ${g.name}, ${kind}.`,
     `Your working directory is the mod's own folder. It mirrors the game's folder: when the mod is on, a file at <mod>/Data/x.esp is placed at <game>/Data/x.esp. Make every change inside this folder; never write anywhere else, including the game's folder.`,
@@ -261,6 +262,7 @@ function instructions(p: StudioProject): string {
     `To find other mods (one to learn from, a framework this mod could build on, or one it needs), use search_mods. When this mod needs another mod to work, or one would clearly help, call suggest_mod: the user gets an Install button, and Himo lists it as this mod's requirement. Don't tell them to download things by hand when suggest_mod can do it.`,
     `There's a work folder for unpacking things to work on, outside the mod so it doesn't go into the game: ${workDirOf(p.id)}. You can read and write there.`,
     engine.unreal ? `For Unreal: pak_list/pak_unpack/pak_pack handle .pak files (repak), iostore_list/iostore_unpack/iostore_pack handle UE5 IoStore .utoc/.ucas (retoc). Unpack the game's files into the work folder, change copies there, and pack the result into this mod (Content/Paks/~mods/<Name>_P.pak). If a tool isn't installed, Himo shows the user a button to install it: tell them, and stop until they have.` : '',
+    engine.renpy ? `This is a Ren'Py game: its files are under game/, scripts (.rpy, compiled to .rpyc) and pictures often packed in .rpa archives. rpa_list and rpa_extract open them (into the work folder). Ren'Py mods are usually loose files in game/: new or replacement .rpy scripts and pictures, which Ren'Py loads alongside the archives.` : '',
     `To show the user a picture, model or sound you made or changed, call show_file: Himo shows it in the chat with a viewer.`,
     `The user installs and turns mods on in Himo; Himo puts your changes into the game. Explain what you changed in a few plain sentences when you finish. If a change needs a tool that isn't installed (a texture converter, an asset unpacker), say which and why instead of guessing.`,
   ].filter(Boolean).join('\n\n')
@@ -406,7 +408,7 @@ function runProcess(p: StudioProject, l: { child?: ChildProcess; stopped?: boole
 const FRIENDLY: Record<string, string> = { Read: 'Read', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run', Glob: 'Find files', Grep: 'Search', LS: 'List', WebFetch: 'Fetch', WebSearch: 'Search the web', TodoWrite: 'Plan', NotebookEdit: 'Edit' }
 function toolName(name: string): string {
   const himo = /^mcp__himo__(\w+)$/.exec(name)
-  if (himo) return { game_info: 'Look at the game', list_mods: 'List mods', list_files: 'List files', read_file: 'Read', mod_page: 'Read the mod page', search_mods: 'Search mods', suggest_mod: 'Suggest a mod', show_file: 'Show', pak_list: 'List .pak', pak_unpack: 'Unpack .pak', pak_pack: 'Pack .pak', iostore_list: 'List IoStore', iostore_unpack: 'Unpack IoStore', iostore_pack: 'Pack IoStore' }[himo[1]!] ?? himo[1]!
+  if (himo) return { game_info: 'Look at the game', list_mods: 'List mods', list_files: 'List files', read_file: 'Read', mod_page: 'Read the mod page', search_mods: 'Search mods', suggest_mod: 'Suggest a mod', show_file: 'Show', pak_list: 'List .pak', pak_unpack: 'Unpack .pak', pak_pack: 'Pack .pak', rpa_list: 'List .rpa', rpa_extract: 'Unpack .rpa', iostore_list: 'List IoStore', iostore_unpack: 'Unpack IoStore', iostore_pack: 'Pack IoStore' }[himo[1]!] ?? himo[1]!
   return FRIENDLY[name] ?? name.replace(/^mcp__\w+__/, '')
 }
 function toolDetail(input: unknown, modDir: string): string | undefined {
@@ -422,7 +424,7 @@ const HIDDEN_TOOLS = new Set(['ToolSearch'])
 // Himo's tools for the agent.
 
 // Tools that change nothing in the mod (suggest_mod only shows the user a card; unpacking goes to the work folder).
-const READ_TOOLS = ['game_info', 'list_mods', 'list_files', 'read_file', 'mod_page', 'search_mods', 'suggest_mod', 'show_file', 'pak_list', 'pak_unpack', 'iostore_list', 'iostore_unpack']
+const READ_TOOLS = ['game_info', 'list_mods', 'list_files', 'read_file', 'mod_page', 'search_mods', 'suggest_mod', 'show_file', 'pak_list', 'pak_unpack', 'iostore_list', 'iostore_unpack', 'rpa_list', 'rpa_extract']
 
 function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) => void> }): McpTool[] {
   const gameDir = (): string => localGame(p.gameId).installPath
@@ -668,6 +670,26 @@ function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) =>
         if (typeof a.version !== 'string' || !/^UE\d_\d+$/.test(a.version)) throw new Error('version looks like UE5_4.')
         mkdirSync(dirname(to), { recursive: true })
         return await runDevTool('retoc', ['to-zen', '--version', a.version, from, to], workDir(p), 30 * 60_000).catch((e) => needs(e, 'To pack the mod’s .utoc files.'))
+      },
+    },
+    {
+      name: 'rpa_list',
+      description: 'Lists the files in a Ren’Py archive (.rpa): the game’s (usually game/archive.rpa, game/scripts.rpa, game/images.rpa) or a mod’s.',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const list = readRpa(fileIn(a.mod, a.path))
+        return `${list.length} files:\n${list.slice(0, 3000).map((e) => `${e.path}\t${e.length}`).join('\n')}${list.length > 3000 ? `\n… and ${list.length - 3000} more` : ''}`
+      },
+    },
+    {
+      name: 'rpa_extract',
+      description: 'Unpacks a Ren’Py archive (.rpa) into the work folder, to read its scripts (.rpy) and look at its pictures. Use filter to take only some files (e.g. ".rpy" or "images/"). A mod for a Ren’Py game is usually loose files in game/ (new .rpy scripts, pictures): put those in this mod, not a new archive.',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, filter: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const f = fileIn(a.mod, a.path)
+        const out = unpackTarget(f.replace(/\.rpa$/i, '.pak'))
+        extractRpa(f, out, typeof a.filter === 'string' && a.filter ? a.filter.slice(0, 200) : undefined)
+        return listing(out)
       },
     },
     {

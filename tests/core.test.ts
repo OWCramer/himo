@@ -243,9 +243,11 @@ describe('requirements and loaders', async () => {
   const { requirementFromLink } = await import('../src/main/sources/requirements')
   it('tells Unity Mono from IL2CPP games, and sees loaders in the folder', () => {
     const { install } = makeGame({ 'MiSide.exe': 'MZ', 'UnityPlayer.dll': '', 'GameAssembly.dll': '' })
-    expect(engineOf(install)).toEqual({ unity: true, il2cpp: true, bepinex: false, melonloader: false })
+    expect(engineOf(install)).toEqual({ unity: true, il2cpp: true, bepinex: false, melonloader: false, renpy: false })
     write(install, { 'winhttp.dll': '', 'BepInEx/core/BepInEx.Core.dll': '' })
     expect(engineOf(install).bepinex).toBe(true)
+    const renpy = makeGame({ 'Game.exe': 'MZ', 'renpy/__init__.py': '', 'game/archive.rpa': '' })
+    expect(engineOf(renpy.install).renpy).toBe(true)
   })
   it('works out the loader a mod needs from its files', () => {
     const mono = { unity: true, il2cpp: false, bepinex: false, melonloader: false }

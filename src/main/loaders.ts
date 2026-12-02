@@ -35,6 +35,7 @@ export function engineOf(install: string): GameEngine {
     bepinex: has(install, 'BepInEx/core') && (has(install, 'winhttp.dll') || has(install, 'doorstop_config.ini') || has(install, 'version.dll')),
     melonloader: has(install, 'MelonLoader') && has(install, 'version.dll'),
     unreal: unrealProject(install),
+    renpy: has(install, 'renpy') && has(install, 'game'),
   }
 }
 

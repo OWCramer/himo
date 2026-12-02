@@ -18,7 +18,8 @@ export function assetKind(path: string): AssetKind {
   const name = path.split('/').pop()!.replace(PARTS, '')
   const dirs = path.toLowerCase()
   if (/\.(wem|bnk|wav|ogg|mp3|flac)$/i.test(path)) return 'sound'
-  if (/\.(ini|json|txt|csv|xml|locres|uplugin)$/i.test(path)) return 'data'
+  if (/\.(ini|json|txt|csv|xml|locres|uplugin|rpy|rpym|yaml|yml)$/i.test(path)) return 'data'
+  if (/\.(webp|gif)$/i.test(path)) return 'texture'
   if (/\.(png|jpe?g|tga|dds|bmp)$/i.test(path)) return 'texture'
   if (/\.(fbx|obj|gltf|glb)$/i.test(path)) return 'mesh'
   if (!PARTS.test(path)) return 'other'

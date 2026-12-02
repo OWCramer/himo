@@ -309,6 +309,9 @@ async function screenshots(dir: string): Promise<void> {
       await wait(400)
       await window!.webContents.executeJavaScript('[...document.querySelectorAll(\'button[aria-label="Look inside"]\')].pop()?.click()')
       await wait(1500)
+      // Open the Ren'Py archive and a picture in it.
+      await window!.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent?.startsWith('bg room'))?.click()`)
+      await wait(1200)
       writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
     }

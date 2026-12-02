@@ -1,7 +1,7 @@
 // Builds a made-up Steam library for the smoke test: a few games Himo knows, one with two
 // staged mods. Usage: node scripts/fake-steam.mjs <folder>, then run Himo with
 // HIMO_STEAM_ROOT=<folder> (and HIMO_SCREENSHOTS=<dir> to capture each page and quit).
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const root = resolve(process.argv[2] ?? 'fake-steam')
@@ -58,12 +58,16 @@ write(join(miside, 'state.json'), JSON.stringify({
 const ds = join(apps, 'himo', '3000001')
 write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.pak'), 'voice')
 write(join(ds, 'mods', 'a0b1c2d3', 'JPVoice_Characters_P.utoc'), 'voice')
+// A Ren'Py archive (Look inside reads it without any tool).
+mkdirSync(join(ds, 'mods', 'f0e1d2c3', 'game'), { recursive: true })
+copyFileSync(new URL('../tests/fixtures/renpy8.rpa', import.meta.url), join(ds, 'mods', 'f0e1d2c3', 'game', 'extras.rpa'))
 // A mod that comes in two versions side by side ("select one to install").
 for (const v of ['White', 'Black']) for (const ext of ['pak', 'utoc', 'ucas']) write(join(ds, 'mods', 'b4c5d6e7', 'DS', 'Content', 'Paks', '~mods', `Remielle_${v}_P.${ext}`), v)
 write(join(ds, 'state.json'), JSON.stringify({
   mods: [
     { key: 'a0b1c2d3', source: 'nexus', sourceId: '103', name: 'Japanese voice Dub', enabled: true, priority: 1, installedAt: now, files: 2 },
     { key: 'b4c5d6e7', source: 'nexus', sourceId: '6160', name: 'Remielle', enabled: true, priority: 2, installedAt: now, files: 6 },
+    { key: 'f0e1d2c3', source: 'local', sourceId: 'extras', name: 'Extras Archive', enabled: false, priority: 0, installedAt: now, files: 1 },
   ],
   deployment: null,
 }, null, 2))

@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview, StudioFile } from '@shared/types'
 import { folderOf } from './games'
@@ -11,6 +11,7 @@ import { MissingTool, runDevTool, runDevToolOutput } from './studio/devtools'
 import { walk } from './studio/snapshots'
 import { paths, settings } from './store'
 import { inside } from './studio/studio'
+import { readRpa, readRpaFile } from './rpa'
 
 /**
  * Looking inside an installed mod without changing it: its files (pictures, models and sounds
@@ -39,8 +40,11 @@ export function modFilePath(gameId: string, key: string, path: string): string |
 export async function listArchive(gameId: string, key: string, path: string): Promise<ArchiveListing> {
   const file = modFilePath(gameId, key, path)
   if (!file) throw new Error('No such file.')
+  if (/\.rpa$/i.test(file)) {
+    try { return { entries: readRpa(file).map((e) => e.path) } } catch (e) { return { entries: [], error: (e as Error).message } }
+  }
   const utoc = /\.utoc$/i.test(file)
-  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak and .utoc files list their contents.')
+  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc and .rpa files list their contents.')
   try {
     const out = await runDevTool(utoc ? 'retoc' : 'repak', ['list', file], dirname(file), 2 * 60_000)
     return { entries: archiveEntries(out) }
@@ -73,6 +77,7 @@ export const ENGINES = /^GAME_[A-Za-z0-9_]{2,60}$/
 export async function previewAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
   const file = modFilePath(gameId, key, archive)
   if (!file) throw new Error('No such file.')
+  if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
   if (/\.utoc$/i.test(file)) return { files: [], error: 'Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo can’t show these.' }
   if (!/\.pak$/i.test(file)) throw new Error('Only .pak files.')
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')
@@ -144,6 +149,22 @@ export function matchAsset(asset: string, known: string[]): string | undefined {
     if (hits.length > 1) return hits.find((k) => /\.uasset$/i.test(k)) ?? hits[0]
   }
   return undefined
+}
+
+/** A file out of a Ren'Py archive, to show as it is (pictures, sounds, scripts). */
+function previewRpaFile(file: string, path: string): AssetPreview {
+  const st = statSync(file)
+  const id = createHash('sha256').update(['rpa', file, st.size, st.mtimeMs, path].join('|')).digest('hex').slice(0, 24)
+  const out = join(exportsDir(), id)
+  const entry = readRpa(file).find((e) => e.path === path)
+  if (!entry) return { files: [], error: 'That file isn’t in the archive.' }
+  const name = path.split('/').filter((p) => p && p !== '..' && p !== '.').pop() || 'file'
+  if (!existsSync(join(out, name))) {
+    if (entry.length > 512 << 20) return { files: [], error: 'That file is too big to show here.' }
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, name), readRpaFile(file, entry))
+  }
+  return { id, files: [name] }
 }
 
 /** Models first, then pictures. */

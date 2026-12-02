@@ -15,7 +15,7 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   sound: <Music className="size-3.5" />, blueprint: <Puzzle className="size-3.5" />, data: <Table className="size-3.5" />, other: <Shapes className="size-3.5" />,
 }
 
-const isArchive = (path: string): boolean => /\.(pak|utoc)$/i.test(path)
+const isArchive = (path: string): boolean => /\.(pak|utoc|rpa)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset }
@@ -204,8 +204,10 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
   const settings = useSettings()
   const tools = useStudioTools()
   const options = settings.data?.inspect?.[gameId] ?? {}
-  const viewable = /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other')
-  const [asked, setAsked] = useState(asset.kind === 'mesh' || asset.kind === 'texture')
+  // A Ren'Py archive's files are plain files: shown as they are, at once.
+  const rpa = /\.rpa$/i.test(archive)
+  const viewable = rpa || (/\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
+  const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture')
   const preview = useQuery({
     queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, tools.data?.find((t) => t.id === 'cue4parse')?.installed],
     queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path),
@@ -220,27 +222,41 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
       <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(/\.(uasset|umap)$/i, '')}</span></div>
       {viewable && !/\.utoc$/i.test(archive) && (
         !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
-          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the pak…</div>
+          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the {rpa ? 'archive' : 'pak'}…</div>
           : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a .pak, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
           : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
           : preview.data?.error ? <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
           : shown && preview.data?.id ? (
             <>
-              <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" />
+              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
               {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
             </>
           ) : null
       )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
-        <dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd>
+        {!rpa && <><dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd></>}
         <dt className="text-faint">In</dt><dd className="font-mono break-all">{archive}</dd>
         <dt className="text-faint">Path</dt><dd className="font-mono break-all">{asset.path}</dd>
         {asset.parts.length > 1 && <><dt className="text-faint">Files</dt><dd className="font-mono">{asset.parts.map((p) => p.split('/').pop()).join(', ')}</dd></>}
       </dl>
-      {viewable && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
+      {viewable && !rpa && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
       {/\.utoc$/i.test(archive) && <p className="text-xs text-muted">Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo lists what’s in them but can’t show it.</p>}
     </div>
   )
+}
+
+/** A text file (a Ren'Py script), or word that it isn't one. */
+function TextOf({ url }: { url: string }) {
+  const text = useQuery({
+    queryKey: ['text-of', url],
+    queryFn: async () => {
+      const buf = new Uint8Array(await (await fetch(url)).arrayBuffer())
+      return buf.length > 1_000_000 || buf.subarray(0, 8000).includes(0) ? null : new TextDecoder().decode(buf)
+    },
+  })
+  if (text.isLoading) return <div className="flex justify-center py-8"><Spinner /></div>
+  if (typeof text.data !== 'string') return <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">Himo can’t show this kind of file (compiled scripts, .rpyc, aren’t readable text).</p>
+  return <pre className="max-h-[52vh] min-h-40 flex-1 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{text.data}</pre>
 }
 
 /** How a game's mods are read: its Unreal version, and its mappings file if it needs one. */

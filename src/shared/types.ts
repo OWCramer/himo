@@ -136,6 +136,8 @@ export interface GameEngine {
   melonloader: boolean
   /** An Unreal Engine game's project folder (its .pak mods go in <it>/Content/Paks/~mods). */
   unreal?: string
+  /** A Ren'Py game (visual novels): its files are in game/, often packed in .rpa archives. */
+  renpy?: boolean
 }
 
 /** Where a link inside Himo leads, when it's a mod Himo can show itself. */
