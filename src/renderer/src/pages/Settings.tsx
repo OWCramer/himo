@@ -48,7 +48,7 @@ export function SettingsPage() {
         </Section>
 
         <Section title="AI Studio">
-          <Row label="Ask before each change" detail="Claude Code asks in Himo’s chat before it edits a file or runs a command. Off: it follows its own permission settings. (Codex doesn’t ask; it can only change the mod’s folder, and Undo takes changes back.)">
+          <Row label="Ask before each change" detail="New chats start with Claude Code asking in Himo’s chat before it edits a file or runs a command. Off: it edits the mod’s files without asking (it still asks before anything else). Each chat can change this under its message box. (Codex doesn’t ask; it can only change the mod’s folder, and Undo takes changes back.)">
             <Switch label="Ask before each change" checked={settings.studioAsk !== false} onChange={(studioAsk) => void set({ studioAsk })} />
           </Row>
         </Section>

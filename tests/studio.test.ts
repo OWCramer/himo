@@ -93,6 +93,19 @@ describe('AI Studio', () => {
     expect(games.folderOf('489830').load().mods.filter((m) => m.source === 'fork')).toHaveLength(1)
     studio.remove(again.id)
 
+    // …unless asked for a new mod made from it: the copy turns off, the new one turns on.
+    const third = await studio.create('489830', 'Blue SkyUI', 'claude', p.modKey, true)
+    expect(third.modKey).not.toBe(p.modKey)
+    const after = games.folderOf('489830').load().mods
+    expect(after.find((m) => m.key === third.modKey)).toMatchObject({ name: 'Blue SkyUI', forkedFrom: p.modKey, enabled: true })
+    expect(after.find((m) => m.key === p.modKey)!.enabled).toBe(false)
+    expect(existsSync(join(games.folderOf('489830').modDir(third.modKey), 'Data', 'SkyUI_SE.esp'))).toBe(true)
+    expect(third.permission).toBe('ask')
+    expect(studio.setPermission(third.id, 'edits').permission).toBe('edits')
+    expect(studio.project(third.id).permission).toBe('edits')
+    expect(() => studio.setPermission(third.id, 'all' as never)).toThrow()
+    studio.remove(third.id)
+
     // Busy projects refuse a second message; projects list; delete keeps the mod.
     expect(studio.projects().map((x) => [x.name, x.gameName])).toEqual([['Red SkyUI', 'The Elder Scrolls V: Skyrim Special Edition']])
     studio.remove(p.id)

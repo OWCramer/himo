@@ -302,6 +302,14 @@ async function studioSmoke(dir: string, script: string, wait: (ms: number) => Pr
   await shot('studio-done')
   const ok = await js(`window.himo.studioProject('${id}').then((p) => p.items.some((i) => i.kind === 'changes') && p.items.some((i) => i.kind === 'assistant' && i.text.startsWith('Wrote')))`)
   if (!ok) log(new Error('AI Studio: the stand-in agent’s change didn’t show up.'))
+  await js('location.hash = "#/studio"')
+  await wait(1200)
+  await shot('studio-list')
+  await js('location.hash = "#/studio?new"')
+  await wait(1200)
+  await js(`document.querySelector('[aria-haspopup="listbox"]')?.click()`)
+  await wait(800)
+  await shot('studio-new')
 }
 
 /** On Linux without a keyring, Electron falls back to a fixed password ("basic_text"): that
@@ -404,7 +412,8 @@ const api: HimoApi = {
   studioAgents: () => studio.studioAgents(),
   studioProjects: async () => studio.projects(),
   studioProject: async (id) => studio.project(id),
-  studioCreate: (gameId, name, agent, fromMod) => studio.create(gameId, name, agent, fromMod),
+  studioCreate: (gameId, name, agent, fromMod, newCopy) => studio.create(gameId, name, agent, fromMod, newCopy === true),
+  studioSetPermission: async (id, permission) => studio.setPermission(id, permission),
   studioSend: (id, text, tags) => studio.send(id, text, tags),
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),

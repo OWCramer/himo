@@ -308,14 +308,15 @@ export function deleteProfile(id: string, profileId: string): Promise<GameDetail
 // AI Studio's mods: forks (or new, empty mods) that an agent edits.
 
 /** A mod for AI Studio to work on: a copy of `from` (turned on in its place), or a new empty
- *  mod. A mod that's already the user's own copy (a fork) is worked on as it is. Returns its key. */
-export function studioMod(id: string, name: string, from?: string): Promise<string> {
+ *  mod. A mod that's already the user's own copy (a fork) is worked on as it is, unless
+ *  `newCopy`. Returns its key. */
+export function studioMod(id: string, name: string, from?: string, newCopy = false): Promise<string> {
   return serial(id, () => {
     const folder = folderOf(id)
     const s = folder.load()
     const original = from ? s.mods.find((m) => m.key === from) : undefined
     if (from && !original) throw new Error('That mod isn’t installed.')
-    if (original?.source === 'fork') {
+    if (original?.source === 'fork' && !newCopy) {
       if (!original.enabled) folder.save({ ...s, mods: s.mods.map((m) => (m.key === original.key ? { ...m, enabled: true } : m.key === original.forkedFrom ? { ...m, enabled: false } : m)) })
       notify('game-changed', id)
       return original.key

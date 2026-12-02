@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, AtSign, Check, CircleAlert, CircleX, FileText, FolderOpen, GitFork, Loader2, Play, Send, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
-import type { InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioProject } from '@shared/types'
-import { errorText, himo, useGame, useGames } from '../lib/api'
+import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Play, Plus, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
+import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary } from '@shared/types'
+import { errorText, himo, useGame, useGames, useSettings } from '../lib/api'
 import { ago } from '../lib/format'
 import { descriptionHtml } from '../lib/markup'
 import { diffLines } from '../lib/diff'
@@ -18,20 +18,90 @@ function useAgents() {
 }
 
 /**
- * AI Studio's start: pick a game, start from one of its mods (a copy to change) or from nothing,
- * say what you want, and the agent starts. Below, the projects so far.
+ * AI Studio's front page: your projects, by game, once there are any; otherwise (or with "New
+ * Mod", or from a mod's "Edit in AI Studio") the steps to start one.
  */
 export function StudioHome() {
+  const [params] = useSearchParams()
+  const projects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
+  if (projects.isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
+  const creating = params.has('new') || params.has('game') || !projects.data?.length
+  return creating ? <StudioNew hasProjects={!!projects.data?.length} /> : <StudioList projects={projects.data!} />
+}
+
+function StudioHeader({ children, back }: { children?: React.ReactNode; back?: boolean }) {
   const navigate = useNavigate()
+  return (
+    <div className="mb-6 flex items-start gap-3">
+      {back && <IconButton label="Your projects" className="mt-0.5" onClick={() => navigate('/studio')}><ArrowLeft className="size-4" /></IconButton>}
+      <div className="min-w-0 flex-1">
+        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Sparkles className="size-6 text-accent" /> AI Studio</h1>
+        <p className="mt-1 text-sm text-muted">Change a mod, or make a new one, by describing it. It runs on your own Claude Code or Codex.</p>
+      </div>
+      {children}
+    </div>
+  )
+}
+
+function StudioList({ projects }: { projects: StudioSummary[] }) {
+  const navigate = useNavigate()
+  const games = useGames()
+  // Games in the order of their latest project (projects come newest first).
+  const groups = useMemo(() => {
+    const byGame = new Map<string, StudioSummary[]>()
+    for (const p of projects) byGame.set(p.gameId, [...(byGame.get(p.gameId) ?? []), p])
+    return [...byGame.entries()]
+  }, [projects])
+  const gameOf = (id: string, name: string) => games.data?.find((g) => g.id === id) ?? { id, name, artVersion: 0 }
+
+  return (
+    <div className="mx-auto max-w-[920px] px-8 pt-14 pb-12">
+      <StudioHeader>
+        <Button variant="primary" icon={<Plus className="size-4" />} onClick={() => navigate('/studio?new')}>New Mod</Button>
+      </StudioHeader>
+      <div className="flex flex-col gap-8">
+        {groups.map(([gameId, list]) => {
+          const game = gameOf(gameId, list[0]!.gameName)
+          return (
+            <section key={gameId}>
+              <div className="mb-2.5 flex items-center gap-2.5">
+                <GameArt game={game} kind="header" label={false} className="h-6 w-12 shrink-0 rounded" />
+                <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{game.name}</h2>
+                <button className="inline-flex items-center gap-1 text-xs text-muted hover:text-text" onClick={() => navigate(`/studio?new&game=${encodeURIComponent(gameId)}`)}><Plus className="size-3.5" />New for this game</button>
+              </div>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {list.map((p) => (
+                  <Link key={p.id} to={`/studio/${p.id}`} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 hover:border-accent/40">
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent"><MessageSquare className="size-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate font-medium">{p.name}</div>
+                      <div className="truncate text-xs text-muted">{p.agent === 'claude' ? 'Claude Code' : 'Codex'} · {ago(p.updatedAt)}</div>
+                    </div>
+                    {p.running && <Badge tone="accent"><Loader2 className="size-3 animate-spin" />Working</Badge>}
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+/** The steps to start a project: game, what to start from, what to do. */
+function StudioNew({ hasProjects }: { hasProjects: boolean }) {
+  const navigate = useNavigate()
+  const client = useQueryClient()
   const [params] = useSearchParams()
   const agents = useAgents()
   const games = useGames()
-  const projects = useQuery({ queryKey: ['studio-projects'], queryFn: () => himo.studioProjects() })
   const installed = (agents.data ?? []).filter((a) => a.path)
 
   const [gameId, setGameId] = useState<string>(params.get('game') ?? '')
   const [from, setFrom] = useState<'copy' | 'new'>(params.get('mod') || !params.get('game') ? 'copy' : 'new')
   const [modKey, setModKey] = useState<string>(params.get('mod') ?? '')
+  const [newCopy, setNewCopy] = useState(false)
   const [name, setName] = useState('')
   const [agent, setAgent] = useState<StudioAgentId | ''>('')
   const [prompt, setPrompt] = useState('')
@@ -45,13 +115,16 @@ export function StudioHome() {
   useEffect(() => { if (from === 'copy' && !mods.some((m) => m.key === modKey) && mods[0]) setModKey(mods[0].key) }, [from, mods, modKey])
   useEffect(() => { if (!agent && installed[0]) setAgent(installed[0].id) }, [agent, installed])
   const base = from === 'copy' ? mods.find((m) => m.key === modKey) : undefined
+  const editsInPlace = base?.source === 'fork' && !newCopy
+  const defaultName = base ? (base.source === 'fork' ? `${base.name} (copy)` : `${base.name} (edited)`) : 'New mod'
 
   async function start() {
     if (!gameId || !agent || !prompt.trim()) return
     setStarting(true)
     try {
-      const p = await himo.studioCreate(gameId, name.trim() || (base ? `${base.name} (edited)` : 'New mod'), agent, from === 'copy' ? modKey : undefined)
+      const p = await himo.studioCreate(gameId, name.trim() || defaultName, agent, from === 'copy' ? modKey : undefined, newCopy)
       await himo.studioSend(p.id, prompt, tags.map((t) => t.key))
+      await client.invalidateQueries({ queryKey: ['studio-projects'] })
       navigate(`/studio/${p.id}`)
     } catch (e) {
       toast('error', errorText(e))
@@ -66,10 +139,7 @@ export function StudioHome() {
 
   return (
     <div className="mx-auto max-w-[920px] px-8 pt-14 pb-12">
-      <div className="mb-6">
-        <h1 className="flex items-center gap-2 text-2xl font-bold tracking-tight"><Sparkles className="size-6 text-accent" /> AI Studio</h1>
-        <p className="mt-1 text-sm text-muted">Change a mod, or make a new one, by describing it. It runs on your own Claude Code or Codex, and asks before changing anything.</p>
-      </div>
+      <StudioHeader back={hasProjects} />
 
       {agents.isLoading ? (
         <div className="flex justify-center py-16"><Spinner /></div>
@@ -79,9 +149,7 @@ export function StudioHome() {
         <Card className="p-6">
           <div className="flex flex-col gap-6">
             <Step n={1} title="Game">
-              <select value={gameId} onChange={(e) => { setGameId(e.target.value); setModKey(''); setTags([]) }} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
-                {sorted.map((g) => <option key={g.id} value={g.id}>{g.name}{g.mods ? ` · ${g.mods} mods` : ''}</option>)}
-              </select>
+              <GameSelect games={sorted} value={gameId} onChange={(id) => { setGameId(id); setModKey(''); setTags([]); setNewCopy(false) }} />
             </Step>
 
             <Step n={2} title="Start from">
@@ -92,14 +160,20 @@ export function StudioHome() {
                     ? <p className="text-sm text-muted">This game has no mods installed yet. Install one to start from it, or start a new mod.</p>
                     : (
                       <>
-                        <select value={modKey} onChange={(e) => setModKey(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
-                          {mods.map((m) => <option key={m.key} value={m.key}>{m.name}{m.version ? ` ${m.version}` : ''}</option>)}
+                        <select value={modKey} onChange={(e) => { setModKey(e.target.value); setNewCopy(false) }} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
+                          {mods.map((m) => <option key={m.key} value={m.key}>{m.name}{m.version ? ` ${m.version}` : ''}{m.source === 'fork' ? ' · your own' : ''}</option>)}
                         </select>
-                        <p className="text-xs text-muted">{base?.source === 'fork' ? 'This is already your own copy, so Studio edits it as it is.' : 'Studio edits a copy, turned on in place of the original. The original stays installed (switch back any time), and updates from the mod’s site never overwrite your changes.'}</p>
+                        {base?.source === 'fork' && (
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <Choice on={!newCopy} onClick={() => setNewCopy(false)} title="Keep editing it" detail="It’s already your own copy, so changes go straight into it." />
+                            <Choice on={newCopy} onClick={() => setNewCopy(true)} title="Make a new mod from it" detail="A copy of it to change; this one stays as it is (turned off while the new one is on)." />
+                          </div>
+                        )}
+                        {base?.source !== 'fork' && <p className="text-xs text-muted">Studio edits a copy, turned on in place of the original. The original stays installed (switch back any time), and updates from the mod’s site never overwrite your changes.</p>}
                       </>
                     )
                 )}
-                {base?.source !== 'fork' && <Input placeholder={base ? `${base.name} (edited)` : 'Name for the new mod'} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
+                {!editsInPlace && <Input placeholder={defaultName} value={name} maxLength={80} onChange={(e) => setName(e.target.value)} />}
               </div>
             </Step>
 
@@ -113,39 +187,109 @@ export function StudioHome() {
                 placeholder={from === 'copy' ? 'Make the sword red instead of blue… (type @ to point at another mod)' : 'Describe the mod… (type @ to point at a mod to learn from)'}
                 onSubmit={() => void start()}
                 rows={4}
+                extra={installed.length > 1 && <MenuPill value={agent || installed[0]!.id} onChange={setAgent} options={installed.map((a) => ({ value: a.id, label: a.name, icon: <Bot className="size-3.5" /> }))} />}
+                action={<Button size="sm" variant="primary" icon={<Sparkles className="size-3.5" />} busy={starting} disabled={!gameId || !prompt.trim() || (from === 'copy' && !modKey)} onClick={() => void start()}>Start</Button>}
               />
               <div className="mt-2 flex flex-wrap gap-1.5">
                 {ideas.map((idea) => (
                   <button key={idea} onClick={() => setPrompt(idea.endsWith('@') ? idea.slice(0, -1) : idea)} className="rounded-full border border-line px-2.5 py-1 text-xs text-muted hover:border-accent/50 hover:text-text">{idea.replace(/: @$/, '…')}</button>
                 ))}
               </div>
+              {installed.length === 1 && <p className="mt-3 text-xs text-faint">Using {installed[0]!.name}.</p>}
             </Step>
-
-            <div className="flex items-center justify-between gap-3 border-t border-line pt-5">
-              {installed.length > 1
-                ? <Segmented value={agent || installed[0]!.id} onChange={(v) => setAgent(v)} options={installed.map((a) => ({ value: a.id, label: a.name }))} />
-                : <span className="text-sm text-muted">Using {installed[0]!.name}</span>}
-              <Button variant="primary" icon={<Sparkles className="size-4" />} busy={starting} disabled={!gameId || !prompt.trim() || (from === 'copy' && !modKey)} onClick={() => void start()}>Start</Button>
-            </div>
           </div>
         </Card>
       )}
+    </div>
+  )
+}
 
-      {(projects.data?.length ?? 0) > 0 && (
-        <div className="mt-10">
-          <h2 className="mb-3 text-sm font-semibold tracking-wider text-faint uppercase">Your projects</h2>
-          <div className="grid gap-2">
-            {projects.data!.map((p) => (
-              <Link key={p.id} to={`/studio/${p.id}`} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3 hover:border-accent/40">
-                <GameArt game={{ id: p.gameId, name: p.gameName, artVersion: 0 }} kind="header" label={false} className="h-9 w-20 shrink-0 rounded" />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate font-medium">{p.name}</div>
-                  <div className="truncate text-xs text-muted">{p.gameName} · {p.agent === 'claude' ? 'Claude Code' : 'Codex'} · {ago(p.updatedAt)}</div>
-                </div>
-                {p.running && <Badge tone="accent"><Loader2 className="size-3 animate-spin" />Working</Badge>}
-              </Link>
-            ))}
-          </div>
+function Choice({ on, onClick, title, detail }: { on: boolean; onClick: () => void; title: string; detail: string }) {
+  return (
+    <button onClick={onClick} className={cx('rounded-lg border px-3 py-2.5 text-left', on ? 'border-accent/60 bg-accent-soft/40' : 'border-line hover:border-accent/30')}>
+      <div className="flex items-center gap-2 text-sm font-medium">
+        <span className={cx('flex size-3.5 items-center justify-center rounded-full border', on ? 'border-accent' : 'border-faint')}>{on && <span className="size-1.5 rounded-full bg-accent" />}</span>
+        {title}
+      </div>
+      <div className="mt-1 pl-5.5 text-xs text-muted">{detail}</div>
+    </button>
+  )
+}
+
+/** Closes a popup on a click elsewhere or Escape. */
+function useDismiss(open: boolean, close: () => void) {
+  const ref = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close() }
+    const onKey = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); close() } }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey, true)
+    return () => { document.removeEventListener('mousedown', onDown); document.removeEventListener('keydown', onKey, true) }
+  }, [open, close])
+  return ref
+}
+
+/** A game picker that shows each game's artwork. */
+function GameSelect({ games, value, onChange }: { games: Game[]; value: string; onChange: (id: string) => void }) {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  const ref = useDismiss(open, close)
+  const list = useRef<HTMLDivElement>(null)
+  const current = games.find((g) => g.id === value)
+  useEffect(() => { if (open) list.current?.querySelector('[data-on]')?.scrollIntoView({ block: 'nearest' }) }, [open])
+  const row = (g: Game) => (
+    <>
+      <GameArt game={g} kind="header" label={false} className="h-7 w-[60px] shrink-0 rounded" />
+      <span className="min-w-0 flex-1 truncate text-left">{g.name}</span>
+      {g.mods > 0 && <span className="shrink-0 text-xs text-faint">{g.mods} mod{g.mods === 1 ? '' : 's'}</span>}
+    </>
+  )
+  return (
+    <div ref={ref} className="relative">
+      <button onClick={() => setOpen((o) => !o)} aria-haspopup="listbox" aria-expanded={open} className="flex h-11 w-full items-center gap-3 rounded-lg border border-line bg-surface px-2 text-sm hover:border-accent/40">
+        {current ? row(current) : <span className="flex-1 text-left text-muted">Pick a game</span>}
+        <ChevronDown className="size-4 shrink-0 text-faint" />
+      </button>
+      {open && (
+        <div ref={list} role="listbox" className="absolute top-full left-0 z-30 mt-1 max-h-80 w-full overflow-y-auto rounded-xl border border-line bg-surface py-1 shadow-xl">
+          {games.map((g) => (
+            <button key={g.id} role="option" aria-selected={g.id === value} data-on={g.id === value ? '' : undefined} onClick={() => { onChange(g.id); setOpen(false) }} className={cx('flex w-full items-center gap-3 px-2 py-1.5 text-sm', g.id === value ? 'bg-accent-soft/50' : 'hover:bg-surface-2')}>
+              {row(g)}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** A small pill in the composer that opens a menu upwards. */
+function MenuPill<T extends string>({ value, onChange, options, disabled, title }: {
+  value: T; onChange: (v: T) => void; disabled?: boolean; title?: string
+  options: Array<{ value: T; label: string; icon?: React.ReactNode; detail?: string }>
+}) {
+  const [open, setOpen] = useState(false)
+  const close = useCallback(() => setOpen(false), [])
+  const ref = useDismiss(open, close)
+  const current = options.find((o) => o.value === value) ?? options[0]!
+  return (
+    <div ref={ref} className="relative">
+      <button disabled={disabled} title={title} onClick={() => setOpen((o) => !o)} className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text disabled:pointer-events-none disabled:opacity-60">
+        {current.icon}{current.label}{options.length > 1 && <ChevronDown className="size-3" />}
+      </button>
+      {open && options.length > 1 && (
+        <div className="absolute bottom-full left-0 z-30 mb-1 w-72 overflow-hidden rounded-xl border border-line bg-surface py-1 shadow-xl">
+          {options.map((o) => (
+            <button key={o.value} onClick={() => { onChange(o.value); setOpen(false) }} className="flex w-full items-start gap-2 px-3 py-2 text-left hover:bg-surface-2">
+              <span className="mt-0.5 text-muted">{o.icon}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm">{o.label}</span>
+                {o.detail && <span className="block text-xs text-muted">{o.detail}</span>}
+              </span>
+              {o.value === value && <Check className="mt-0.5 size-4 text-accent" />}
+            </button>
+          ))}
         </div>
       )}
     </div>
@@ -181,9 +325,11 @@ function NoAgent({ agents, onCheck, checking }: { agents: StudioAgent[]; onCheck
  * Where the user writes: a text box where "@" points at an installed mod (shown as a chip), so
  * the agent gets to read it ("do it the way this mod does").
  */
-function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, rows = 2, disabled }: {
+function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, rows = 2, disabled, extra, action }: {
   value: string; onChange: (v: string) => void; tags: InstalledMod[]; onTags: (t: InstalledMod[]) => void
   mods: InstalledMod[]; placeholder: string; onSubmit: () => void; rows?: number; disabled?: boolean
+  /** More controls beside "Point at a mod", and the send button, along the box's bottom edge. */
+  extra?: React.ReactNode; action?: React.ReactNode
 }) {
   const box = useRef<HTMLTextAreaElement>(null)
   const [query, setQuery] = useState<string | null>(null)
@@ -241,11 +387,13 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
           onBlur={() => setTimeout(() => setQuery(null), 150)}
           className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-faint"
         />
-        <div className="flex items-center justify-between px-2 pb-2">
-          <button className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text" onClick={() => { onInput(`${value}${value && !/\s$/.test(value) ? ' ' : ''}@`); box.current?.focus() }} disabled={disabled || mods.length === 0}>
-            <AtSign className="size-3.5" />Point at a mod
+        <div className="flex items-center gap-1 px-2 pb-2">
+          <button title="Type @ to point at a mod" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text disabled:opacity-60" onClick={() => { onInput(`${value}${value && !/\s$/.test(value) ? ' ' : ''}@`); box.current?.focus() }} disabled={disabled || mods.length === 0}>
+            <AtSign className="size-3.5" />Mod
           </button>
-          <span className="text-[11px] text-faint">Enter to send · Shift+Enter for a new line</span>
+          {extra}
+          <span className="ml-auto" />
+          {action}
         </div>
       </div>
       {options.length > 0 && (
@@ -322,12 +470,20 @@ export function StudioProjectPage() {
 
         <div className="border-t border-line px-8 py-4">
           <div className="mx-auto max-w-[760px]">
-            <Composer value={text} onChange={setText} tags={tags} onTags={setTags} mods={(game.data?.mods ?? []).filter((m) => m.key !== p.modKey)} placeholder={p.running ? 'The agent is working…' : 'Ask for a change… (type @ to point at another mod)'} onSubmit={() => void send()} disabled={!mod} />
-            <div className="mt-2 flex justify-end gap-2">
-              {p.running
-                ? <Button icon={<Square className="size-3.5" />} onClick={() => void act(() => himo.studioStop(p.id))}>Stop</Button>
-                : <Button variant="primary" icon={<Send className="size-4" />} disabled={!text.trim() || !mod} onClick={() => void send()}>Send</Button>}
-            </div>
+            <Composer
+              value={text}
+              onChange={setText}
+              tags={tags}
+              onTags={setTags}
+              mods={(game.data?.mods ?? []).filter((m) => m.key !== p.modKey)}
+              placeholder={p.running ? 'The agent is working…' : 'Ask for a change… (type @ to point at another mod)'}
+              onSubmit={() => void send()}
+              disabled={!mod}
+              extra={<PermissionPill project={p} onChange={(next) => void act(async () => set(await himo.studioSetPermission(p.id, next)))} />}
+              action={p.running
+                ? <button title="Stop" aria-label="Stop" onClick={() => void act(() => himo.studioStop(p.id))} className="flex size-8 items-center justify-center rounded-lg bg-surface-3 text-text hover:bg-line"><Square className="size-3.5 fill-current" /></button>
+                : <button title="Send (Enter) · Shift+Enter for a new line" aria-label="Send" disabled={!text.trim() || !mod} onClick={() => void send()} className="flex size-8 items-center justify-center rounded-lg bg-accent text-white hover:bg-accent/90 disabled:opacity-40"><ArrowUp className="size-4" /></button>}
+            />
           </div>
         </div>
       </div>
@@ -338,6 +494,26 @@ export function StudioProjectPage() {
         <p className="text-sm text-muted">The chat and its history (Undo) go. The mod stays installed; uninstall it from the game’s mod list if you don’t want it.</p>
       </Dialog>
     </div>
+  )
+}
+
+/** What the agent may do without asking. Codex never asks: it can only change the mod's folder. */
+function PermissionPill({ project: p, onChange }: { project: StudioProject; onChange: (next: StudioPermission) => void }) {
+  const settings = useSettings()
+  if (p.agent === 'codex') {
+    return <MenuPill value="edits" onChange={() => {}} title="Codex can change only the mod’s folder, without asking. Undo takes changes back." options={[{ value: 'edits', label: 'Edits without asking', icon: <ShieldCheck className="size-3.5" /> }]} />
+  }
+  const value: StudioPermission = p.permission ?? (settings.data?.studioAsk === false ? 'edits' : 'ask')
+  const later = p.running ? ' From your next message.' : ''
+  return (
+    <MenuPill
+      value={value}
+      onChange={onChange}
+      options={[
+        { value: 'ask', label: 'Ask before changes', icon: <ShieldQuestion className="size-3.5" />, detail: `Asks here before it edits a file or runs anything.${later}` },
+        { value: 'edits', label: 'Edit without asking', icon: <ShieldCheck className="size-3.5" />, detail: `Edits the mod’s files freely (Undo takes them back); still asks before anything else.${later}` },
+      ]}
+    />
   )
 }
 

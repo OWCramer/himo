@@ -279,7 +279,7 @@ export interface Settings {
   handleNxm: boolean
   /** Which builds Himo updates to: GitHub releases, or a build of every change to main. */
   updateChannel: 'release' | 'dev'
-  /** AI Studio: Claude Code asks in Himo's chat before each change (otherwise it follows its own permission settings). */
+  /** AI Studio: new chats ask before each change (otherwise Claude Code edits the mod's files without asking). Each chat can change its own. */
   studioAsk: boolean
   /** Folders added as games (Add a game…). */
   customGames: Array<{ id: string; name: string; path: string }>
@@ -394,8 +394,11 @@ export interface HimoApi {
   studioAgents(): Promise<StudioAgent[]>
   studioProjects(): Promise<StudioSummary[]>
   studioProject(id: string): Promise<StudioProject>
-  /** A new project: a copy of `fromMod` to change, or a new, empty mod. */
-  studioCreate(gameId: string, name: string, agent: StudioAgentId, fromMod?: string): Promise<StudioProject>
+  /** A new project: a copy of `fromMod` to change, or a new, empty mod. A mod that's already the
+   *  user's own copy is edited as it is, unless `newCopy`. */
+  studioCreate(gameId: string, name: string, agent: StudioAgentId, fromMod?: string, newCopy?: boolean): Promise<StudioProject>
+  /** What the agent may do without asking, from the next message on. */
+  studioSetPermission(projectId: string, permission: StudioPermission): Promise<StudioProject>
   /** Sends a message; `tags` are installed mods (by key) the agent should look at. */
   studioSend(projectId: string, text: string, tags: string[]): Promise<void>
   studioStop(projectId: string): Promise<void>
@@ -427,7 +430,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -476,11 +479,16 @@ export interface StudioProject {
   /** The agent's own conversation id, to carry on from where it left off. */
   sessionId?: string
   forkedFrom?: string
+  /** What Claude Code may do without asking (Codex never asks). Unset: the Settings default. */
+  permission?: StudioPermission
   createdAt: string
   updatedAt: string
   running: boolean
   items: StudioItem[]
 }
+
+/** `ask`: asks before every change. `edits`: edits the mod's files freely, asks for anything else. */
+export type StudioPermission = 'ask' | 'edits'
 
 export type StudioSummary = Pick<StudioProject, 'id' | 'gameId' | 'modKey' | 'name' | 'agent' | 'createdAt' | 'updatedAt' | 'running'> & { gameName: string }
 

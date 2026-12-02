@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { InstalledMod, RemoteSource, StudioAgentId, StudioItem, StudioProject, StudioSummary } from '@shared/types'
+import type { InstalledMod, RemoteSource, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary } from '@shared/types'
 import { detail, folderOf, games, localGame, modEdited, studioMod, toGame } from '../games'
 import { SOURCES } from '../jobs'
 import { engineOf } from '../loaders'
@@ -34,7 +34,7 @@ const cwdOf = (p: StudioProject): string => folderOf(p.gameId).modDir(p.modKey)
 const historyOf = (p: StudioProject): History => new History(join(dir(), 'history', p.id), folderOf(p.gameId).modDir(p.modKey))
 
 /** Projects being worked on now: the agent's process, and questions waiting for the user. */
-const live = new Map<string, { child?: ChildProcess; stopped?: boolean; approvals: Map<string, (allow: boolean) => void> }>()
+const live = new Map<string, { child?: ChildProcess; stopped?: boolean; project?: StudioProject; approvals: Map<string, (allow: boolean) => void> }>()
 /** Projects whose mod the user put back (Undo) since the agent last saw it. */
 const undone = new Set<string>()
 
@@ -77,19 +77,28 @@ export function projects(): StudioSummary[] {
 
 export function project(id: string): StudioProject { return load(id) }
 
-export async function create(gameId: string, name: string, agent: StudioAgentId, fromMod?: string): Promise<StudioProject> {
+export async function create(gameId: string, name: string, agent: StudioAgentId, fromMod?: string, newCopy = false): Promise<StudioProject> {
   if (!findAgent(agent)) throw new Error(`${agent === 'claude' ? 'Claude Code' : 'Codex'} isn’t installed on this computer.`)
-  const modKey = await studioMod(gameId, name, fromMod)
+  const modKey = await studioMod(gameId, name, fromMod, newCopy)
   const mod = folderOf(gameId).load().mods.find((m) => m.key === modKey)!
   const now = new Date().toISOString()
   const p: StudioProject = {
     id: randomUUID().replace(/-/g, '').slice(0, 12),
-    gameId, modKey, name: mod.name, agent, forkedFrom: fromMod, createdAt: now, updatedAt: now, running: false,
+    gameId, modKey, name: mod.name, agent, forkedFrom: fromMod, permission: settings().studioAsk !== false ? 'ask' : 'edits', createdAt: now, updatedAt: now, running: false,
     items: [item('note', { text: fromMod === modKey ? `Editing “${mod.name}”, your own copy of the mod.` : fromMod ? `Made “${mod.name}”, a copy of the mod to change. The original stays installed, turned off while this one is on, and site updates never touch the copy.` : `Made “${mod.name}”, a new mod. Its folder is the game’s folder: a file at Data/x goes to the game’s Data/x.` })],
   }
   mkdirSync(join(dir(), 'projects'), { recursive: true })
   publish(p)
   await historyOf(p).take('start')
+  return p
+}
+
+export function setPermission(id: string, permission: StudioPermission): StudioProject {
+  if (permission !== 'ask' && permission !== 'edits') throw new Error('Unknown permission.')
+  // While the agent works, the project in memory is the one that gets saved.
+  const p = live.get(id)?.project ?? load(id)
+  p.permission = permission
+  publish(p)
   return p
 }
 
@@ -153,7 +162,7 @@ export async function send(id: string, text: string, tags: string[]): Promise<vo
   p.items.push(item('user', { text: text.trim(), tags: tagged.map((m) => ({ key: m.key, name: m.name })) }))
   p.running = true
   publish(p)
-  const l = { approvals: new Map<string, (allow: boolean) => void>() } as { child?: ChildProcess; stopped?: boolean; approvals: Map<string, (allow: boolean) => void> }
+  const l = { project: p, approvals: new Map<string, (allow: boolean) => void>() } as { child?: ChildProcess; stopped?: boolean; project?: StudioProject; approvals: Map<string, (allow: boolean) => void> }
   live.set(id, l)
 
   void (async () => {
@@ -215,6 +224,10 @@ function messageFor(p: StudioProject, text: string, tagged: InstalledMod[]): str
 // Claude Code: `claude -p` with its JSON stream; its permission questions come to Himo's
 // `approve` tool and so to the chat.
 
+function permissionOf(p: StudioProject): StudioPermission {
+  return p.permission ?? (settings().studioAsk !== false ? 'ask' : 'edits')
+}
+
 function runClaude(p: StudioProject, l: { child?: ChildProcess; stopped?: boolean }, program: string, prompt: string, mcp: { url: string; token: string }): Promise<void> {
   const runDir = join(dir(), 'runs', p.id)
   mkdirSync(runDir, { recursive: true })
@@ -228,8 +241,8 @@ function runClaude(p: StudioProject, l: { child?: ChildProcess; stopped?: boolea
     '-p', '--output-format', 'stream-json', '--verbose', '--include-partial-messages',
     '--mcp-config', config, '--strict-mcp-config',
     '--permission-prompt-tool', 'mcp__himo__approve',
-    // The user's own default may approve things by itself ("auto"); in Himo, changes wait for them.
-    ...(settings().studioAsk !== false ? ['--permission-mode', 'manual'] : []),
+    // Always a mode of Himo's choosing: the user's own default may approve anything by itself ("auto").
+    '--permission-mode', permissionOf(p) === 'ask' ? 'manual' : 'acceptEdits',
     '--allowedTools', readOnly.join(','),
     '--append-system-prompt-file', system,
     ...(p.sessionId ? ['--resume', p.sessionId] : []),
