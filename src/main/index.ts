@@ -268,20 +268,20 @@ async function screenshots(dir: string): Promise<void> {
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
     await wait(name === 'browse' ? 6000 : 2500)
-    const image = await window!.webContents.capturePage()
+    const image = await capture()
     const { writeFileSync } = await import('node:fs')
     writeFileSync(join(dir, `${name}.png`), image.toPNG())
     if (name === 'inspect') {
       await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-label="Look inside"]\')?.click()')
       await wait(1500)
-      writeFileSync(join(dir, 'inspect.png'), (await window!.webContents.capturePage()).toPNG())
+      writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
     }
     if (name === 'game') {
       // The profile menu, open.
       await window!.webContents.executeJavaScript('document.querySelector(\'button[aria-haspopup="menu"]\')?.click()')
       await wait(600)
-      writeFileSync(join(dir, 'profiles.png'), (await window!.webContents.capturePage()).toPNG())
+      writeFileSync(join(dir, 'profiles.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
     }
     if (name === 'browse') {
@@ -298,12 +298,12 @@ async function screenshots(dir: string): Promise<void> {
       const js = (code: string) => window!.webContents.executeJavaScript(code)
       await js('document.querySelector("main button.group")?.click()')
       await wait(5000)
-      writeFileSync(join(dir, 'mod.png'), (await window!.webContents.capturePage()).toPNG())
+      writeFileSync(join(dir, 'mod.png'), (await capture()).toPNG())
       const picture = '[data-mod-pane] button[title="View full size"], [data-mod-pane] .prose-mod img'
       if (await js(`!!document.querySelector('${picture}')`)) {
         await js(`document.querySelector('${picture}').click()`)
         await wait(1500)
-        writeFileSync(join(dir, 'lightbox.png'), (await window!.webContents.capturePage()).toPNG())
+        writeFileSync(join(dir, 'lightbox.png'), (await capture()).toPNG())
         if (!(await js('!!document.querySelector("[data-lightbox]")'))) log(new Error('Clicking a picture didn’t show it full size.'))
         await js('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
         await wait(500)
@@ -347,6 +347,20 @@ async function screenshots(dir: string): Promise<void> {
 
 /** The smoke test's AI Studio pass: the start page, then a project on the fake Skyrim's SkyUI
  *  with the stand-in agent, through its question (allowed) to the change it made. */
+/** A screenshot of the window. On Linux CI (no GPU, a virtual display) the compositor now and
+ *  then fails one (UnknownVizError); a moment later it works. */
+async function capture(): Promise<Electron.NativeImage> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await window!.webContents.capturePage()
+    } catch (e) {
+      if (attempt >= 5) throw e
+      log(new Error(`Screenshot failed (try ${attempt}): ${(e as Error).message}`))
+      await new Promise((r) => setTimeout(r, 500 * attempt))
+    }
+  }
+}
+
 async function studioSmoke(dir: string, script: string, wait: (ms: number) => Promise<unknown>): Promise<void> {
   const { writeFileSync, chmodSync, mkdtempSync } = await import('node:fs')
   const { tmpdir } = await import('node:os')
@@ -356,7 +370,7 @@ async function studioSmoke(dir: string, script: string, wait: (ms: number) => Pr
   if (process.platform !== 'win32') chmodSync(launcher, 0o755)
   process.env.HIMO_AGENT_CLAUDE = launcher
   const js = (code: string) => window!.webContents.executeJavaScript(code)
-  const shot = async (name: string) => writeFileSync(join(dir, `${name}.png`), (await window!.webContents.capturePage()).toPNG())
+  const shot = async (name: string) => writeFileSync(join(dir, `${name}.png`), (await capture()).toPNG())
   await js('location.hash = "#/studio"')
   await wait(2500)
   await shot('studio')
