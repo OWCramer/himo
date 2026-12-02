@@ -328,3 +328,18 @@ describe('GameBanana 1-Click links', () => {
     expect(parseGameBananaLink('himo://auth/callback?x=1')).toBeNull()
   })
 })
+
+describe('mod updates', () => {
+  it('only counts a newer version as an update', async () => {
+    const { isNewer } = await import('../src/main/modUpdates')
+    expect(isNewer('1', '1.3')).toBe(false)
+    expect(isNewer('1', '1.1.0')).toBe(false)
+    expect(isNewer('1.0', '1')).toBe(false)
+    expect(isNewer('v1.2', '1.2')).toBe(false)
+    expect(isNewer('1.10', '1.9')).toBe(true)
+    expect(isNewer('2', '1.9.9')).toBe(true)
+    expect(isNewer('1.2b', '1.2')).toBe(true)
+    expect(isNewer('beta 3', 'beta 2')).toBe(true)
+    expect(isNewer(undefined, '1')).toBe(false)
+  })
+})

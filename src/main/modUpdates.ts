@@ -12,16 +12,37 @@ import { partKey } from './sources/types'
 /**
  * Newer versions of installed mods. Nexus and GameBanana answer for many mods in one request;
  * Thunderstore and GitHub one at a time. A mod counts as updated when:
- *   Nexus          the mod's version isn't the installed file's
+ *   Nexus          the mod's version is newer than the installed file's
  *   GameBanana     its newest file isn't the installed one
  *   Thunderstore   its latest version isn't the installed one
  *   Shiori         the patch's files changed
- *   GitHub link    the latest release isn't the installed one
+ *   GitHub link    the latest release is newer than the installed one
  * Found updates are kept by installed mod with the version they were found against, so
  * they disappear once that mod is updated.
  */
 const found = new Map<string, { from: string | undefined; update: ModUpdate }>()
 const norm = (v: string | undefined): string => (v ?? '').trim().replace(/^v(?=\d)/i, '').toLowerCase()
+
+/**
+ * Whether `latest` is a newer version than `installed`. Versions made of numbers compare as
+ * numbers (1.10 > 1.9, 1 = 1.0, and 1 is older than 1.3: authors often leave a mod page's
+ * version behind its files). Anything else counts as newer when it differs.
+ */
+export function isNewer(latest: string | undefined, installed: string | undefined): boolean {
+  const a = norm(latest)
+  const b = norm(installed)
+  if (!a || a === b) return false
+  const nums = (v: string): number[] | null => (/^\d+(\.\d+)*[a-z]?$/.test(v) ? v.replace(/[a-z]$/, '').split('.').map(Number) : null)
+  const x = nums(a)
+  const y = nums(b)
+  if (!x || !y) return true
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const d = (x[i] ?? 0) - (y[i] ?? 0)
+    if (d) return d > 0
+  }
+  // Same numbers: a letter after them (1.2b) is newer than none.
+  return (/[a-z]$/.exec(a)?.[0] ?? '') > (/[a-z]$/.exec(b)?.[0] ?? '')
+}
 
 /** Updates for a game's mods, by mod key. */
 export function updatesFor(gameId: string, mods: InstalledMod[]): Record<string, ModUpdate> {
@@ -55,7 +76,7 @@ async function nexusPass(targets: Target[], mark: Mark): Promise<void> {
     const versions = await nexusModVersions(chunk.map((w) => ({ domain: w.domain, modId: w.m.sourceId }))).catch(() => new Map<string, string>())
     for (const w of chunk) {
       const latest = versions.get(`${w.domain}:${w.m.sourceId}`)
-      if (latest && norm(latest) !== norm(w.m.version)) mark(w.gid, w.m, { version: latest })
+      if (latest && isNewer(latest, w.m.version)) mark(w.gid, w.m, { version: latest })
     }
   }
 }
@@ -92,7 +113,7 @@ async function onePass(targets: Target[], mark: Mark): Promise<void> {
       const repo = /^https:\/\/github\.com\/([^/]+)\/([^/]+)$/.exec(m.sourceId)
       if (!repo) return
       const r = await getJson<{ tag_name: string }>(`https://api.github.com/repos/${repo[1]}/${repo[2]}/releases/latest`)
-      if (m.version && norm(r.tag_name) !== norm(m.version)) mark(gid, m, { version: r.tag_name.replace(/^v(?=\d)/, '') })
+      if (m.version && isNewer(r.tag_name, m.version)) mark(gid, m, { version: r.tag_name.replace(/^v(?=\d)/, '') })
     }
   }))
   for (let i = 0; i < jobs.length; i += 6) await Promise.all(jobs.slice(i, i + 6).map((j) => j().catch(() => {})))
