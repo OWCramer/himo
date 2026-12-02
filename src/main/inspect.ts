@@ -149,8 +149,9 @@ export async function previewAsset(gameId: string, key: string, archive: string,
  */
 async function unpacked(file: string): Promise<{ dir: string } | { error: string }> {
   const st = statSync(file)
-  const dir = join(exportsDir(), `unpacked-${createHash('sha256').update([file, st.size, st.mtimeMs].join('|')).digest('hex').slice(0, 24)}`)
-  const into = join(dir, 'Pak')
+  // Short names: Unreal's paths are long, and Windows can't use paths over 260 characters.
+  const dir = join(exportsDir(), `u-${createHash('sha256').update([file, st.size, st.mtimeMs].join('|')).digest('hex').slice(0, 12)}`)
+  const into = join(dir, 'p')
   const done = join(dir, '.himo-done')
   const root = (): string => {
     const top = readdirSync(into, { withFileTypes: true })
@@ -158,6 +159,8 @@ async function unpacked(file: string): Promise<{ dir: string } | { error: string
   }
   if (existsSync(done)) return { dir: root() }
   rmSync(dir, { recursive: true, force: true })
+  // repak makes the folder it's given, not the ones above it.
+  mkdirSync(dir, { recursive: true })
   try {
     await runDevTool('repak', ['unpack', '--output', into, file], dirname(file), 5 * 60_000)
   } catch (e) {
