@@ -281,6 +281,9 @@ export interface Settings {
   updateChannel: 'release' | 'dev'
   /** AI Studio: new chats ask before each change (otherwise Claude Code edits the mod's files without asking). Each chat can change its own. */
   studioAsk: boolean
+  /** Looking inside Unreal mods (Inspect), by game id: its engine version for CUE4Parse (e.g.
+   *  GAME_UE4_27) and a mappings file (.usmap), which games with unversioned assets need. */
+  inspect?: Record<string, { engine?: string; mappings?: string }>
   /** Folders added as games (Add a game…). */
   customGames: Array<{ id: string; name: string; path: string }>
   /** Folders (under the game's) the user chose for a game's new mods, by game id. */
@@ -423,6 +426,12 @@ export interface HimoApi {
   modFiles(gameId: string, key: string): Promise<StudioFile[]>
   /** The paths inside one of a mod's .pak or .utoc files. */
   listModArchive(gameId: string, key: string, path: string): Promise<ArchiveListing>
+  /** One asset of a mod's .pak as a model or picture (CUE4Parse); kept, so a second look is quick. */
+  previewModAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview>
+  /** The Unreal version and mappings file Inspect reads a game's mods with. */
+  setInspectOptions(gameId: string, options: { engine?: string; mappings?: string }): Promise<Settings>
+  /** Picks a .usmap mappings file. */
+  pickMappings(): Promise<string | null>
   /** Switches to another profile: its mods go into the game, the current one's come out. */
   switchProfile(gameId: string, profileId: string): Promise<GameDetail>
   /** A new profile, a copy of the current one or with every mod off, switched to. */
@@ -443,7 +452,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -499,7 +508,7 @@ export interface StudioSuggestedMod {
   installedKey?: string
 }
 
-export type StudioToolId = 'repak' | 'retoc'
+export type StudioToolId = 'repak' | 'retoc' | 'cue4parse'
 
 export interface StudioToolStatus {
   id: StudioToolId
@@ -513,10 +522,15 @@ export interface StudioToolStatus {
   canInstall: boolean
   /** What to do when it hasn't. */
   otherwise: string
+  /** What else installing it downloads. */
+  note?: string
 }
 
 /** What a mod's .pak or .utoc holds; `missing` when the tool to read it isn't installed. */
 export interface ArchiveListing { entries: string[]; missing?: StudioToolId; error?: string }
+
+/** A mod asset turned into something Himo can show: files under the himo-mod://x/<id>/ link. */
+export interface AssetPreview { id?: string; files: string[]; missing?: StudioToolId; error?: string }
 
 /** A file of a Studio mod, for the Files list. */
 export interface StudioFile { path: string; size: number }

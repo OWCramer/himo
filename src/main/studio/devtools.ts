@@ -4,10 +4,11 @@
 
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs'
+import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { gunzipSync } from 'node:zlib'
 import type { StudioToolId, StudioToolStatus } from '@shared/types'
 import { extract } from '../archive'
 import { USER_AGENT } from '../download/downloader'
@@ -20,6 +21,8 @@ import { findProgram } from './agents'
  * the download against the hash written here, so a changed file is refused.
  */
 interface Release { file: string; sha256: string }
+/** A file the tool loads that Himo puts in place beforehand (so the tool never downloads it itself). */
+interface Support { url: string; sha256: string; name: string; from: { zipEntry: string } | { gzip: true } }
 interface Tool {
   name: string
   what: string
@@ -29,6 +32,10 @@ interface Tool {
   releases: Record<string, Release>
   /** How to get it where there's no release for this computer. */
   otherwise: string
+  /** Kept in the tool's own temp folder (TMP/TEMP when it runs), by platform. */
+  support?: Record<string, Support[]>
+  /** Said before installing: what else it downloads. */
+  note?: string
 }
 
 export const DEV_TOOLS: Record<StudioToolId, Tool> = {
@@ -57,6 +64,24 @@ export const DEV_TOOLS: Record<StudioToolId, Tool> = {
     },
     otherwise: 'retoc has no ready-made build for this computer. With Rust installed: cargo install --git https://github.com/trumank/retoc retoc_cli (Himo finds it after).',
   },
+  cue4parse: {
+    name: 'CUE4Parse.CLI',
+    what: 'Turns the meshes and textures in a mod’s .pak into models and pictures Himo can show.',
+    site: 'https://github.com/joric/CUE4Parse.CLI',
+    version: 'cli-0.2.0',
+    releases: {
+      'win32-x64': { file: 'CUE4Parse.CLI-0.2.0-Win64-bin.zip', sha256: '547f3c584fafb9ea0e0628eceb6a680f9ef0d71814605f4a8896612adaf8347e' },
+    },
+    otherwise: 'CUE4Parse.CLI only has a Windows build for now.',
+    // The libraries it would otherwise download into the shared temp folder each time it starts.
+    support: {
+      'win32-x64': [
+        { url: 'https://github.com/WorkingRobot/OodleUE/releases/download/2026-06-04-1357/clang-cl-x64-release.zip', sha256: '37f816a3e8f5a65a11f6defc8c28c0508287602767741ba4803c6a21a62a877b', name: 'oodle-data-shared.dll', from: { zipEntry: 'bin/oodle-data-shared.dll' } },
+        { url: 'https://github.com/NotOfficer/Zlib-ng.NET/releases/download/1.0.0/zlib-ng2.dll.gz', sha256: 'e11f814f64821c482fb81c05fb20d9e5a3be0feb0e2f8fd9480d1f341163e2c1', name: 'zlib-ng2.dll', from: { gzip: true } },
+      ],
+    },
+    note: 'Also downloads Oodle and zlib-ng, the decompression libraries it needs (the same ones FModel uses).',
+  },
 }
 
 const exe = (id: StudioToolId): string => (process.platform === 'win32' ? `${id}.exe` : id)
@@ -67,14 +92,29 @@ const platformKey = (): string => `${process.platform}-${process.platform === 'w
 export function devToolPath(id: StudioToolId): string | undefined {
   const own = join(toolDir(id), exe(id))
   if (existsSync(own)) return own
-  return findProgram(id)
+  return DEV_TOOLS[id].support ? undefined : findProgram(id)
+}
+
+const tempOf = (id: StudioToolId): string => join(toolDir(id), 'tmp')
+function supportReady(id: StudioToolId): boolean {
+  return (DEV_TOOLS[id].support?.[platformKey()] ?? []).every((f) => existsSync(join(tempOf(id), f.name)))
+}
+
+async function download(url: string, to: string, sha256: string, what: string): Promise<void> {
+  const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT }, redirect: 'follow' })
+  if (!res.ok || !res.body) throw new Error(`Couldn’t download ${what} (HTTP ${res.status}).`)
+  await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), createWriteStream(to))
+  const hash = createHash('sha256').update(readFileSync(to)).digest('hex')
+  if (hash !== sha256) throw new Error(`The ${what} download didn’t match the one Himo knows, so it wasn’t used.`)
 }
 
 export function devTools(): StudioToolStatus[] {
   return (Object.keys(DEV_TOOLS) as StudioToolId[]).map((id) => {
     const t = DEV_TOOLS[id]
     const path = devToolPath(id)
-    return { id, name: t.name, what: t.what, site: t.site, installed: !!path, own: !!path && path.startsWith(join(paths.data, 'tools')), canInstall: !!t.releases[platformKey()], otherwise: t.otherwise }
+    // A tool with support files counts as installed only when Himo set it up (they live beside it).
+    const ready = !!path && (!t.support || (path.startsWith(join(paths.data, 'tools')) && supportReady(id)))
+    return { id, name: t.name, what: t.what, site: t.site, installed: ready, own: !!path && path.startsWith(join(paths.data, 'tools')), canInstall: !!t.releases[platformKey()], otherwise: t.otherwise, note: t.note }
   })
 }
 
@@ -95,11 +135,7 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
     mkdirSync(tmp, { recursive: true })
     try {
       const archive = join(tmp, release.file)
-      const res = await fetch(`${t.site}/releases/download/${t.version}/${release.file}`, { headers: { 'User-Agent': USER_AGENT }, redirect: 'follow' })
-      if (!res.ok || !res.body) throw new Error(`Couldn’t download ${t.name} (HTTP ${res.status}).`)
-      await pipeline(Readable.fromWeb(res.body as import('node:stream/web').ReadableStream), createWriteStream(archive))
-      const hash = createHash('sha256').update(readFileSync(archive)).digest('hex')
-      if (hash !== release.sha256) throw new Error(`The ${t.name} download didn’t match the one Himo knows, so it wasn’t used.`)
+      await download(`${t.site}/releases/download/${t.version}/${release.file}`, archive, release.sha256, t.name)
       const out = join(tmp, 'x')
       let files = await extract(archive, out)
       // A .tar.xz comes out of 7-Zip as a .tar first.
@@ -112,6 +148,20 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
       mkdirSync(dir, { recursive: true })
       renameSync(program, join(dir, exe(id)))
       if (process.platform !== 'win32') chmodSync(join(dir, exe(id)), 0o755)
+      // Its libraries, checked like the tool, in its own temp folder.
+      const support = t.support?.[platformKey()] ?? []
+      if (support.length) mkdirSync(tempOf(id), { recursive: true })
+      for (const [n, f] of support.entries()) {
+        const got = join(tmp, `support-${n}`)
+        await download(f.url, got, f.sha256, f.name)
+        if ('gzip' in f.from) writeFileSync(join(tempOf(id), f.name), gunzipSync(readFileSync(got)))
+        else {
+          const entry = f.from.zipEntry
+          const unpacked = await extract(got, join(tmp, `support-${n}-x`))
+          if (!unpacked.includes(entry)) throw new Error(`The ${f.name} download had no ${entry} in it.`)
+          renameSync(join(tmp, `support-${n}-x`, ...entry.split('/')), join(tempOf(id), f.name))
+        }
+      }
     } finally {
       rmSync(tmp, { recursive: true, force: true })
     }
@@ -124,9 +174,11 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
 /** Runs a tool; its output (trimmed to the end) or why it failed. */
 export function runDevTool(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<string> {
   const program = devToolPath(id)
-  if (!program) return Promise.reject(new MissingTool(id))
+  if (!program || (DEV_TOOLS[id].support && !supportReady(id))) return Promise.reject(new MissingTool(id))
+  // A tool with support files gets its own temp folder: they're there, and nothing else can put a library there for it to load.
+  const env = DEV_TOOLS[id].support ? { ...process.env, TMP: tempOf(id), TEMP: tempOf(id), TMPDIR: tempOf(id) } : process.env
   return new Promise((resolve, reject) => {
-    execFile(program, args, { cwd, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(program, args, { cwd, env, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
       const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
       const tail = out.length > 6000 ? `…${out.slice(-6000)}` : out
       if (err) reject(new Error(`${DEV_TOOLS[id].name} failed: ${tail || err.message}`))

@@ -25,7 +25,7 @@ import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
 import { devTools, installDevTool } from './studio/devtools'
-import { listArchive, modFilePath, modFiles } from './inspect'
+import { ENGINES, exportFilePath, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
@@ -164,9 +164,11 @@ async function studioFileHandler(request: Request): Promise<Response> {
 /** himo-mod://m/<game>/<mod>/<path>: an installed mod's file, read only. */
 async function modFileHandler(request: Request): Promise<Response> {
   try {
-    const [gameId, key, ...rest] = new URL(request.url).pathname.slice(1).split('/').map(decodeURIComponent)
-    const path = rest.join('/')
-    const file = gameId && key ? modFilePath(gameId, key, path) : null
+    const url = new URL(request.url)
+    const [gameId, key, ...rest] = url.pathname.slice(1).split('/').map(decodeURIComponent)
+    // himo-mod://x/<id>/<path>: what Inspect made from an asset.
+    const path = url.hostname === 'x' ? [key, ...rest].join('/') : rest.join('/')
+    const file = url.hostname === 'x' ? (gameId ? exportFilePath(gameId, path) : null) : gameId && key ? modFilePath(gameId, key, path) : null
     if (!file) return new Response(null, { status: 404 })
     const res = await net.fetch(pathToFileURL(file).toString())
     return new Response(res.body, { status: res.status, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': previewType(path), 'Cache-Control': 'no-store' } })
@@ -501,6 +503,17 @@ const api: HimoApi = {
   studioInstallTool: (id) => installDevTool(id),
   modFiles: async (gameId, key) => modFiles(gameId, key),
   listModArchive: (gameId, key, path) => listArchive(gameId, key, path),
+  previewModAsset: (gameId, key, archive, asset) => previewAsset(gameId, key, archive, asset),
+  setInspectOptions: async (gameId, options) => {
+    gamesApi.localGame(gameId)
+    const engine = options.engine && ENGINES.test(options.engine) ? options.engine : undefined
+    const mappings = options.mappings && /\.usmap$/i.test(options.mappings) && existsSync(options.mappings) ? options.mappings : undefined
+    return updateSettings({ inspect: { ...settings().inspect, [gameId]: { engine, mappings } } })
+  },
+  pickMappings: async () => {
+    const r = await dialog.showOpenDialog(window!, { title: 'Pick the game’s mappings file', properties: ['openFile'], filters: [{ name: 'Mappings', extensions: ['usmap'] }] })
+    return r.canceled ? null : r.filePaths[0] ?? null
+  },
   studioSend: (id, text, tags) => studio.send(id, text, tags),
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
@@ -602,6 +615,7 @@ void app.whenReady().then(async () => {
   protocol.handle('himo-art', artHandler)
   protocol.handle('himo-studio', studioFileHandler)
   protocol.handle('himo-mod', modFileHandler)
+  setTimeout(() => pruneExports(), 60_000)
   // No page in Himo needs the camera, microphone, location, notifications or the like.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)

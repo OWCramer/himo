@@ -73,3 +73,25 @@ describe('looking inside a .pak', () => {
     expect(archiveEntries('  12  0x00ab  Game\\Content\\B.uasset')).toEqual(['Game/Content/B.uasset'])
   })
 })
+
+describe('showing a mod’s assets', () => {
+  it('only serves what it made, and needs its tool', async () => {
+    const { mkdtempSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { paths } = await import('../src/main/store')
+    paths.data = mkdtempSync(join(tmpdir(), 'himo-inspect-'))
+    const { exportFilePath, ENGINES } = await import('../src/main/inspect')
+    expect(exportFilePath('../../etc', 'passwd')).toBeNull()
+    expect(exportFilePath('a'.repeat(24), 'nothing.glb')).toBeNull()
+    const { mkdirSync } = await import('node:fs')
+    mkdirSync(join(paths.data, 'inspect', 'a'.repeat(24)), { recursive: true })
+    expect(() => exportFilePath('a'.repeat(24), '../../x')).toThrow()
+    expect(ENGINES.test('GAME_UE4_27')).toBe(true)
+    expect(ENGINES.test('GAME_UE4_27 -o C:\\')).toBe(false)
+    const { devTools } = await import('../src/main/studio/devtools')
+    const cue = devTools().find((t) => t.id === 'cue4parse')!
+    expect(cue).toMatchObject({ installed: false, canInstall: process.platform === 'win32' && process.arch !== 'ia32' })
+    expect(cue.note).toMatch(/Oodle/)
+  })
+})

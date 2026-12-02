@@ -1,13 +1,14 @@
 import { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import { Box, ChevronDown, ChevronRight, FileArchive, FileText, Film, Image, Layers, Music, Puzzle, Search, Shapes, Table } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Box, ChevronDown, ChevronRight, Eye, FileArchive, FileText, Film, Image, Layers, Music, Puzzle, Search, Shapes, Table } from 'lucide-react'
 import type { InstalledMod } from '@shared/types'
-import { errorText, himo } from '../lib/api'
+import { errorText, himo, useSettings } from '../lib/api'
+import { toast } from '../App'
 import { assetSummary, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
-import { modUrl, previewKind } from '../lib/preview'
+import { exportUrl, modUrl, previewKind } from '../lib/preview'
 import { FileView } from './studio/Preview'
 import { ToolRow, useStudioTools } from './studio/Tools'
-import { cx, Dialog, Input, Spinner } from './ui'
+import { Button, cx, Dialog, Input, Spinner } from './ui'
 
 const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   mesh: <Box className="size-3.5" />, texture: <Image className="size-3.5" />, material: <Layers className="size-3.5" />, animation: <Film className="size-3.5" />,
@@ -64,7 +65,7 @@ export function InspectMod({ gameId, mod, onClose }: { gameId: string; mod: Inst
             <div className="min-h-0 overflow-y-auto">
               {!first ? <Overview gameId={gameId} mod={mod} />
                 : first.type === 'file' ? <FilePane gameId={gameId} mod={mod} path={first.path} />
-                : <AssetPane archive={first.archive} asset={first.asset} />}
+                : <AssetPane key={`${first.archive}|${first.asset.path}`} gameId={gameId} mod={mod} archive={first.archive} asset={first.asset} />}
             </div>
           </div>
         )}
@@ -141,18 +142,86 @@ function FilePane({ gameId, mod, path }: { gameId: string; mod: InstalledMod; pa
   )
 }
 
-function AssetPane({ archive, asset }: { archive: string; asset: PakAsset }) {
+const ENGINES: Array<[string, string]> = [
+  ['GAME_UE5_LATEST', 'Unreal 5 (newest)'], ['GAME_UE5_6', 'Unreal 5.6'], ['GAME_UE5_5', 'Unreal 5.5'], ['GAME_UE5_4', 'Unreal 5.4'], ['GAME_UE5_3', 'Unreal 5.3'],
+  ['GAME_UE5_2', 'Unreal 5.2'], ['GAME_UE5_1', 'Unreal 5.1'], ['GAME_UE5_0', 'Unreal 5.0'], ['GAME_UE4_27', 'Unreal 4.27'], ['GAME_UE4_26', 'Unreal 4.26'],
+  ['GAME_UE4_25', 'Unreal 4.25'], ['GAME_UE4_24', 'Unreal 4.24'], ['GAME_UE4_23', 'Unreal 4.23'], ['GAME_UE4_22', 'Unreal 4.22'], ['GAME_UE4_21', 'Unreal 4.21'], ['GAME_UE4_20', 'Unreal 4.20'],
+]
+
+function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: InstalledMod; archive: string; asset: PakAsset }) {
   const [one] = KIND_LABELS[asset.kind]
+  const settings = useSettings()
+  const tools = useStudioTools()
+  const options = settings.data?.inspect?.[gameId] ?? {}
+  const viewable = /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other')
+  const [asked, setAsked] = useState(asset.kind === 'mesh' || asset.kind === 'texture')
+  const preview = useQuery({
+    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, tools.data?.find((t) => t.id === 'cue4parse')?.installed],
+    queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path),
+    enabled: viewable && asked && !/\.utoc$/i.test(archive),
+    staleTime: Infinity,
+    retry: false,
+  })
+  const missing = tools.data?.find((t) => t.id === preview.data?.missing)
+  const shown = preview.data?.id ? preview.data.files[0] : undefined
   return (
-    <div className="flex flex-col gap-3 rounded-lg bg-surface-2/60 p-4">
-      <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span>{asset.path.split('/').pop()!.replace(/\.(uasset|umap)$/i, '')}</div>
+    <div className="flex h-full flex-col gap-3">
+      <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(/\.(uasset|umap)$/i, '')}</span></div>
+      {viewable && !/\.utoc$/i.test(archive) && (
+        !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
+          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the pak…</div>
+          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a .pak, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
+          : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
+          : preview.data?.error ? <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
+          : shown && preview.data?.id ? (
+            <>
+              <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" />
+              {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
+            </>
+          ) : null
+      )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
         <dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd>
         <dt className="text-faint">In</dt><dd className="font-mono break-all">{archive}</dd>
         <dt className="text-faint">Path</dt><dd className="font-mono break-all">{asset.path}</dd>
         {asset.parts.length > 1 && <><dt className="text-faint">Files</dt><dd className="font-mono">{asset.parts.map((p) => p.split('/').pop()).join(', ')}</dd></>}
       </dl>
-      <p className="text-xs text-muted">This is a cooked Unreal asset, packed for the game. Mods that replace a game asset use the same path as the original, so the path says what this one changes.</p>
+      {viewable && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
+      {/\.utoc$/i.test(archive) && <p className="text-xs text-muted">Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo lists what’s in them but can’t show it.</p>}
+    </div>
+  )
+}
+
+/** How a game's mods are read: its Unreal version, and its mappings file if it needs one. */
+function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: string; mappings?: string }) {
+  const client = useQueryClient()
+  const [open, setOpen] = useState(false)
+  async function save(next: { engine?: string; mappings?: string }) {
+    try { client.setQueryData(['settings'], await himo.setInspectOptions(gameId, { engine, mappings, ...next })) } catch (e) { toast('error', errorText(e)) }
+  }
+  return (
+    <div className="rounded-lg border border-line">
+      <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted hover:text-text">
+        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}Options for reading this game’s mods
+        <span className="ml-auto text-faint">{ENGINES.find(([v]) => v === engine)?.[1] ?? 'Unreal 5 (newest)'}{mappings ? ' · mappings' : ''}</span>
+      </button>
+      {open && (
+        <div className="flex flex-col gap-3 border-t border-line p-3 text-xs">
+          <label className="flex items-center gap-3">
+            <span className="w-28 shrink-0 text-muted">Unreal version</span>
+            <select value={engine ?? 'GAME_UE5_LATEST'} onChange={(e) => void save({ engine: e.target.value })} className="h-8 flex-1 rounded-md border border-line bg-surface px-2">
+              {ENGINES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            </select>
+          </label>
+          <div className="flex items-center gap-3">
+            <span className="w-28 shrink-0 text-muted">Mappings file</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={mappings}>{mappings ? mappings.split(/[\\/]/).pop() : 'None'}</span>
+            <Button size="sm" onClick={() => void himo.pickMappings().then((m) => { if (m) void save({ mappings: m }) })}>Choose…</Button>
+            {mappings && <Button size="sm" variant="ghost" onClick={() => void save({ mappings: '' })}>Clear</Button>}
+          </div>
+          <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap), which modding communities publish per game.</p>
+        </div>
+      )}
     </div>
   )
 }

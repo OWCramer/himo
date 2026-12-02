@@ -19,3 +19,8 @@ export function studioUrl(projectId: string, rev: string, path: string): string 
 export function modUrl(gameId: string, key: string, path: string): string {
   return `himo-mod://m/${encodeURIComponent(gameId)}/${encodeURIComponent(key)}/${path.split('/').map(encodeURIComponent).join('/')}`
 }
+
+/** A model or picture Inspect made from a mod's asset. */
+export function exportUrl(id: string, path: string): string {
+  return `himo-mod://x/${id}/${path.split('/').map(encodeURIComponent).join('/')}`
+}
