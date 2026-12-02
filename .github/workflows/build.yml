@@ -89,7 +89,7 @@ jobs:
       # variables. None of them are secret; the sign-in is GitHub's OIDC token.
       - name: Sign in to Azure (code signing)
         if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_CLIENT_ID != ''
-        uses: azure/login@v2
+        uses: azure/login@v3
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
