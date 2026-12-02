@@ -47,7 +47,7 @@ export async function agents(fresh = false): Promise<StudioAgent[]> {
     const path = findAgent(id)
     if (!path) return { id, name: NAMES[id] }
     const version = await new Promise<string | undefined>((resolve) => {
-      const child = execFile(path, ['--version'], { timeout: 15_000, windowsHide: true, shell: needsShell(path) }, (err, out) => resolve(err ? undefined : out.trim().split('\n')[0]?.slice(0, 60)))
+      const child = execFile(path, ['--version'], { cwd: homedir(), timeout: 15_000, windowsHide: true, shell: needsShell(path) }, (err, out) => resolve(err ? undefined : out.trim().split('\n')[0]?.slice(0, 60)))
       child.stdin?.end()
     })
     return { id, name: NAMES[id], path, version }

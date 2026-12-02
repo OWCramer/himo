@@ -34,6 +34,11 @@ function log(error: unknown): void {
 process.on('uncaughtException', log)
 process.on('unhandledRejection', log)
 
+// Out of Himo's own folder: everything Himo starts works in its working folder, and on Windows a
+// program left running there (Codex's background helper, say) keeps the folder in use, so an
+// update can't replace Himo's files.
+try { process.chdir(app.getPath('home')) } catch { /* stays where it is */ }
+
 // One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
 if (!app.requestSingleInstanceLock()) app.quit()
 
