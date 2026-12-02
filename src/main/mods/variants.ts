@@ -22,7 +22,8 @@ export function findVariants(files: string[]): VariantGroup[] {
 
 /** The groups where more than one option is on: what to ask the user about. */
 export function variantsToPick(mod: InstalledMod, files: string[]): VariantGroup[] {
-  if (mod.allVariants) return []
+  // A loader's builds for different runtimes (MelonLoader's net35, net6…) are all needed.
+  if (mod.allVariants || mod.loader) return []
   const off = new Set(mod.off ?? [])
   return findVariants(files).filter((g) => g.options.filter((o) => o.files.some((f) => !off.has(f))).length > 1)
 }
@@ -69,6 +70,12 @@ export function differences(names: string[]): string[] | null {
   return parts
 }
 
+/** Folders for a runtime or platform: a program's builds, which it picks from itself. */
+const BUILD_FOLDER = /^(net(standard|coreapp)?\d[\d.]*|net\d+-\w+|x86|x64|x86_64|amd64|arm64|aarch64|win(32|64|-x64|-x86|-arm64)?|linux(64|-x64)?|mac(os)?|osx|32-?bit|64-?bit|bin|lib|runtimes?|native|managed)$/i
+/** Files a program is made of, rather than a mod's content: the same names in two folders don't
+ *  make them versions of each other. */
+const PROGRAM_FILE = /\.(dll|so|dylib|exe|pdb|xml|json|config|deps|runtimeconfig|ini|txt|md|log|cfg|toml|yaml|yml)$/i
+
 function siblingFolders(files: string[]): VariantGroup[] {
   // parent folder → child folder → the files under it, relative to the child.
   const tree = new Map<string, Map<string, Set<string>>>()
@@ -86,7 +93,7 @@ function siblingFolders(files: string[]): VariantGroup[] {
   const out: VariantGroup[] = []
   for (const [parent, kids] of tree) {
     if (kids.size < 2) continue
-    const names = [...kids.keys()]
+    const names = [...kids.keys()].filter((n) => !BUILD_FOLDER.test(n))
     // Folders are versions of each other when most of what's in them has the same names.
     const alike = names.filter((a) => names.some((b) => b !== a && overlap(kids.get(a)!, kids.get(b)!) >= 0.5))
     if (alike.length < 2) continue
@@ -98,7 +105,11 @@ function siblingFolders(files: string[]): VariantGroup[] {
 }
 
 function overlap(a: Set<string>, b: Set<string>): number {
+  const content = (s: Set<string>): string[] => [...s].filter((x) => !PROGRAM_FILE.test(x))
+  const ca = content(a)
+  const cb = new Set(content(b))
+  if (!ca.length || !cb.size) return 0
   let same = 0
-  for (const x of a) if (b.has(x)) same++
-  return same / Math.min(a.size, b.size)
+  for (const x of ca) if (cb.has(x)) same++
+  return same / Math.min(ca.length, cb.size)
 }

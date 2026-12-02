@@ -28,6 +28,10 @@ describe('mods that come in versions', () => {
     const files = ['~mods/White/Remielle_P.pak', '~mods/Black/Remielle_P.pak', '~mods/readme.txt']
     expect(findVariants(files)).toEqual([{ folder: '~mods', options: [{ label: 'White', files: ['~mods/White/Remielle_P.pak'] }, { label: 'Black', files: ['~mods/Black/Remielle_P.pak'] }] }])
     expect(findVariants(['Data/meshes/armor/a.nif', 'Data/textures/armor/a.dds'])).toEqual([])
+    // A loader's builds for different runtimes, and programs' own files, aren't versions to pick from.
+    expect(findVariants(['MelonLoader/net35/MelonLoader.dll', 'MelonLoader/net35/0Harmony.dll', 'MelonLoader/net6/MelonLoader.dll', 'MelonLoader/net6/0Harmony.dll', 'MelonLoader/net472/MelonLoader.dll'])).toEqual([])
+    expect(findVariants(['Plugin/A/Thing.dll', 'Plugin/A/Thing.json', 'Plugin/B/Thing.dll', 'Plugin/B/Thing.json'])).toEqual([])
+    expect(findVariants(['Data/1080p/Textures/sky.dds', 'Data/4K/Textures/sky.dds'])).toHaveLength(1)
   })
 
   it('turns files off, deletes them, and notices files deleted outside Himo', async () => {
