@@ -82,6 +82,12 @@ export class History {
     return looksLikeText(bytes) ? bytes.toString('utf8') : null
   }
 
+  /** Where a file of a snapshot is kept (to read, never to change); null if it isn't in it. */
+  objectPath(id: string, path: string): string | null {
+    const f = this.load(id)?.files[path]
+    return f ? this.object(f.hash) : null
+  }
+
   private object(hash: string): string { return join(this.objects, hash.slice(0, 2), hash) }
 
   /** Deletes the whole history. */

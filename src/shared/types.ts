@@ -410,6 +410,15 @@ export interface HimoApi {
   studioDiff(projectId: string, changesId: string, path: string): Promise<{ before: string | null; after: string | null }>
   /** Forgets the project's chat and history; the mod stays installed. */
   studioDelete(projectId: string): Promise<void>
+  /** Installs (or just records) a mod the agent suggested, or dismisses it. */
+  studioSuggestion(projectId: string, itemId: string, accept: boolean): Promise<StudioProject>
+  /** The mod's files as they are now. */
+  studioFiles(projectId: string): Promise<StudioFile[]>
+  /** Saves the mod as a .zip, where the user picks; the path, or null if they cancelled. */
+  studioExport(projectId: string): Promise<string | null>
+  /** Programs the agent can use that Himo doesn't ship (Unreal's .pak tools). */
+  studioTools(): Promise<StudioToolStatus[]>
+  studioInstallTool(id: StudioToolId): Promise<StudioToolStatus[]>
   /** Switches to another profile: its mods go into the game, the current one's come out. */
   switchProfile(gameId: string, profileId: string): Promise<GameDetail>
   /** A new profile, a copy of the current one or with every mod off, switched to. */
@@ -430,7 +439,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -468,6 +477,42 @@ export type StudioItem =
   | { kind: 'approval'; id: string; at: string; tool: string; detail: string; status: 'waiting' | 'allowed' | 'denied' }
   | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean }
   | { kind: 'note'; id: string; at: string; text: string; tone?: 'error' }
+  /** A mod the agent suggests the mod needs (or would help): the user installs it, or not. */
+  | { kind: 'suggestion'; id: string; at: string; mod: StudioSuggestedMod; why: string; requirement: boolean; status: 'open' | 'installing' | 'done' | 'dismissed' | 'failed' }
+  /** A program the agent needs that isn't installed, with a button to install it. */
+  | { kind: 'setup'; id: string; at: string; tool: StudioToolId; why: string }
+  /** A file the agent wants the user to look at (a picture, a model, a sound). */
+  | { kind: 'preview'; id: string; at: string; path: string; root: 'mod' | 'work'; caption?: string }
+
+export interface StudioSuggestedMod {
+  name: string
+  source?: RemoteSource
+  modId?: string
+  url?: string
+  summary?: string
+  thumbnail?: string
+  /** It's installed already (by key): accepting only records it as a requirement. */
+  installedKey?: string
+}
+
+export type StudioToolId = 'repak' | 'retoc'
+
+export interface StudioToolStatus {
+  id: StudioToolId
+  name: string
+  what: string
+  site: string
+  installed: boolean
+  /** Himo's own copy (not one the user installed themselves). */
+  own: boolean
+  /** Himo has a build of it for this computer. */
+  canInstall: boolean
+  /** What to do when it hasn't. */
+  otherwise: string
+}
+
+/** A file of a Studio mod, for the Files list. */
+export interface StudioFile { path: string; size: number }
 
 export interface StudioProject {
   id: string

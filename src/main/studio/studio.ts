@@ -5,16 +5,18 @@
 import { execFile, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { extname, join, relative, resolve, sep } from 'node:path'
+import { dirname, extname, join, relative, resolve, sep } from 'node:path'
 import { createInterface } from 'node:readline'
-import type { InstalledMod, RemoteSource, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary } from '@shared/types'
-import { detail, folderOf, games, localGame, modEdited, studioMod, toGame } from '../games'
-import { SOURCES } from '../jobs'
+import type { InstalledMod, RemoteSource, StudioAgentId, StudioFile, StudioItem, StudioPermission, StudioProject, StudioSuggestedMod, StudioSummary, StudioToolId } from '@shared/types'
+import { addRequirement, detail, folderOf, games, localGame, modEdited, studioMod, toGame } from '../games'
+import { SOURCES, trackedInstall, trackedLink } from '../jobs'
+import { resolveModLink } from '../links'
 import { engineOf } from '../loaders'
 import { paths, readJson, settings, writeJson } from '../store'
 import { agents, findAgent, startAgent } from './agents'
 import { openRun, type McpContent, type McpTool } from './mcp'
 import { changesBetween, History, looksLikeText, walk } from './snapshots'
+import { DEV_TOOLS, MissingTool, runDevTool } from './devtools'
 
 /**
  * AI Studio: making and changing mods by talking to a coding agent (the user's Claude Code or
@@ -31,6 +33,8 @@ const projectFile = (id: string): string => {
   return join(dir(), 'projects', `${id}.json`)
 }
 const cwdOf = (p: StudioProject): string => folderOf(p.gameId).modDir(p.modKey)
+/** Where the agent unpacks things to work on (a .pak's contents): outside the mod, so it doesn't go into the game. */
+export const workDirOf = (id: string): string => { projectFile(id); return join(dir(), 'work', id) }
 const historyOf = (p: StudioProject): History => new History(join(dir(), 'history', p.id), folderOf(p.gameId).modDir(p.modKey))
 
 /** Projects being worked on now: the agent's process, and questions waiting for the user. */
@@ -106,7 +110,55 @@ export function remove(id: string): void {
   stop(id)
   rmSync(projectFile(id), { force: true })
   rmSync(join(dir(), 'history', id), { recursive: true, force: true })
+  rmSync(workDirOf(id), { recursive: true, force: true })
 }
+
+/** The user's answer to a suggested mod: installs it (or, if it's installed, just records it) and
+ *  notes it as one the project's mod needs. */
+export async function suggestion(id: string, itemId: string, accept: boolean): Promise<StudioProject> {
+  const p = live.get(id)?.project ?? load(id)
+  const s = p.items.find((i) => i.id === itemId && i.kind === 'suggestion') as Extract<StudioItem, { kind: 'suggestion' }> | undefined
+  if (!s) throw new Error('That suggestion is gone.')
+  if (s.status !== 'open' && s.status !== 'failed') return p
+  if (!accept) { s.status = 'dismissed'; publish(p); return p }
+  const { mod } = s
+  const record = async (): Promise<void> => {
+    if (s.requirement) await addRequirement(p.gameId, p.modKey, { name: mod.name, source: mod.source, modId: mod.modId, url: mod.url })
+  }
+  if (mod.installedKey) {
+    await record()
+    s.status = 'done'
+    publish(p)
+    return p
+  }
+  s.status = 'installing'
+  publish(p)
+  const job = mod.source && mod.modId ? trackedInstall(p.gameId, mod.source, mod.modId, undefined, {}, s.requirement) : mod.url ? trackedLink(p.gameId, mod.url) : null
+  if (!job) { s.status = 'failed'; publish(p); throw new Error('Himo can’t install that one; open its page instead.') }
+  void job.done.then(async (ok) => {
+    const now = live.get(id)?.project ?? load(id)
+    const it = now.items.find((i) => i.id === itemId) as Extract<StudioItem, { kind: 'suggestion' }> | undefined
+    if (ok) await record().catch(() => {})
+    if (it) { it.status = ok ? 'done' : 'failed'; publish(now) }
+  })
+  return p
+}
+
+/** The mod's files now. */
+export function files(id: string): StudioFile[] {
+  const p = load(id)
+  const root = cwdOf(p)
+  return walk(root).slice(0, 20_000).map((path) => ({ path, size: statSync(join(root, ...path.split('/'))).size }))
+}
+
+/** A file for the preview protocol: in the mod now, in a snapshot, or in the work folder. */
+export function previewFile(id: string, rev: string, path: string): string | null {
+  const p = load(id)
+  if (rev === 'now') return existing(inside(cwdOf(p), path))
+  if (rev === 'work') return existing(inside(workDirOf(id), path))
+  return historyOf(p).objectPath(rev, path)
+}
+const existing = (f: string): string | null => (existsSync(f) && statSync(f).isFile() ? f : null)
 
 export function answer(id: string, approvalId: string, allow: boolean): void {
   live.get(id)?.approvals.get(approvalId)?.(allow)
@@ -205,7 +257,11 @@ function instructions(p: StudioProject): string {
     `You are working inside Himo, a mod manager, on a mod for ${g.name}, ${kind}.`,
     `Your working directory is the mod's own folder. It mirrors the game's folder: when the mod is on, a file at <mod>/Data/x.esp is placed at <game>/Data/x.esp. Make every change inside this folder; never write anywhere else, including the game's folder.`,
     g.profile.modRoot ? `Mods for this game usually go under ${g.profile.modRoot}.` : '',
-    `Himo's MCP tools (server "himo") read what you can't see from here: game_info, list_mods, list_files and read_file (for the game's own files and any installed mod), and mod_page (a mod's description and requirements). They only read.`,
+    `Himo's MCP tools (server "himo") read what you can't see from here: game_info, list_mods, list_files and read_file (for the game's own files and any installed mod), and mod_page (a mod's description and requirements).`,
+    `To find other mods (one to learn from, a framework this mod could build on, or one it needs), use search_mods. When this mod needs another mod to work, or one would clearly help, call suggest_mod: the user gets an Install button, and Himo lists it as this mod's requirement. Don't tell them to download things by hand when suggest_mod can do it.`,
+    `There's a work folder for unpacking things to work on, outside the mod so it doesn't go into the game: ${workDirOf(p.id)}. You can read and write there.`,
+    engine.unreal ? `For Unreal: pak_list/pak_unpack/pak_pack handle .pak files (repak), iostore_list/iostore_unpack/iostore_pack handle UE5 IoStore .utoc/.ucas (retoc). Unpack the game's files into the work folder, change copies there, and pack the result into this mod (Content/Paks/~mods/<Name>_P.pak). If a tool isn't installed, Himo shows the user a button to install it: tell them, and stop until they have.` : '',
+    `To show the user a picture, model or sound you made or changed, call show_file: Himo shows it in the chat with a viewer.`,
     `The user installs and turns mods on in Himo; Himo puts your changes into the game. Explain what you changed in a few plain sentences when you finish. If a change needs a tool that isn't installed (a texture converter, an asset unpacker), say which and why instead of guessing.`,
   ].filter(Boolean).join('\n\n')
 }
@@ -223,6 +279,12 @@ function messageFor(p: StudioProject, text: string, tagged: InstalledMod[]): str
 
 // Claude Code: `claude -p` with its JSON stream; its permission questions come to Himo's
 // `approve` tool and so to the chat.
+
+function workDir(p: StudioProject): string {
+  const d = workDirOf(p.id)
+  mkdirSync(d, { recursive: true })
+  return d
+}
 
 function permissionOf(p: StudioProject): StudioPermission {
   return p.permission ?? (settings().studioAsk !== false ? 'ask' : 'edits')
@@ -245,6 +307,7 @@ function runClaude(p: StudioProject, l: { child?: ChildProcess; stopped?: boolea
     '--permission-mode', permissionOf(p) === 'ask' ? 'manual' : 'acceptEdits',
     '--allowedTools', readOnly.join(','),
     '--append-system-prompt-file', system,
+    '--add-dir', workDir(p),
     ...(p.sessionId ? ['--resume', p.sessionId] : []),
   ]
   let current: Extract<StudioItem, { kind: 'assistant' }> | null = null
@@ -289,7 +352,7 @@ function runClaude(p: StudioProject, l: { child?: ChildProcess; stopped?: boolea
 // Undo is how changes are taken back).
 
 function runCodex(p: StudioProject, l: { child?: ChildProcess; stopped?: boolean }, program: string, prompt: string, mcp: { url: string; token: string }): Promise<void> {
-  const config = ['-c', `mcp_servers.himo.url=${mcp.url}`, '-c', 'mcp_servers.himo.bearer_token_env_var=HIMO_MCP_TOKEN', '-c', 'mcp_servers.himo.default_tools_approval_mode=approve', '-c', 'sandbox_mode=workspace-write']
+  const config = ['--add-dir', workDir(p), '-c', `mcp_servers.himo.url=${mcp.url}`, '-c', 'mcp_servers.himo.bearer_token_env_var=HIMO_MCP_TOKEN', '-c', 'mcp_servers.himo.default_tools_approval_mode=approve', '-c', 'sandbox_mode=workspace-write']
   const args = p.sessionId
     ? ['exec', 'resume', p.sessionId, ...config, '--json', '--skip-git-repo-check', '-']
     : ['exec', ...config, '--json', '--skip-git-repo-check', '-']
@@ -343,7 +406,7 @@ function runProcess(p: StudioProject, l: { child?: ChildProcess; stopped?: boole
 const FRIENDLY: Record<string, string> = { Read: 'Read', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run', Glob: 'Find files', Grep: 'Search', LS: 'List', WebFetch: 'Fetch', WebSearch: 'Search the web', TodoWrite: 'Plan', NotebookEdit: 'Edit' }
 function toolName(name: string): string {
   const himo = /^mcp__himo__(\w+)$/.exec(name)
-  if (himo) return { game_info: 'Look at the game', list_mods: 'List mods', list_files: 'List files', read_file: 'Read', mod_page: 'Read the mod page' }[himo[1]!] ?? himo[1]!
+  if (himo) return { game_info: 'Look at the game', list_mods: 'List mods', list_files: 'List files', read_file: 'Read', mod_page: 'Read the mod page', search_mods: 'Search mods', suggest_mod: 'Suggest a mod', show_file: 'Show', pak_list: 'List .pak', pak_unpack: 'Unpack .pak', pak_pack: 'Pack .pak', iostore_list: 'List IoStore', iostore_unpack: 'Unpack IoStore', iostore_pack: 'Pack IoStore' }[himo[1]!] ?? himo[1]!
   return FRIENDLY[name] ?? name.replace(/^mcp__\w+__/, '')
 }
 function toolDetail(input: unknown, modDir: string): string | undefined {
@@ -358,11 +421,12 @@ const HIDDEN_TOOLS = new Set(['ToolSearch'])
 
 // Himo's tools for the agent.
 
-const READ_TOOLS = ['game_info', 'list_mods', 'list_files', 'read_file', 'mod_page']
+// Tools that change nothing in the mod (suggest_mod only shows the user a card; unpacking goes to the work folder).
+const READ_TOOLS = ['game_info', 'list_mods', 'list_files', 'read_file', 'mod_page', 'search_mods', 'suggest_mod', 'show_file', 'pak_list', 'pak_unpack', 'iostore_list', 'iostore_unpack']
 
 function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) => void> }): McpTool[] {
   const gameDir = (): string => localGame(p.gameId).installPath
-  const modArg = { type: 'string', description: 'A mod’s key (from list_mods) or name. Leave out for the game’s own files.' }
+  const modArg = { type: 'string', description: 'A mod’s key (from list_mods) or name, or "work" for the work folder. Leave out for the game’s own files.' }
   const modByArg = (m: unknown): InstalledMod | null => {
     if (m === undefined || m === null || m === '') return null
     const mods = folderOf(p.gameId).load().mods
@@ -371,7 +435,38 @@ function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) =>
     if (!found) throw new Error(`No installed mod "${String(m)}". list_mods shows them.`)
     return found
   }
-  const rootOf = (m: unknown): string => { const mod = modByArg(m); return mod ? folderOf(p.gameId).modDir(mod.key) : gameDir() }
+  const rootOf = (m: unknown): string => {
+    if (String(m ?? '').toLowerCase() === 'work') return workDir(p)
+    const mod = modByArg(m); return mod ? folderOf(p.gameId).modDir(mod.key) : gameDir()
+  }
+  const thisMod = (): string => folderOf(p.gameId).modDir(p.modKey)
+  /** A tool that isn't installed: a card with its install button, once per turn. */
+  const needs = (e: unknown, why: string): never => {
+    if (e instanceof MissingTool) {
+      if (!p.items.some((i) => i.kind === 'setup' && i.tool === e.tool && !p.items.slice(p.items.indexOf(i)).some((j) => j.kind === 'user'))) {
+        p.items.push(item('setup', { tool: e.tool, why }))
+        publish(p)
+      }
+    }
+    throw e
+  }
+  const fileIn = (m: unknown, path: unknown): string => {
+    const f = inside(rootOf(m), String(path ?? ''))
+    if (!existsSync(f)) throw new Error('No such file or folder.')
+    return f
+  }
+  const unpackTarget = (from: string): string => {
+    const name = from.split(/[\\/]/).pop()!.replace(/\.(pak|utoc)$/i, '') || 'unpacked'
+    const out = inside(workDir(p), name)
+    rmSync(out, { recursive: true, force: true })
+    return out
+  }
+  const listing = (root: string): string => {
+    const list = walk(root)
+    return `${list.length} files in work folder "${relative(workDir(p), root).split(sep).join('/')}" (read and edit them at ${root}):\n${list.slice(0, 300).join('\n')}${list.length > 300 ? `\n… and ${list.length - 300} more` : ''}`
+  }
+  const aes = (a: Record<string, unknown>): string[] => (typeof a.aes_key === 'string' && /^(0x)?[0-9a-f]{64}$|^[A-Za-z0-9+/=]{40,48}$/i.test(a.aes_key) ? ['--aes-key', a.aes_key] : [])
+  const where = { type: 'string', description: 'Whose file: a mod’s key or name, "work" for the work folder, or leave out for the game’s own files.' }
 
   return [
     {
@@ -395,7 +490,7 @@ function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) =>
     },
     {
       name: 'list_files',
-      description: 'Files in a folder of the game, or of an installed mod, with sizes. Recursive, up to 2000 entries.',
+      description: 'Files in a folder of the game, of an installed mod, or of the work folder, with sizes. Recursive, up to 2000 entries.',
       inputSchema: { type: 'object', properties: { mod: modArg, folder: { type: 'string', description: 'A folder inside it, e.g. "Data/Textures". Default: the top.' } } },
       async run(a) {
         const root = rootOf(a.mod)
@@ -435,6 +530,144 @@ function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) =>
         const d = await SOURCES[origin.source as RemoteSource].detail(toGame(p.gameId), origin.sourceId)
         const text = d.description.replace(/<br\s*\/?>/gi, '\n').replace(/<[^>]+>/g, '').replace(/\[\/?[a-z]+(=[^\]]*)?\]/gi, '').replace(/&nbsp;/g, ' ').slice(0, 30_000)
         return JSON.stringify({ name: d.name, author: d.author, version: d.version, url: d.url, requirements: d.requirements.map((r) => ({ name: r.name, url: r.url, optional: r.optional })), files: d.files.slice(0, 20).map((f) => f.name), description: text }, null, 2)
+      },
+    },
+    {
+      name: 'search_mods',
+      description: 'Searches this game’s mods on Nexus Mods, GameBanana and Thunderstore (where the game is on them): to find a mod to learn from, a library or framework this mod could use, or one it needs.',
+      inputSchema: { type: 'object', properties: { query: { type: 'string', description: 'What to look for, e.g. "UE4SS" or "texture pack".' }, site: { type: 'string', enum: ['nexus', 'gamebanana', 'thunderstore'], description: 'Only this site.' } }, required: ['query'] },
+      async run(a) {
+        const game = toGame(p.gameId)
+        const sites = (['nexus', 'gamebanana', 'thunderstore'] as const).filter((s) => !a.site || a.site === s)
+        const found = await Promise.all(sites.map(async (site) => {
+          try {
+            const r = await SOURCES[site].browse(game, { query: String(a.query ?? '').slice(0, 100) })
+            if (r.unavailable) return { site, note: r.unavailable, mods: [] }
+            return { site, mods: r.items.slice(0, 10).map((m) => ({ id: m.id, name: m.name, author: m.author, summary: m.summary.slice(0, 200), downloads: m.downloads, updated: m.updated, url: m.url })) }
+          } catch (e) { return { site, note: (e as Error).message, mods: [] } }
+        }))
+        const installed = folderOf(p.gameId).load().mods.map((m) => `${m.source}:${m.sourceId}`)
+        return JSON.stringify(found.map((f) => ({ ...f, mods: f.mods.map((m) => ({ ...m, installed: installed.includes(`${f.site}:${m.id}`) || undefined })) })), null, 2)
+      },
+    },
+    {
+      name: 'suggest_mod',
+      description: 'Shows the user a mod with an Install button: one this mod needs (requirement: true, the default; once installed it’s listed as this mod’s requirement) or one that would help. Name it by site and id (from search_mods), by its page link, or by an installed mod’s key. Doesn’t wait for the user; carry on.',
+      inputSchema: { type: 'object', properties: { site: { type: 'string', enum: ['nexus', 'gamebanana', 'thunderstore'] }, id: { type: 'string' }, url: { type: 'string' }, mod: { type: 'string', description: 'An installed mod’s key or name.' }, why: { type: 'string', description: 'One sentence for the user.' }, requirement: { type: 'boolean' } }, required: ['why'] },
+      async run(a) {
+        const game = toGame(p.gameId)
+        let mod: StudioSuggestedMod
+        const installedMod = a.mod ? modByArg(a.mod) : null
+        if (installedMod) {
+          if (installedMod.key === p.modKey) throw new Error('That’s this mod.')
+          mod = { name: installedMod.name, source: installedMod.source as RemoteSource, modId: installedMod.sourceId, url: installedMod.url, installedKey: installedMod.key }
+        } else {
+          let source = a.site as RemoteSource | undefined
+          let modId = a.id ? String(a.id) : undefined
+          const url = typeof a.url === 'string' && /^https:\/\//i.test(a.url) ? a.url : undefined
+          if (url && !(source && modId)) {
+            const t = await resolveModLink(url, [game], game.id).catch(() => null)
+            if (t) { source = t.source; modId = t.modId }
+          }
+          if (source && modId) {
+            if (!['nexus', 'gamebanana', 'thunderstore'].includes(source)) throw new Error('Unknown site.')
+            const d = await SOURCES[source].detail(game, modId)
+            const there = folderOf(p.gameId).load().mods.find((m) => m.source === source && m.sourceId === modId)
+            mod = { name: d.name, source, modId, url: d.url, summary: d.summary?.slice(0, 300), thumbnail: d.images?.[0], installedKey: there?.key }
+          } else if (url && /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+/i.test(url)) {
+            mod = { name: url.replace(/^https:\/\/github\.com\//i, '').split('/').slice(0, 2).join('/'), url }
+          } else throw new Error('Name the mod by site and id, a mod page link (Nexus, GameBanana, Thunderstore or GitHub), or an installed mod.')
+        }
+        const s = item('suggestion', { mod, why: String(a.why ?? '').slice(0, 400), requirement: a.requirement !== false, status: 'open' })
+        p.items.push(s)
+        publish(p)
+        return `Shown to the user${mod.installedKey ? ' (it’s installed already; accepting lists it as a requirement)' : ' with an Install button'}. They decide; don’t wait for it.`
+      },
+    },
+    {
+      name: 'show_file',
+      description: 'Shows the user a file in the chat with a viewer: pictures (PNG, JPEG, WebP, GIF, BMP, TGA, DDS), 3D models (glTF/GLB, OBJ, FBX, STL, PLY) and sounds (WAV, OGG, MP3, FLAC). Use it to show what you made or changed.',
+      inputSchema: { type: 'object', properties: { path: { type: 'string', description: 'Relative to this mod’s folder, or to the work folder with where: "work".' }, where: { type: 'string', enum: ['mod', 'work'] }, caption: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const work = a.where === 'work'
+        const base = work ? workDir(p) : thisMod()
+        const f = inside(base, String(a.path ?? ''))
+        if (!existsSync(f) || !statSync(f).isFile()) return 'No such file.'
+        const rel = relative(base, f).split(sep).join('/')
+        p.items.push(item('preview', { path: rel, root: work ? 'work' : 'mod', caption: typeof a.caption === 'string' ? a.caption.slice(0, 300) : undefined }))
+        publish(p)
+        return 'Shown.'
+      },
+    },
+    {
+      name: 'pak_list',
+      description: 'Lists the files in an Unreal Engine .pak (repak).',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, aes_key: { type: 'string', description: 'The game’s AES key, if its paks are encrypted.' } }, required: ['path'] },
+      async run(a) {
+        const f = fileIn(a.mod, a.path)
+        const out = await runDevTool('repak', [...aes(a), 'list', f], dirname(f)).catch((e) => needs(e, 'To look inside the game’s .pak files.'))
+        return out.length > 60_000 ? `${out.slice(0, 60_000)}\n…` : out
+      },
+    },
+    {
+      name: 'pak_unpack',
+      description: 'Unpacks an Unreal Engine .pak (the game’s, or a mod’s) into the work folder, where you can read and edit its files. Returns where. Cooked assets (.uasset/.uexp) are binary.',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, aes_key: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const f = fileIn(a.mod, a.path)
+        const out = unpackTarget(f)
+        await runDevTool('repak', [...aes(a), 'unpack', '--output', out, f], dirname(f)).catch((e) => needs(e, 'To unpack the .pak file.'))
+        return listing(out)
+      },
+    },
+    {
+      name: 'pak_pack',
+      description: 'Packs a folder (usually in the work folder) into a .pak inside this mod. Unreal loads mod paks from Content/Paks/~mods, and their names end in _P (e.g. Content/Paks/~mods/MyMod_P.pak). The pak version must match the game’s (pak_list or the game’s own paks tell); the mount point is usually ../../../.',
+      inputSchema: { type: 'object', properties: { folder: { type: 'string', description: 'Relative to the work folder.' }, output: { type: 'string', description: 'Relative to this mod’s folder, ending in .pak.' }, version: { type: 'string', description: 'V8B (default), V9, V11…' }, mount_point: { type: 'string' } }, required: ['folder', 'output'] },
+      async run(a) {
+        const from = inside(workDir(p), String(a.folder ?? ''))
+        if (!existsSync(from)) throw new Error('No such folder in the work folder.')
+        const to = inside(thisMod(), String(a.output ?? ''))
+        if (!/\.pak$/i.test(to)) throw new Error('The output must end in .pak.')
+        mkdirSync(dirname(to), { recursive: true })
+        const args = ['pack', ...(typeof a.version === 'string' && /^V\d+[A-Z]?$/.test(a.version) ? ['--version', a.version] : []), ...(typeof a.mount_point === 'string' && a.mount_point.length < 200 ? ['--mount-point', a.mount_point] : []), from, to]
+        return await runDevTool('repak', args, workDir(p)).catch((e) => needs(e, 'To pack the mod’s .pak file.'))
+      },
+    },
+    {
+      name: 'iostore_list',
+      description: 'Lists the files in an Unreal Engine 5 IoStore container (.utoc, with its .ucas) (retoc).',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, aes_key: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const f = fileIn(a.mod, a.path)
+        const out = await runDevTool('retoc', [...aes(a), 'list', f], dirname(f)).catch((e) => needs(e, 'To look inside the game’s .utoc files.'))
+        return out.length > 60_000 ? `${out.slice(0, 60_000)}\n…` : out
+      },
+    },
+    {
+      name: 'iostore_unpack',
+      description: 'Converts an IoStore container (a .utoc, or a Paks folder of them) to legacy assets in the work folder, to read and edit (retoc to-legacy). Use filter to take only some assets: whole games are big.',
+      inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, filter: { type: 'string', description: 'Only assets whose name contains this.' }, aes_key: { type: 'string' } }, required: ['path'] },
+      async run(a) {
+        const f = fileIn(a.mod, a.path)
+        const out = unpackTarget(f)
+        const filter = typeof a.filter === 'string' && a.filter ? ['--filter', a.filter.slice(0, 200)] : []
+        await runDevTool('retoc', [...aes(a), 'to-legacy', ...filter, f, out], dirname(f), 30 * 60_000).catch((e) => needs(e, 'To unpack the game’s .utoc files.'))
+        return listing(out)
+      },
+    },
+    {
+      name: 'iostore_pack',
+      description: 'Converts legacy assets (a work folder, or a .pak) to an IoStore container inside this mod (retoc to-zen): writes the .utoc, .ucas and a small .pak, which go together in Content/Paks/~mods with names ending in _P. version is the game’s engine, e.g. UE5_4.',
+      inputSchema: { type: 'object', properties: { folder: { type: 'string', description: 'Relative to the work folder.' }, output: { type: 'string', description: 'Relative to this mod’s folder, ending in .utoc.' }, version: { type: 'string' } }, required: ['folder', 'output', 'version'] },
+      async run(a) {
+        const from = inside(workDir(p), String(a.folder ?? ''))
+        if (!existsSync(from)) throw new Error('No such folder or file in the work folder.')
+        const to = inside(thisMod(), String(a.output ?? ''))
+        if (!/\.utoc$/i.test(to)) throw new Error('The output must end in .utoc.')
+        if (typeof a.version !== 'string' || !/^UE\d_\d+$/.test(a.version)) throw new Error('version looks like UE5_4.')
+        mkdirSync(dirname(to), { recursive: true })
+        return await runDevTool('retoc', ['to-zen', '--version', a.version, from, to], workDir(p), 30 * 60_000).catch((e) => needs(e, 'To pack the mod’s .utoc files.'))
       },
     },
     {

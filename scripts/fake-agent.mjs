@@ -22,6 +22,19 @@ out({ type: 'system', subtype: 'init', session_id: resumed ?? 'fake-session' })
 const mods = JSON.parse(await call('list_mods', {}))
 const tagged = /key (\w+)/.exec(prompt)?.[1]
 const peek = tagged ? (await call('list_files', { mod: tagged })).split('\n')[0] : ''
+// "Suggest…": the tools that show the user something (a mod to install, a missing tool, a file).
+if (/^suggest/i.test(prompt.trim()) && tagged) {
+  await call('suggest_mod', { mod: tagged, why: 'It needs this to work.' })
+  await call('pak_list', { mod: 'work', path: '.' }).catch(() => {})
+  writeFileSync(join(process.cwd(), 'pic.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64'))
+  await call('show_file', { path: 'pic.png', caption: 'A red dot' })
+  if (/cube/i.test(prompt)) {
+    const v = [[-1, -1, -1], [1, -1, -1], [1, 1, -1], [-1, 1, -1], [-1, -1, 1], [1, -1, 1], [1, 1, 1], [-1, 1, 1]]
+    const f = [[1, 2, 3, 4], [5, 8, 7, 6], [1, 5, 6, 2], [2, 6, 7, 3], [3, 7, 8, 4], [5, 1, 4, 8]]
+    writeFileSync(join(process.cwd(), 'cube.obj'), [...v.map((x) => `v ${x.join(' ')}`), ...f.map((x) => `f ${x.join(' ')}`)].join('\n'))
+    await call('show_file', { path: 'cube.obj', caption: 'A cube' })
+  }
+}
 const answer = JSON.parse(await call('approve', { tool_name: 'Write', input: { file_path: join(process.cwd(), 'hello.txt'), content: prompt.slice(-40) } }))
 if (answer.behavior === 'allow') writeFileSync(join(process.cwd(), 'hello.txt'), `${prompt.trim().split('\n')[0]}\n`)
 const text = `${answer.behavior === 'allow' ? 'Wrote hello.txt' : 'Didn’t write anything'}. The game has ${mods.length} mods.${peek ? ` Tagged mod starts with ${peek.split('\t')[0]}.` : ''}${resumed ? ' (resumed)' : ''}`

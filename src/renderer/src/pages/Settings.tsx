@@ -5,6 +5,7 @@ import type { NexusStatus, Settings, UpdateState } from '@shared/types'
 import { errorText, himo, useHimoEvent, useSettings } from '../lib/api'
 import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/ui'
 import { toast } from '../App'
+import { ToolRow, useStudioTools } from './Studio'
 
 export function SettingsPage() {
   const { data: settings } = useSettings()
@@ -51,6 +52,7 @@ export function SettingsPage() {
           <Row label="Ask before each change" detail="New chats start with Claude Code asking in Himo’s chat before it edits a file or runs a command. Off: it edits the mod’s files without asking (it still asks before anything else). Each chat can change this under its message box. (Codex doesn’t ask; it can only change the mod’s folder, and Undo takes changes back.)">
             <Switch label="Ask before each change" checked={settings.studioAsk !== false} onChange={(studioAsk) => void set({ studioAsk })} />
           </Row>
+          <StudioToolsRow />
         </Section>
 
         <UpdatesSection />
@@ -222,5 +224,18 @@ function UpdatesSection() {
         )}
       </Row>
     </Section>
+  )
+}
+
+/** Tools AI Studio's agent can use that Himo doesn't ship (installed from their own releases). */
+function StudioToolsRow() {
+  const tools = useStudioTools()
+  if (!tools.data?.length) return null
+  return (
+    <div className="flex flex-col gap-1 px-4 py-3.5">
+      <div className="text-sm font-medium">Tools for Unreal Engine games</div>
+      <div className="mb-1 text-xs text-muted">The agent uses these to open and make .pak and .utoc files. Installed from each tool’s own GitHub release, at a version Himo has checked.</div>
+      {tools.data.map((t) => <ToolRow key={t.id} tool={t} />)}
+    </div>
   )
 }

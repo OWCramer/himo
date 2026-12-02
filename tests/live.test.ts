@@ -191,3 +191,16 @@ describe.skipIf(!live)('live mod updates', () => {
     expect(games.detail('1966720').updates[now.key]).toBeUndefined()
   }, 240_000)
 })
+
+describe.skipIf(!live)('AI Studio tools', () => {
+  beforeAll(() => { paths.data = mkdtempSync(join(tmpdir(), 'himo-live-tools-')) })
+
+  it('installs the pinned tools from their releases (hash checked) and runs them', async () => {
+    const { devTools, installDevTool, runDevTool } = await import('../src/main/studio/devtools')
+    for (const t of devTools().filter((x) => x.canInstall && !x.installed)) {
+      const after = await installDevTool(t.id)
+      expect(after.find((x) => x.id === t.id)).toMatchObject({ installed: true, own: true })
+      expect(await runDevTool(t.id, ['--version'], tmpdir())).toMatch(new RegExp(t.id))
+    }
+  }, 120_000)
+})

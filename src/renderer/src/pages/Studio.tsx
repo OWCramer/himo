@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Play, Plus, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
-import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary } from '@shared/types'
+import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, Download, ExternalLink, Eye, FileArchive, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Package, Play, Plus, Search, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, Wrench, X } from 'lucide-react'
+import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary, StudioToolId, StudioToolStatus } from '@shared/types'
 import { errorText, himo, useGame, useGames, useSettings } from '../lib/api'
 import { ago } from '../lib/format'
 import { descriptionHtml } from '../lib/markup'
-import { diffLines } from '../lib/diff'
+import { FileDialog, FileView, previewKind, studioUrl, type OpenFile } from '../components/studio/Preview'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Segmented, Spinner } from '../components/ui'
 import { GameArt } from '../components/GameArt'
 import { toast } from '../App'
@@ -197,9 +197,24 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
               </div>
               {installed.length === 1 && <p className="mt-3 text-xs text-faint">Using {installed[0]!.name}.</p>}
             </Step>
+            {game.data?.engine.unreal && <UnrealTools />}
           </div>
         </Card>
       )}
+    </div>
+  )
+}
+
+/** Unreal games keep their files in .pak (and UE5's .utoc) archives; the agent needs these to open them. */
+function UnrealTools() {
+  const tools = useStudioTools()
+  const list = tools.data ?? []
+  if (!list.length || list.every((t) => t.installed)) return null
+  return (
+    <div className="rounded-lg border border-line bg-surface-2/50 p-3">
+      <div className="mb-1 text-sm font-medium">This is an Unreal Engine game</div>
+      <p className="mb-2 text-xs text-muted">Its files are packed in .pak (and, on Unreal 5, .utoc) archives. To open and repack them, the agent uses these free tools. Himo doesn’t include them; install them here (or later, when the agent asks).</p>
+      {list.map((t) => <ToolRow key={t.id} tool={t} />)}
     </div>
   )
 }
@@ -420,7 +435,8 @@ export function StudioProjectPage() {
   const game = useGame(p?.gameId)
   const [text, setText] = useState('')
   const [tags, setTags] = useState<InstalledMod[]>([])
-  const [diff, setDiff] = useState<{ changes: Extract<StudioItem, { kind: 'changes' }>; path: string } | null>(null)
+  const [file, setFile] = useState<OpenFile | null>(null)
+  const [exporting, setExporting] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const count = p?.items.length ?? 0
@@ -457,12 +473,22 @@ export function StudioProjectPage() {
           </div>
           <Button icon={<Play className="size-4" />} disabled={!mod} onClick={() => void act(() => himo.deploy(p.gameId), 'The game has the mod as it is now.')}>Try in Game</Button>
           <IconButton label="The mod’s folder" disabled={!mod} onClick={() => void act(() => himo.openFolder(p.gameId, 'mod', p.modKey))}><FolderOpen className="size-4" /></IconButton>
+          <IconButton label="Export as .zip (to share or upload)" disabled={!mod || exporting} onClick={() => { setExporting(true); void act(async () => { const out = await himo.studioExport(p.id); if (out) toast('success', 'Saved the mod as a .zip.') }).finally(() => setExporting(false)) }}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Package className="size-4" />}</IconButton>
           <IconButton label="Delete project" onClick={() => setDeleting(true)}><Trash2 className="size-4" /></IconButton>
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
           <div className="mx-auto flex max-w-[760px] flex-col gap-3">
-            {p.items.map((i) => <ChatItem key={i.id} item={i} project={p} onAnswer={(allow) => void act(() => himo.studioAnswer(p.id, i.id, allow))} onDiff={(path) => i.kind === 'changes' && setDiff({ changes: i, path })} onUndo={() => void act(async () => set(await himo.studioUndo(p.id, i.id)), 'Undone.')} />)}
+            {p.items.map((i) => (
+              <ChatItem
+                key={i.id}
+                item={i}
+                project={p}
+                onAnswer={(allow) => void act(() => (i.kind === 'suggestion' ? himo.studioSuggestion(p.id, i.id, allow).then(set) : himo.studioAnswer(p.id, i.id, allow)))}
+                onOpen={setFile}
+                onUndo={() => void act(async () => set(await himo.studioUndo(p.id, i.id)), 'Undone.')}
+              />
+            ))}
             {p.running && !p.items.some((i) => i.kind === 'approval' && i.status === 'waiting') && <div className="flex items-center gap-2 text-sm text-muted"><Loader2 className="size-4 animate-spin" />Working…</div>}
             <div ref={end} />
           </div>
@@ -488,8 +514,8 @@ export function StudioProjectPage() {
         </div>
       </div>
 
-      <ChangesPanel project={p} onDiff={(changes, path) => setDiff({ changes, path })} />
-      <DiffDialog project={p} open={diff} onClose={() => setDiff(null)} />
+      <SidePanel project={p} onOpen={setFile} />
+      <FileDialog project={p} open={file} onClose={() => setFile(null)} />
       <Dialog open={deleting} onClose={() => setDeleting(false)} title={`Delete “${p.name}”?`} footer={<><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="danger" onClick={() => void act(async () => { await himo.studioDelete(p.id); await client.invalidateQueries({ queryKey: ['studio-projects'] }); navigate('/studio') })}>Delete Project</Button></>}>
         <p className="text-sm text-muted">The chat and its history (Undo) go. The mod stays installed; uninstall it from the game’s mod list if you don’t want it.</p>
       </Dialog>
@@ -517,7 +543,7 @@ function PermissionPill({ project: p, onChange }: { project: StudioProject; onCh
   )
 }
 
-function ChatItem({ item: i, project, onAnswer, onDiff, onUndo }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onDiff: (path: string) => void; onUndo: () => void }) {
+function ChatItem({ item: i, project, onAnswer, onOpen, onUndo }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onOpen: (f: OpenFile) => void; onUndo: () => void }) {
   const agent = project.agent === 'claude' ? 'Claude Code' : 'Codex'
   switch (i.kind) {
     case 'user':
@@ -562,9 +588,24 @@ function ChatItem({ item: i, project, onAnswer, onDiff, onUndo }: { item: Studio
             <span className="font-medium">{i.undone ? 'Undone: ' : ''}Changed {i.files.length} file{i.files.length === 1 ? '' : 's'}</span>
             {!i.undone && <button className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-text" onClick={onUndo} disabled={project.running}><Undo2 className="size-3.5" />Undo</button>}
           </div>
+          <Thumbnails project={project} files={i.files.filter((f) => f.change !== 'removed').map((f) => f.path)} rev={i.after} onOpen={(path) => onOpen({ path, before: i.before, after: i.after, change: i.files.find((f) => f.path === path)?.change })} />
           <div className="mt-1.5 flex flex-col gap-0.5">
-            {i.files.slice(0, 8).map((f) => <FileRow key={f.path} file={f} onClick={() => onDiff(f.path)} />)}
+            {i.files.slice(0, 8).map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: i.before, after: i.after, change: f.change })} />)}
             {i.files.length > 8 && <span className="text-xs text-faint">and {i.files.length - 8} more (see Changes)</span>}
+          </div>
+        </div>
+      )
+    case 'suggestion':
+      return <SuggestionCard item={i} onAnswer={onAnswer} />
+    case 'setup':
+      return <SetupCard tool={i.tool} why={i.why} />
+    case 'preview':
+      return (
+        <div className="rounded-xl border border-line p-2">
+          <FileView url={studioUrl(project.id, i.root === 'work' ? 'work' : 'now', i.path)} path={i.path} className="h-72" />
+          <div className="mt-2 flex items-center gap-2 px-1 text-xs">
+            <span className="min-w-0 flex-1 truncate"><span className="font-mono text-muted">{i.path}</span>{i.caption && <span className="text-text"> · {i.caption}</span>}</span>
+            {i.root !== 'work' && <button className="inline-flex items-center gap-1 text-muted hover:text-text" onClick={() => onOpen({ path: i.path, after: 'now' })}><Eye className="size-3.5" />Bigger</button>}
           </div>
         </div>
       )
@@ -589,49 +630,141 @@ function FileRow({ file, onClick }: { file: { path: string; change: 'added' | 'c
   )
 }
 
-/** Every change the agent made, newest first. */
-function ChangesPanel({ project, onDiff }: { project: StudioProject; onDiff: (c: Extract<StudioItem, { kind: 'changes' }>, path: string) => void }) {
+/** Pictures among a change's files, small; click for the viewer. */
+function Thumbnails({ project, files, rev, onOpen }: { project: StudioProject; files: string[]; rev: string; onOpen: (path: string) => void }) {
+  const shown = files.filter((f) => previewKind(f)).slice(0, 6)
+  if (!shown.length) return null
+  return (
+    <div className="mt-2 flex flex-wrap gap-1.5">
+      {shown.map((f) => {
+        const kind = previewKind(f)
+        return (
+          <button key={f} title={f} onClick={() => onOpen(f)} className="checker flex size-16 items-center justify-center overflow-hidden rounded-lg border border-line hover:border-accent/50">
+            {kind === 'image'
+              ? <img src={studioUrl(project.id, rev, f)} alt="" className="max-h-full max-w-full object-contain" />
+              : <span className="rounded bg-bg/80 px-1.5 py-0.5 text-[10px] font-semibold text-muted uppercase">{kind === 'model' ? '3D' : f.split('.').pop()}</span>}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
+const SITES: Record<string, string> = { nexus: 'Nexus Mods', gamebanana: 'GameBanana', thunderstore: 'Thunderstore', shiori: 'Shiori' }
+
+function SuggestionCard({ item: i, onAnswer }: { item: Extract<StudioItem, { kind: 'suggestion' }>; onAnswer: (accept: boolean) => void }) {
+  const m = i.mod
+  const site = m.source ? SITES[m.source] : m.url && /github\.com/i.test(m.url) ? 'GitHub' : undefined
+  return (
+    <div className={cx('flex gap-3 rounded-xl border p-3', i.status === 'open' ? 'border-accent/40 bg-accent-soft/30' : 'border-line', i.status === 'dismissed' && 'opacity-60')}>
+      {m.thumbnail
+        ? <img src={m.thumbnail} alt="" className="size-14 shrink-0 rounded-lg object-cover" />
+        : <span className="flex size-14 shrink-0 items-center justify-center rounded-lg bg-surface-2 text-faint"><Package className="size-6" /></span>}
+      <div className="min-w-0 flex-1">
+        <div className="text-[11px] font-medium text-faint">{i.requirement ? 'Suggested requirement' : 'Suggested mod'}{site ? ` · ${site}` : ''}</div>
+        <div className="flex items-center gap-1.5 font-medium">
+          <span className="truncate">{m.name}</span>
+          {m.url && <button aria-label="Open its page" className="text-faint hover:text-text" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-3.5" /></button>}
+        </div>
+        <p className="mt-0.5 text-sm text-muted">{i.why}</p>
+        <div className="mt-2 flex items-center gap-2">
+          {(i.status === 'open' || i.status === 'failed') && (
+            <>
+              <Button size="sm" variant="primary" icon={m.installedKey ? <Check className="size-3.5" /> : <Download className="size-3.5" />} onClick={() => onAnswer(true)}>{m.installedKey ? 'Add as Requirement' : i.status === 'failed' ? 'Try Again' : 'Install'}</Button>
+              {i.status === 'open' && <Button size="sm" onClick={() => onAnswer(false)}>Not Now</Button>}
+              {i.status === 'failed' && <span className="text-xs text-danger">The install didn’t finish (see Downloads).</span>}
+            </>
+          )}
+          {i.status === 'installing' && <Badge tone="accent"><Loader2 className="size-3 animate-spin" />Installing</Badge>}
+          {i.status === 'done' && <Badge tone="ok"><Check className="size-3" />{m.installedKey ? 'Added' : 'Installed'}{i.requirement ? ' · listed as a requirement' : ''}</Badge>}
+          {i.status === 'dismissed' && <span className="text-xs text-faint">Not now</span>}
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function useStudioTools() {
+  return useQuery({ queryKey: ['studio-tools'], queryFn: () => himo.studioTools(), staleTime: 30_000 })
+}
+
+/** Installs a tool the agent needs (from its own GitHub release), or says how. */
+export function ToolRow({ tool, compact }: { tool: StudioToolStatus; compact?: boolean }) {
+  const client = useQueryClient()
+  const [busy, setBusy] = useState(false)
+  async function install() {
+    setBusy(true)
+    try { client.setQueryData(['studio-tools'], await himo.studioInstallTool(tool.id)); toast('success', `${tool.name} is installed.`) } catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
+  return (
+    <div className={cx('flex items-center gap-3', !compact && 'py-1')}>
+      <Wrench className="size-4 shrink-0 text-faint" />
+      <div className="min-w-0 flex-1">
+        <div className="text-sm font-medium">{tool.name} <button className="text-xs font-normal text-accent hover:underline" onClick={() => void himo.openUrl(tool.site)}>(its page)</button></div>
+        <div className="text-xs text-muted">{tool.what}{!tool.installed && !tool.canInstall ? ` ${tool.otherwise}` : ''}</div>
+      </div>
+      {tool.installed
+        ? <Badge tone="ok"><Check className="size-3" />Installed</Badge>
+        : tool.canInstall && <Button size="sm" busy={busy} icon={<Download className="size-3.5" />} onClick={() => void install()}>Install</Button>}
+    </div>
+  )
+}
+
+function SetupCard({ tool, why }: { tool: StudioToolId; why: string }) {
+  const tools = useStudioTools()
+  const t = tools.data?.find((x) => x.id === tool)
+  if (!t) return null
+  return (
+    <div className={cx('rounded-xl border p-3', t.installed ? 'border-line' : 'border-accent/40 bg-accent-soft/30')}>
+      <div className="mb-2 text-sm font-medium">{t.installed ? `${t.name} is installed. Ask the agent to carry on.` : `The agent needs ${t.name}. ${why}`}</div>
+      <ToolRow tool={t} compact />
+      {!t.installed && t.canInstall && <p className="mt-2 text-[11px] text-faint">Downloaded from its own GitHub release (a version Himo has checked), into Himo’s folder. Himo doesn’t ship it.</p>}
+    </div>
+  )
+}
+
+/** Beside the chat: what changed (newest first), and all the mod's files. */
+function SidePanel({ project, onOpen }: { project: StudioProject; onOpen: (f: OpenFile) => void }) {
+  const [tab, setTab] = useState<'changes' | 'files'>('changes')
   const changes = project.items.filter((i): i is Extract<StudioItem, { kind: 'changes' }> => i.kind === 'changes').reverse()
   return (
     <aside className="hidden w-72 shrink-0 flex-col border-l border-line bg-surface-2/40 xl:flex">
-      <div className="px-4 pt-12 pb-3 text-sm font-semibold">Changes</div>
+      <div className="px-3 pt-11 pb-3"><Segmented value={tab} onChange={setTab} options={[{ value: 'changes', label: 'Changes' }, { value: 'files', label: 'Files' }]} /></div>
       <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">
-        {changes.length === 0
-          ? <p className="px-1 text-xs text-muted">Nothing yet. Each time the agent changes the mod, it’s listed here, to look at or undo.</p>
-          : changes.map((c) => (
-            <div key={c.id} className={cx('mb-3', c.undone && 'opacity-50')}>
-              <div className="mb-1 px-1 text-[11px] text-faint">{ago(c.at)}{c.undone ? ' · undone' : ''}</div>
-              {c.files.map((f) => <FileRow key={f.path} file={f} onClick={() => onDiff(c, f.path)} />)}
-            </div>
-          ))}
+        {tab === 'files' ? <FileList project={project} onOpen={(path) => onOpen({ path, after: 'now' })} />
+          : changes.length === 0
+            ? <p className="px-1 text-xs text-muted">Nothing yet. Each time the agent changes the mod, it’s listed here, to look at or undo.</p>
+            : changes.map((c) => (
+              <div key={c.id} className={cx('mb-3', c.undone && 'opacity-50')}>
+                <div className="mb-1 px-1 text-[11px] text-faint">{ago(c.at)}{c.undone ? ' · undone' : ''}</div>
+                {c.files.map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: c.before, after: c.after, change: f.change })} />)}
+              </div>
+            ))}
       </div>
     </aside>
   )
 }
 
-function DiffDialog({ project, open, onClose }: { project: StudioProject; open: { changes: Extract<StudioItem, { kind: 'changes' }>; path: string } | null; onClose: () => void }) {
-  const diff = useQuery({
-    queryKey: ['studio-diff', project.id, open?.changes.id, open?.path],
-    enabled: !!open,
-    queryFn: () => himo.studioDiff(project.id, open!.changes.id, open!.path),
-  })
-  const lines = useMemo(() => (diff.data && diff.data.before !== null && diff.data.after !== null ? diffLines(diff.data.before, diff.data.after) : null), [diff.data])
+function FileList({ project, onOpen }: { project: StudioProject; onOpen: (path: string) => void }) {
+  const [filter, setFilter] = useState('')
+  const changesCount = project.items.filter((i) => i.kind === 'changes').length
+  const files = useQuery({ queryKey: ['studio-files', project.id, changesCount, project.running], queryFn: () => himo.studioFiles(project.id) })
+  const shown = (files.data ?? []).filter((f) => f.path.toLowerCase().includes(filter.toLowerCase()))
+  if (files.isLoading) return <div className="flex justify-center py-6"><Spinner /></div>
+  if (!files.data?.length) return <p className="px-1 text-xs text-muted">The mod has no files yet.</p>
   return (
-    <Dialog open={!!open} onClose={onClose} title={open?.path ?? ''} wide>
-      {diff.isLoading ? <div className="flex justify-center py-10"><Spinner /></div>
-        : diff.error ? <p className="text-sm text-danger">{errorText(diff.error)}</p>
-        : diff.data && (diff.data.before === null || diff.data.after === null) ? <p className="text-sm text-muted">This isn’t a text file, so there’s nothing to show line by line. Try the mod in the game to see it.</p>
-        : !lines ? <p className="text-sm text-muted">This file is too big to compare here.</p>
-        : (
-          <pre className="max-h-[60vh] overflow-auto rounded-lg bg-surface-2 py-2 font-mono text-[11px] leading-5">
-            {lines.map((l, k) => (
-              <div key={k} className={cx('px-3 whitespace-pre-wrap', l.type === 'add' && 'bg-ok/15', l.type === 'del' && 'bg-danger/15', l.type === 'gap' && 'py-0.5 text-center text-faint italic')}>
-                {l.type === 'gap' ? `· · · ${l.text} · · ·` : `${l.type === 'add' ? '+' : l.type === 'del' ? '−' : ' '} ${l.text}`}
-              </div>
-            ))}
-          </pre>
-        )}
-    </Dialog>
+    <>
+      <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
+      {shown.slice(0, 500).map((f) => (
+        <button key={f.path} onClick={() => onOpen(f.path)} className="flex w-full min-w-0 items-center gap-2 rounded px-1 py-0.5 text-left text-xs hover:bg-surface-2">
+          {previewKind(f.path) ? <Eye className="size-3 shrink-0 text-accent" /> : f.path.match(/\.(pak|utoc|ucas|zip|7z)$/i) ? <FileArchive className="size-3 shrink-0 text-faint" /> : <FileText className="size-3 shrink-0 text-faint" />}
+          <span className="min-w-0 flex-1 truncate font-mono">{f.path}</span>
+          <span className="shrink-0 text-[10px] text-faint">{size(f.size)}</span>
+        </button>
+      ))}
+      {shown.length > 500 && <p className="px-1 pt-1 text-[11px] text-faint">and {shown.length - 500} more; filter to find them.</p>}
+    </>
   )
 }
 
+const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)

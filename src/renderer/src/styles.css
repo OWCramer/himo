@@ -139,3 +139,11 @@ textarea,
 .prose-mod summary { cursor: pointer; color: var(--muted); }
 .prose-mod hr { border: none; border-top: 1px solid var(--line); margin: 1em 0; }
 .prose-mod .center { text-align: center; }
+
+/* Behind pictures with see-through parts (AI Studio's previews). */
+.checker {
+  background-color: var(--surface-2);
+  background-image: linear-gradient(45deg, var(--surface-3) 25%, transparent 25%), linear-gradient(-45deg, var(--surface-3) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, var(--surface-3) 75%), linear-gradient(-45deg, transparent 75%, var(--surface-3) 75%);
+  background-size: 16px 16px;
+  background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+}

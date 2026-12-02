@@ -30,9 +30,14 @@ const EXTS = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
 export function findAgent(id: StudioAgentId): string | undefined {
   const override = process.env[`HIMO_AGENT_${id.toUpperCase()}`]
   if (override) return existsSync(override) ? override : undefined
-  for (const dir of searchDirs()) {
+  return findProgram(id)
+}
+
+/** A program on PATH or in the usual install folders (Cargo's too). */
+export function findProgram(name: string): string | undefined {
+  for (const dir of [...searchDirs(), join(homedir(), '.cargo', 'bin')]) {
     for (const ext of EXTS) {
-      const file = join(dir, id + ext)
+      const file = join(dir, name + ext)
       try { if (statSync(file).isFile()) return file } catch { /* not here */ }
     }
   }

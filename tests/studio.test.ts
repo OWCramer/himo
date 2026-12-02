@@ -81,11 +81,36 @@ describe('AI Studio', () => {
     expect(now.items.filter((i) => i.kind === 'assistant').at(-1)).toMatchObject({ text: 'Didn’t write anything. The game has 3 mods. (resumed)' })
     expect(now.items.filter((i) => i.kind === 'changes')).toHaveLength(1)
 
+    // The agent suggests a mod (installed already: accepting lists it as a requirement), says a
+    // tool is missing, and shows a file.
+    await studio.send(p.id, 'Suggest what it needs', ['e5f6a7b8'])
+    await waitFor(() => studio.project(p.id).items.filter((i) => i.kind === 'approval').length === 3)
+    studio.answer(p.id, studio.project(p.id).items.filter((i) => i.kind === 'approval')[2]!.id, false)
+    await waitFor(() => !studio.project(p.id).running)
+    now = studio.project(p.id)
+    const suggested = now.items.find((i) => i.kind === 'suggestion')!
+    expect(suggested).toMatchObject({ mod: { name: 'SkyUI Patch', installedKey: 'e5f6a7b8' }, requirement: true, status: 'open' })
+    const { devToolPath } = await import('../src/main/studio/devtools')
+    if (!devToolPath('repak')) expect(now.items.find((i) => i.kind === 'setup')).toMatchObject({ tool: 'repak' })
+    expect(now.items.find((i) => i.kind === 'preview')).toMatchObject({ path: 'pic.png', root: 'mod', caption: 'A red dot' })
+    expect(studio.previewFile(p.id, 'now', 'pic.png')).toBe(join(modDir, 'pic.png'))
+    expect(() => studio.previewFile(p.id, 'now', '../../x')).toThrow()
+    expect(studio.files(p.id).map((f) => f.path)).toContain('pic.png')
+    await studio.suggestion(p.id, suggested.id, true)
+    expect(studio.project(p.id).items.find((i) => i.id === suggested.id)).toMatchObject({ status: 'done' })
+    expect(games.folderOf('489830').load().mods.find((m) => m.key === p.modKey)!.requires).toEqual([expect.objectContaining({ name: 'SkyUI Patch' })])
+    // The second change (pic.png) is a snapshot the viewer can read from.
+    const picTurn = studio.project(p.id).items.filter((i) => i.kind === 'changes').at(-1)!
+    expect(picTurn).toMatchObject({ files: [{ path: 'pic.png', change: 'added' }] })
+    expect(studio.previewFile(p.id, picTurn.after, 'pic.png')).toBeTruthy()
+    expect(studio.previewFile(p.id, picTurn.before, 'pic.png')).toBeNull()
+
     // Undo puts the mod back as it was.
     now = await studio.undo(p.id, changes.id)
     expect(existsSync(join(modDir, 'hello.txt'))).toBe(false)
     expect(existsSync(join(modDir, 'Data', 'SkyUI_SE.esp'))).toBe(true)
     expect(now.items.find((i) => i.id === changes.id)).toMatchObject({ undone: true })
+    expect(existsSync(join(modDir, 'pic.png'))).toBe(false)
 
     // Editing the copy again works on it as it is: no copy of a copy.
     const again = await studio.create('489830', 'ignored', 'claude', p.modKey)

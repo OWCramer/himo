@@ -2,10 +2,12 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, protocol, safeStorage, session, shell } from 'electron'
+import { pathToFileURL } from 'node:url'
+import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
@@ -22,6 +24,8 @@ import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
+import { devTools, installDevTool } from './studio/devtools'
+import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
 if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
@@ -42,7 +46,11 @@ try { process.chdir(app.getPath('home')) } catch { /* stays where it is */ }
 // One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
 if (!app.requestSingleInstanceLock()) app.quit()
 
-protocol.registerSchemesAsPrivileged([{ scheme: 'himo-art', privileges: { standard: true, secure: true, supportFetchAPI: true } }])
+protocol.registerSchemesAsPrivileged([
+  { scheme: 'himo-art', privileges: { standard: true, secure: true, supportFetchAPI: true } },
+  // AI Studio's previews: a mod's files (now, at a point in its history, or in its work folder).
+  { scheme: 'himo-studio', privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true, stream: true } },
+])
 
 let window: BrowserWindow | null = null
 const pendingLinks: string[] = []
@@ -132,6 +140,41 @@ async function artHandler(request: Request): Promise<Response> {
     : await findArtByName(kind, game.name).catch(() => null)
   if (!file) return new Response(null, { status: 404 })
   return new Response(readFileSync(file), { headers: { 'Content-Type': imageType(file), 'Cache-Control': 'max-age=86400' } })
+}
+
+/** himo-studio://<project>/<now|work|snapshot>/<path>: a Studio mod's file, read only. */
+async function studioFileHandler(request: Request): Promise<Response> {
+  try {
+    const url = new URL(request.url)
+    const [rev, ...rest] = url.pathname.slice(1).split('/')
+    const path = rest.map(decodeURIComponent).join('/')
+    const file = rev ? studio.previewFile(url.hostname, decodeURIComponent(rev), path) : null
+    if (!file) return new Response(null, { status: 404 })
+    const res = await net.fetch(pathToFileURL(file).toString())
+    // Only Himo's own window loads pages (links open in the browser), so any origin here is Himo's.
+    return new Response(res.body, { status: res.status, headers: { 'Access-Control-Allow-Origin': '*', 'Content-Type': previewType(path), 'Cache-Control': rev === 'now' || rev === 'work' ? 'no-store' : 'max-age=31536000' } })
+  } catch {
+    return new Response(null, { status: 404 })
+  }
+}
+
+function previewType(path: string): string {
+  const ext = path.toLowerCase().split('.').pop() ?? ''
+  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'text/plain', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg', flac: 'audio/flac', gltf: 'model/gltf+json', glb: 'model/gltf-binary' } as Record<string, string>)[ext] ?? 'application/octet-stream'
+}
+
+async function exportStudioMod(projectId: string): Promise<string | null> {
+  const p = studio.project(projectId)
+  const modDir = gamesApi.folderOf(p.gameId).modDir(p.modKey)
+  const picked = await dialog.showSaveDialog(window!, { title: 'Export the mod', defaultPath: join(app.getPath('downloads'), `${p.name.replace(/[^\w .()-]+/g, '').trim() || 'mod'}.zip`), filters: [{ name: 'Zip', extensions: ['zip'] }] })
+  if (picked.canceled || !picked.filePath) return null
+  const out = picked.filePath.toLowerCase().endsWith('.zip') ? picked.filePath : `${picked.filePath}.zip`
+  rmSync(out, { force: true })
+  await new Promise<void>((resolveIt, reject) => {
+    execFile(sevenZip(), ['a', '-tzip', '-y', out, join(modDir, '*')], { windowsHide: true, maxBuffer: 16 << 20 }, (err, _o, stderr) => (err ? reject(new Error(`Couldn’t make the zip: ${stderr.trim().split('\n').pop() ?? err.message}`)) : resolveIt()))
+  })
+  shell.showItemInFolder(out)
+  return out
 }
 
 /** The window buttons on Windows and Linux: no background of their own, symbols in the theme's ink. */
@@ -302,6 +345,18 @@ async function studioSmoke(dir: string, script: string, wait: (ms: number) => Pr
   await shot('studio-done')
   const ok = await js(`window.himo.studioProject('${id}').then((p) => p.items.some((i) => i.kind === 'changes') && p.items.some((i) => i.kind === 'assistant' && i.text.startsWith('Wrote')))`)
   if (!ok) log(new Error('AI Studio: the stand-in agent’s change didn’t show up.'))
+  // Suggestions, a missing tool and previews (a picture, a 3D model).
+  await js(`window.himo.studioSend('${id}', 'Suggest what it needs, and show a cube', ['e5f6a7b8'])`)
+  await until(`window.himo.studioProject('${id}').then((p) => p.items.filter((i) => i.kind === 'approval').length === 2)`)
+  await js(`window.himo.studioProject('${id}').then((p) => window.himo.studioAnswer('${id}', p.items.filter((i) => i.kind === 'approval')[1].id, false))`)
+  await until(`window.himo.studioProject('${id}').then((p) => !p.running)`)
+  await wait(2500)
+  await js(`[...document.querySelectorAll('canvas')].pop()?.scrollIntoView({ block: 'center' })`)
+  await wait(1000)
+  await shot('studio-previews')
+  await js(`[...document.querySelectorAll('div')].find((d) => d.textContent?.startsWith('Suggested requirement'))?.scrollIntoView({ block: 'start' })`)
+  await wait(600)
+  await shot('studio-suggest')
   await js('location.hash = "#/studio"')
   await wait(1200)
   await shot('studio-list')
@@ -414,6 +469,11 @@ const api: HimoApi = {
   studioProject: async (id) => studio.project(id),
   studioCreate: (gameId, name, agent, fromMod, newCopy) => studio.create(gameId, name, agent, fromMod, newCopy === true),
   studioSetPermission: async (id, permission) => studio.setPermission(id, permission),
+  studioSuggestion: (id, itemId, accept) => studio.suggestion(id, itemId, accept),
+  studioFiles: async (id) => studio.files(id),
+  studioExport: (id) => exportStudioMod(id),
+  studioTools: async () => devTools(),
+  studioInstallTool: (id) => installDevTool(id),
   studioSend: (id, text, tags) => studio.send(id, text, tags),
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
@@ -513,6 +573,7 @@ void app.whenReady().then(async () => {
   setNexusAppVersion(app.getVersion())
   nativeTheme.themeSource = settings().theme
   protocol.handle('himo-art', artHandler)
+  protocol.handle('himo-studio', studioFileHandler)
   // No page in Himo needs the camera, microphone, location, notifications or the like.
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)

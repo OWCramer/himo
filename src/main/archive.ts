@@ -32,7 +32,7 @@ export function isLaterPart(name: string): boolean {
 }
 
 /** 7-Zip inside the packaged app lives outside app.asar, where it can run. */
-function sevenZip(): string {
+export function sevenZip(): string {
   const path = path7za.replace(`app.asar${sep}`, `app.asar.unpacked${sep}`)
   if (process.platform !== 'win32') { try { chmodSync(path, 0o755) } catch { /* read-only install */ } }
   return path

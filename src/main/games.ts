@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder } from '@shared/types'
+import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder, Requirement } from '@shared/types'
 import { known } from './catalog'
 import { customArtPath } from './art'
 import { engineOf, unmetRequirements } from './loaders'
@@ -346,6 +346,18 @@ export function studioMod(id: string, name: string, from?: string, newCopy = fal
     folder.save({ ...s, mods })
     notify('game-changed', id)
     return key
+  })
+}
+
+/** Lists `requirement` as one the mod needs (once). */
+export function addRequirement(id: string, key: string, requirement: Requirement): Promise<GameDetail> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const s = folder.load()
+    const same = (r: Requirement): boolean => (!!r.modId && r.modId === requirement.modId && r.source === requirement.source) || (!!r.url && r.url === requirement.url && !r.modId)
+    folder.save({ ...s, mods: s.mods.map((m) => (m.key === key && !(m.requires ?? []).some(same) ? { ...m, requires: [...(m.requires ?? []), requirement] } : m)) })
+    notify('game-changed', id)
+    return detail(id)
   })
 }
 
