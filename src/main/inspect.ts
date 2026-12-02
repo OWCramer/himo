@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview, StudioFile } from '@shared/types'
 import { folderOf } from './games'
-import { MissingTool, runDevTool } from './studio/devtools'
+import { MissingTool, runDevTool, runDevToolOutput } from './studio/devtools'
 import { walk } from './studio/snapshots'
 import { paths, settings } from './store'
 import { inside } from './studio/studio'
@@ -86,14 +86,25 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   if (existsSync(out) && shown().length) return { id, files: shown() }
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
-  const args = (pattern: string): string[] => ['--pak', file, '-p', pattern, '-o', out, '-g', engine, '--mesh-format', 'Gltf2', '--texture-format', 'Png', '-y', ...(mappings ? ['-m', mappings] : [])]
+  const read = ['--pak', file, '-g', engine, ...(mappings ? ['-m', mappings] : [])]
   try {
-    let log = await runDevTool('cue4parse', args(asset), dirname(file), 3 * 60_000)
-    // The pak's own paths can differ from the tool's in their start (mount point): find it by name.
-    if (!shown().length && /no matches/i.test(log)) log = await runDevTool('cue4parse', args(`*${asset.split('/').pop()}`), dirname(file), 3 * 60_000)
+    // The asset by the name the tool knows it by (its paths can start differently from repak's).
+    const known = await assetNames(file, read)
+    const key = matchAsset(asset, known)
+    if (!key) {
+      rmSync(out, { recursive: true, force: true })
+      const ioStore = existsSync(file.replace(/\.pak$/i, '.utoc'))
+      return {
+        files: [],
+        error: known.length ? `CUE4Parse didn’t find ${asset.split('/').pop()} in this pak.`
+          : ioStore ? 'This mod keeps its assets in its .utoc (Unreal 5’s IoStore), which can only be read with the game’s own files, so Himo can’t show them.'
+          : 'CUE4Parse found no assets it can read in this pak. Try another Unreal version under Options.',
+      }
+    }
+    const log = await runDevTool('cue4parse', [...read, '-p', key, '-o', out, '--mesh-format', 'Gltf2', '--texture-format', 'Png', '-y'], dirname(file), 3 * 60_000)
     if (!shown().length) {
       rmSync(out, { recursive: true, force: true })
-      const why = log.split(/\r?\n/).filter((l) => /error|exception|fail|unsupported|mapping|no matches/i.test(l)).slice(-3).join(' ')
+      const why = log.split(/\r?\n/).filter((l) => /error|exception|fail|unsupported|mapping/i.test(l) && !/culture/i.test(l)).slice(-3).join(' ')
       return { files: [], error: why ? `Couldn’t turn it into something to show: ${why.slice(0, 400)}` : 'There was nothing in it to show (it may not be a mesh or a texture).' }
     }
     return { id, files: shown() }
@@ -103,6 +114,36 @@ export async function previewAsset(gameId: string, key: string, archive: string,
     const message = (e as Error).message
     return { files: [], error: /mapping|unversioned/i.test(message) ? 'This game’s assets need a mappings file (.usmap) to read. Pick one under Options.' : message.slice(0, 500) }
   }
+}
+
+const names = new Map<string, string[]>()
+/** The assets in a pak as CUE4Parse names them (its list mode), kept per pak and settings. */
+async function assetNames(file: string, read: string[]): Promise<string[]> {
+  const st = statSync(file)
+  const id = [file, st.size, st.mtimeMs, ...read].join('|')
+  const have = names.get(id)
+  if (have) return have
+  const { stdout } = await runDevToolOutput('cue4parse', [...read, '-l'], dirname(file), 2 * 60_000)
+  const list = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(warning|error|loading|total|output|added)\b/i.test(l))
+  names.set(id, list)
+  return list
+}
+
+/** The tool's name for an asset repak listed: the same path, or the same ending (paths can differ
+ *  at the start), or else the same file name. */
+export function matchAsset(asset: string, known: string[]): string | undefined {
+  const norm = (p: string): string => p.replace(/\\/g, '/').replace(/\.(uasset|umap|uexp|ubulk)$/i, '').toLowerCase()
+  const want = norm(asset)
+  const parts = want.split('/')
+  const exact = known.find((k) => norm(k) === want)
+  if (exact) return exact
+  for (let drop = 1; drop < parts.length; drop++) {
+    const tail = parts.slice(drop).join('/')
+    const hits = known.filter((k) => norm(k).endsWith(`/${tail}`) || norm(k) === tail)
+    if (hits.length === 1) return hits[0]
+    if (hits.length > 1) return hits.find((k) => /\.uasset$/i.test(k)) ?? hits[0]
+  }
+  return undefined
 }
 
 /** Models first, then pictures. */

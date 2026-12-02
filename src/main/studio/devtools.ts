@@ -172,17 +172,24 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
 }
 
 /** Runs a tool; its output (trimmed to the end) or why it failed. */
-export function runDevTool(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<string> {
+export async function runDevTool(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<string> {
+  const { stdout, stderr } = await runDevToolOutput(id, args, cwd, timeoutMs)
+  const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
+  return out.length > 6000 ? `…${out.slice(-6000)}` : out
+}
+
+/** Like runDevTool, with what it printed and what it complained about kept apart (whole). */
+export function runDevToolOutput(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<{ stdout: string; stderr: string }> {
   const program = devToolPath(id)
   if (!program || (DEV_TOOLS[id].support && !supportReady(id))) return Promise.reject(new MissingTool(id))
   // A tool with support files gets its own temp folder: they're there, and nothing else can put a library there for it to load.
   const env = DEV_TOOLS[id].support ? { ...process.env, TMP: tempOf(id), TEMP: tempOf(id), TMPDIR: tempOf(id) } : process.env
   return new Promise((resolve, reject) => {
     execFile(program, args, { cwd, env, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
-      const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
-      const tail = out.length > 6000 ? `…${out.slice(-6000)}` : out
-      if (err) reject(new Error(`${DEV_TOOLS[id].name} failed: ${tail || err.message}`))
-      else resolve(tail)
+      if (err) {
+        const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
+        reject(new Error(`${DEV_TOOLS[id].name} failed: ${(out.length > 6000 ? `…${out.slice(-6000)}` : out) || err.message}`))
+      } else resolve({ stdout, stderr })
     })
   })
 }

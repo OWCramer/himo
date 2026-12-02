@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { app, BrowserWindow, desktopCapturer, dialog, ipcMain, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
 import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
@@ -196,6 +196,34 @@ async function exportStudioMod(projectId: string): Promise<string | null> {
   return out
 }
 
+/** Right-click: what a browser offers for text, links and pictures (Electron shows nothing by itself). */
+function contextMenu(p: Electron.ContextMenuParams): void {
+  const items: Electron.MenuItemConstructorOptions[] = []
+  if (p.isEditable) {
+    items.push(
+      { role: 'undo', enabled: p.editFlags.canUndo }, { role: 'redo', enabled: p.editFlags.canRedo }, { type: 'separator' },
+      { role: 'cut', enabled: p.editFlags.canCut }, { role: 'copy', enabled: p.editFlags.canCopy }, { role: 'paste', enabled: p.editFlags.canPaste },
+      { type: 'separator' }, { role: 'selectAll' },
+    )
+  } else if (p.selectionText.trim()) {
+    items.push({ role: 'copy' })
+  }
+  if (/^https?:\/\//i.test(p.linkURL)) {
+    if (items.length) items.push({ type: 'separator' })
+    items.push({ label: 'Open Link', click: () => openUrl(p.linkURL) }, { label: 'Copy Link', click: () => clipboard.writeText(p.linkURL) })
+  }
+  if (p.mediaType === 'image' && p.srcURL) {
+    if (items.length) items.push({ type: 'separator' })
+    items.push({ label: 'Copy Image', click: () => window?.webContents.copyImageAt(p.x, p.y) })
+    if (/^https?:\/\//i.test(p.srcURL)) items.push({ label: 'Copy Image Address', click: () => clipboard.writeText(p.srcURL) })
+  }
+  if (!app.isPackaged) {
+    if (items.length) items.push({ type: 'separator' })
+    items.push({ label: 'Inspect Element', click: () => window?.webContents.inspectElement(p.x, p.y) })
+  }
+  if (items.length) Menu.buildFromTemplate(items).popup({ window: window ?? undefined })
+}
+
 /** The window buttons on Windows and Linux: no background of their own, symbols in the theme's ink. */
 function titleBarOverlay(): Electron.TitleBarOverlayOptions {
   const dark = nativeTheme.shouldUseDarkColors
@@ -227,6 +255,7 @@ function createWindow(): void {
   window.on('ready-to-show', () => window?.show())
   // Links in mod descriptions open in the user's browser, never inside Himo.
   window.webContents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' } })
+  window.webContents.on('context-menu', (_event, params) => contextMenu(params))
   window.webContents.on('will-navigate', (event, url) => {
     if (!url.startsWith(process.env.ELECTRON_RENDERER_URL ?? 'file://')) { event.preventDefault(); openUrl(url) }
   })

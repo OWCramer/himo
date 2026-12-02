@@ -95,3 +95,14 @@ describe('showing a mod’s assets', () => {
     expect(cue.note).toMatch(/Oodle/)
   })
 })
+
+describe('finding an asset by CUE4Parse’s name for it', () => {
+  it('matches the same path, the same ending, or the same name', async () => {
+    const { matchAsset } = await import('../src/main/inspect')
+    const known = ['Pal/Content/Pal/Texture/PlayerSkin/T_Remielle_D.uasset', 'Pal/Content/Pal/Model/SK_Remielle.uasset', 'Other/Content/SK_Remielle.uasset']
+    expect(matchAsset('Pal/Content/Pal/Model/SK_Remielle.uasset', known)).toBe('Pal/Content/Pal/Model/SK_Remielle.uasset')
+    expect(matchAsset('../../../Pal/Content/Pal/Texture/PlayerSkin/T_Remielle_D.uexp', known)).toBe('Pal/Content/Pal/Texture/PlayerSkin/T_Remielle_D.uasset')
+    expect(matchAsset('pal/content/pal/model/sk_remielle.uasset', known)).toBe('Pal/Content/Pal/Model/SK_Remielle.uasset')
+    expect(matchAsset('Game/Characters/Missing.uasset', known)).toBeUndefined()
+  })
+})
