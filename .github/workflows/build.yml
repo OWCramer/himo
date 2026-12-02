@@ -56,7 +56,7 @@ jobs:
       # Issued by Nexus Mods when it registers Himo (docs/nexus.md); turns on Nexus sign-in.
       MAIN_VITE_NEXUS_SLUG: ${{ vars.NEXUS_SLUG }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -161,7 +161,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}

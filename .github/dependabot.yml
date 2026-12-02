@@ -12,6 +12,11 @@ updates:
       dependencies:
         patterns: ['*']
         update-types: [minor, patch]
+    ignore:
+      # Node's types follow the Node inside Electron (Electron 45: Node 24), not the newest Node;
+      # they move when Electron does.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: github-actions
     directory: /
     schedule:
