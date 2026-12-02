@@ -102,6 +102,16 @@ export async function previewAsset(gameId: string, key: string, archive: string,
       const again = await assetNames(file, inFolder)
       if (again.names.length) { read = inFolder; known = again.names } else said = again.said || said
     }
+    if (!known.length) {
+      // CUE4Parse couldn't open the pak itself (it says "0 matches" and no more), but repak, which
+      // listed it, can: unpacked, its files are loose assets CUE4Parse reads without the pak.
+      const loose = await unpacked(file)
+      if (loose) {
+        const fromLoose = ['-i', loose, ...settingsArgs]
+        const third = await assetNames(file, fromLoose)
+        if (third.names.length) { read = fromLoose; known = third.names } else said = third.said || said
+      }
+    }
     const key = matchAsset(asset, known)
     if (!key) {
       rmSync(out, { recursive: true, force: true })
@@ -126,6 +136,24 @@ export async function previewAsset(gameId: string, key: string, archive: string,
     const message = (e as Error).message
     return { files: [], error: /mapping|unversioned/i.test(message) ? 'This game’s assets need a mappings file (.usmap) to read. Pick one under Options.' : message.slice(0, 500) }
   }
+}
+
+/** The pak's files, unpacked by repak into the preview cache (kept while the pak is the same). */
+async function unpacked(file: string): Promise<string | null> {
+  const st = statSync(file)
+  const dir = join(exportsDir(), `unpacked-${createHash('sha256').update([file, st.size, st.mtimeMs].join('|')).digest('hex').slice(0, 24)}`)
+  const done = join(dir, '.himo-done')
+  if (existsSync(done)) return join(dir, 'Pak')
+  rmSync(dir, { recursive: true, force: true })
+  try {
+    await runDevTool('repak', ['unpack', '--output', join(dir, 'Pak'), file], dirname(file), 2 * 60_000)
+  } catch {
+    // repak missing or failing: the message about the pak itself says enough.
+    rmSync(dir, { recursive: true, force: true })
+    return null
+  }
+  writeFileSync(done, '')
+  return join(dir, 'Pak')
 }
 
 const names = new Map<string, string[]>()

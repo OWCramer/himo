@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { LOADER_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
 import { LOADER_RELEASES, ue4ssFolder } from './loaders'
@@ -294,34 +294,77 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
   return { id: r.job.id, done }
 }
 
-/** A small UE4SS Lua mod that writes the game's mappings file (Mappings.usmap) once, a little
- *  after the game starts: what Himo needs to read the game's Unreal assets, without the user
- *  pressing UE4SS's key (Ctrl+Numpad 6, which many laptops don't have). It does nothing once the
- *  file is there. Kept in the UE4SS mod Himo installed, so it goes when UE4SS does. */
-export const MAPPINGS_SCRIPT = `-- Himo: writes this game's mappings file (Mappings.usmap) once, so Himo can show its mods'
--- meshes and textures. Does nothing when the file is already there. Delete this folder to stop it.
+/** A small UE4SS Lua mod that writes the game's mappings file once, a little after the game
+ *  starts: what Himo needs to read the game's Unreal assets, without the user pressing UE4SS's
+ *  key (Ctrl+Numpad 6, which many laptops don't have). UE4SS names the file after the game's
+ *  version (Pal-5.1.1-…usmap) and puts it in its own folder, where Himo's search finds it.
+ *
+ *  UE4SS's dumper can crash a game it doesn't fully support (v4.0.0 crashed Palworld most times),
+ *  so the script tries once: it leaves tried.txt beside itself first, and does nothing while
+ *  that's there. Himo shows what happened and can clear it to try again.
+ *
+ *  Written into a Lua file: escapes meant for Lua are doubled here (\\n), or the file would get
+ *  a real line break inside a Lua string. Kept in the UE4SS mod Himo installed, so it goes with it. */
+export const MAPPINGS_SCRIPT = `-- Himo: writes this game's mappings file (.usmap) once, so Himo can show its mods' meshes and
+-- textures. Tries once: delete tried.txt in this folder to try again, or the whole folder
+-- to stop it.
+local marker = "ue4ss/Mods/HimoMappings/tried.txt"
 local function exists(path)
   local f = io.open(path, "rb")
   if f then f:close() return true end
   return false
 end
-if exists("Mappings.usmap") or exists("ue4ss/Mappings.usmap") then return end
+if exists(marker) then return end
 ExecuteWithDelay(15000, function()
-  DumpUSMAP()
-  print("[Himo] Wrote Mappings.usmap\n")
+  local f = io.open(marker, "w")
+  if f then f:write("Himo asked UE4SS for the mappings file. Delete this file to try again.\\n") f:close() end
+  ExecuteInGameThread(function()
+    DumpUSMAP()
+    print("[Himo] Wrote the mappings file\\n")
+  end)
 end)
 `
 
-async function addMappingsScript(gameId: string): Promise<void> {
+/** Where the script lives in the staged UE4SS mod, and its marker in the game's folder. */
+function mappingsPaths(gameId: string): { script: string; marker: string; mod: InstalledMod } | null {
   const folder = folderOf(gameId)
   const mod = folder.load().mods.find((m) => m.loader === 'ue4ss')
-  const into = ue4ssFolder(localGame(gameId).installPath)
-  if (!mod || !into) return
-  const dir = join(folder.modDir(mod.key), ...into.split('/'), 'ue4ss', 'Mods', 'HimoMappings')
-  mkdirSync(join(dir, 'Scripts'), { recursive: true })
-  writeFileSync(join(dir, 'Scripts', 'main.lua'), MAPPINGS_SCRIPT)
-  writeFileSync(join(dir, 'enabled.txt'), '')
-  await modEdited(gameId, mod.key)
+  const install = localGame(gameId).installPath
+  const into = ue4ssFolder(install)
+  if (!mod || !into) return null
+  const rel = [...into.split('/'), 'ue4ss', 'Mods', 'HimoMappings']
+  return { script: join(folder.modDir(mod.key), ...rel), marker: join(install, ...rel, 'tried.txt'), mod }
+}
+
+async function addMappingsScript(gameId: string): Promise<void> {
+  const at = mappingsPaths(gameId)
+  if (!at) return
+  mkdirSync(join(at.script, 'Scripts'), { recursive: true })
+  writeFileSync(join(at.script, 'Scripts', 'main.lua'), MAPPINGS_SCRIPT)
+  writeFileSync(join(at.script, 'enabled.txt'), '')
+  await modEdited(gameId, at.mod.key)
+}
+
+/**
+ * How Himo's mappings script is doing in this game: 'none' (Himo's UE4SS isn't installed),
+ * 'waiting' (it will try next time the game runs) or 'tried' (it tried; with no .usmap to show for
+ * it, UE4SS's dumper most likely crashed the game). An older, broken copy of the script is
+ * replaced on the way.
+ */
+export async function mappingsDump(gameId: string): Promise<'none' | 'waiting' | 'tried'> {
+  const at = mappingsPaths(gameId)
+  if (!at || !at.mod.enabled) return 'none'
+  const main = join(at.script, 'Scripts', 'main.lua')
+  let current = ''
+  try { current = readFileSync(main, 'utf8') } catch { /* not there */ }
+  if (current !== MAPPINGS_SCRIPT) await addMappingsScript(gameId)
+  return existsSync(at.marker) ? 'tried' : 'waiting'
+}
+
+/** Lets the script try again the next time the game runs. */
+export function retryMappingsDump(gameId: string): void {
+  const at = mappingsPaths(gameId)
+  if (at) rmSync(at.marker, { force: true })
 }
 
 /**

@@ -271,6 +271,11 @@ describe('requirements and loaders', async () => {
     expect(loaderNamed('Requires UE4SS (RE-UE4SS 3.0+)', engine)).toBe('ue4ss')
     const { MAPPINGS_SCRIPT } = await import('../src/main/jobs')
     expect(MAPPINGS_SCRIPT).toContain('DumpUSMAP()')
+    // Lua strings stay on one line (a \n meant for Lua must not become a real line break), and
+    // it tries once: the marker is written before the dump.
+    for (const line of MAPPINGS_SCRIPT.split('\n')) expect((line.match(/"/g) ?? []).length % 2).toBe(0)
+    expect(MAPPINGS_SCRIPT).toContain('\\n")')
+    expect(MAPPINGS_SCRIPT.indexOf('io.open(marker, "w")')).toBeLessThan(MAPPINGS_SCRIPT.indexOf('DumpUSMAP()'))
   })
   it('works out the loader a mod needs from its files', () => {
     const mono = { unity: true, il2cpp: false, bepinex: false, melonloader: false }

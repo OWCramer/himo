@@ -274,6 +274,7 @@ function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: st
   const client = useQueryClient()
   const game = useGame(gameId)
   const found = useQuery({ queryKey: ['found-mappings', gameId], queryFn: () => himo.foundMappings(gameId), staleTime: 10_000 })
+  const dump = useQuery({ queryKey: ['mappings-dump', gameId], queryFn: () => himo.mappingsDump(gameId), staleTime: 10_000 })
   const [busy, setBusy] = useState(false)
   if (chosen || found.isLoading || found.data || !game.data?.engine.unreal) return null
   const d = game.data
@@ -285,8 +286,27 @@ function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: st
   }
   async function check() {
     await client.invalidateQueries({ queryKey: ['found-mappings', gameId] })
+    await client.invalidateQueries({ queryKey: ['mappings-dump', gameId] })
     const now = await himo.foundMappings(gameId)
     if (now) { toast('success', `Found ${now.split(/[\\/]/).pop()}.`); onRetry() } else toast('error', 'No mappings file in the game’s folder yet.')
+  }
+  async function retry() {
+    try { await himo.retryMappingsDump(gameId); await client.invalidateQueries({ queryKey: ['mappings-dump', gameId] }) } catch (e) { toast('error', errorText(e)) }
+  }
+  if (dump.data === 'tried') {
+    // The script asked UE4SS for the file and none turned up: UE4SS's dumper most likely crashed
+    // the game (it does on games it doesn't fully support yet), so it isn't tried again by itself.
+    return (
+      <div className="rounded-lg border border-warn/40 bg-warn-soft p-3 text-xs">
+        <div className="mb-1 text-sm font-medium">UE4SS couldn’t make {d.game.name}’s mappings file</div>
+        <p className="mb-2 text-muted">It tried the last time the game ran, but no file turned up. That usually means UE4SS’s mappings tool crashed the game: this UE4SS doesn’t fully support this version of {d.game.name} yet. Himo won’t try again unless you ask, so the game starts normally.</p>
+        <div className="mb-2 flex flex-wrap gap-2">
+          <Button size="sm" onClick={() => void check()}>Check Again</Button>
+          <Button size="sm" variant="ghost" onClick={() => void retry()}>Try Next Time the Game Runs</Button>
+        </div>
+        <p className="text-faint">Trying again may crash the game once more; it can work on a later try or after a UE4SS update. Or choose a .usmap someone shared for this game under Options below.</p>
+      </div>
+    )
   }
   return (
     <div className="rounded-lg border border-accent/40 bg-accent-soft/30 p-3 text-xs">
@@ -330,7 +350,7 @@ function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: st
             <Button size="sm" onClick={() => void himo.pickMappings().then((m) => { if (m) void save({ mappings: m }) })}>Choose…</Button>
             {mappings && <Button size="sm" variant="ghost" onClick={() => void save({ mappings: '' })}>Clear</Button>}
           </div>
-          <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap): modding communities often share one for a game, or make your own with UE4SS (install it, start the game, press its “Generate .usmap” key, Ctrl+Numpad 6 by default). It writes Mappings.usmap into the game’s folder, where Himo finds it by itself.</p>
+          <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap): modding communities often share one for a game, or make your own with UE4SS (install it from Himo and start the game, or press its “Generate .usmap” key, Ctrl+Numpad 6 by default). It writes a .usmap into its folder in the game, where Himo finds it by itself.</p>
         </div>
       )}
     </div>
