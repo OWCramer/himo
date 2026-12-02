@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Box, ChevronDown, ChevronRight, Eye, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
 import type { GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
@@ -29,7 +29,8 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
   const game = useGame(gameId)
   // As it is now (turning files off or deleting them changes it).
   const mod = game.data?.mods.find((m) => m.key === given.key) ?? given
-  const files = useQuery({ queryKey: ['mod-files', gameId, mod.key, mod.files], queryFn: () => himo.modFiles(gameId, mod.key) })
+  // Kept on screen while it refreshes, so the list doesn't blink (and lose what's open) after a change.
+  const files = useQuery({ queryKey: ['mod-files', gameId, mod.key, mod.files], queryFn: () => himo.modFiles(gameId, mod.key), placeholderData: keepPreviousData })
   const [filter, setFilter] = useState('')
   const [pick, setPick] = useState<Pick | null>(null)
   const [deleting, setDeleting] = useState<string[] | null>(null)
@@ -57,7 +58,8 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
   const actions = (path: string) => <FileActions off={bundle(path).every((p) => off.has(p))} onToggle={() => toggle(path)} onDelete={() => setDeleting(bundle(path))} />
   const archives = list.filter((f) => isArchive(f.path))
   const loose = list.filter((f) => !isArchive(f.path) && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter.toLowerCase()))
-  const first = pick ?? (list.find((f) => previewKind(f.path)) ? { type: 'file' as const, path: list.find((f) => previewKind(f.path))!.path } : null)
+  // Nothing open until the user picks something.
+  const first = pick
 
   return (
     <Dialog open onClose={onClose} title={`Inside ${mod.name}`} huge>
@@ -69,7 +71,7 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
             <div className="flex min-h-0 flex-col">
               <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                {archives.map((a, i) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} bytes={a.size} filter={filter} open={i === 0} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
+                {archives.map((a) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} bytes={a.size} filter={filter} open={false} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
                 {loose.length > 0 && (
                   <>
                     {archives.length > 0 && <div className="mt-3 mb-1 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Other files</div>}
@@ -77,8 +79,8 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
                       const kind = previewKind(f.path)
                       const on = first?.type === 'file' && first.path === f.path
                       return (
-                        <div key={f.path} className={cx('group/row flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
-                          <button onClick={() => setPick({ type: 'file', path: f.path })} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
+                        <div key={f.path} onClick={() => setPick({ type: 'file', path: f.path })} className={cx('group/row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
+                          <button onClick={(e) => { e.stopPropagation(); setPick({ type: 'file', path: f.path }) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
                             {kind === 'image' || kind === 'texture' ? <Image className="size-3.5 shrink-0 text-accent" /> : kind === 'model' ? <Box className="size-3.5 shrink-0 text-accent" /> : kind === 'audio' ? <Music className="size-3.5 shrink-0 text-accent" /> : <FileText className="size-3.5 shrink-0 text-faint" />}
                             <span className={cx('min-w-0 flex-1 truncate font-mono', off.has(f.path) && 'line-through')}>{f.path}</span>
                             {off.has(f.path) && <span className="shrink-0 text-[10px] font-medium text-faint uppercase">off</span>}
@@ -130,8 +132,8 @@ function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick,
   const missing = tools.data?.find((t) => t.id === listing.data?.missing)
   return (
     <div className={cx('mb-2 rounded-lg border border-line', off && 'border-dashed')}>
-      <div className="group/row flex items-center gap-2 px-2 py-2">
-        <button onClick={() => setOpen((o) => !o)} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off && 'opacity-50')}>
+      <div onClick={() => setOpen((o) => !o)} className="group/row flex cursor-pointer items-center gap-2 px-2 py-2">
+        <button onClick={(e) => { e.stopPropagation(); setOpen((o) => !o) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off && 'opacity-50')}>
           {open ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
           <FileArchive className="size-4 shrink-0 text-accent" />
           <span className="min-w-0 flex-1">
@@ -263,6 +265,7 @@ function TextOf({ url }: { url: string }) {
 function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: string; mappings?: string }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
+  const found = useQuery({ queryKey: ['found-mappings', gameId], queryFn: () => himo.foundMappings(gameId), staleTime: 60_000 })
   async function save(next: { engine?: string; mappings?: string }) {
     try { client.setQueryData(['settings'], await himo.setInspectOptions(gameId, { engine, mappings, ...next })) } catch (e) { toast('error', errorText(e)) }
   }
@@ -270,7 +273,7 @@ function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: st
     <div className="rounded-lg border border-line">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted hover:text-text">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}Options for reading this game’s mods
-        <span className="ml-auto text-faint">{ENGINES.find(([v]) => v === engine)?.[1] ?? 'Unreal 5 (newest)'}{mappings ? ' · mappings' : ''}</span>
+        <span className="ml-auto text-faint">{ENGINES.find(([v]) => v === engine)?.[1] ?? 'Unreal 5 (newest)'}{mappings || found.data ? ' · mappings' : ''}</span>
       </button>
       {open && (
         <div className="flex flex-col gap-3 border-t border-line p-3 text-xs">
@@ -282,11 +285,11 @@ function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: st
           </label>
           <div className="flex items-center gap-3">
             <span className="w-28 shrink-0 text-muted">Mappings file</span>
-            <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={mappings}>{mappings ? mappings.split(/[\\/]/).pop() : 'None'}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={mappings ?? found.data ?? undefined}>{mappings ? mappings.split(/[\\/]/).pop() : found.data ? `${found.data.split(/[\\/]/).pop()} (found in the game’s folder)` : 'None'}</span>
             <Button size="sm" onClick={() => void himo.pickMappings().then((m) => { if (m) void save({ mappings: m }) })}>Choose…</Button>
             {mappings && <Button size="sm" variant="ghost" onClick={() => void save({ mappings: '' })}>Clear</Button>}
           </div>
-          <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap), which modding communities publish per game.</p>
+          <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap): modding communities often share one for a game, or make your own with UE4SS (install it, start the game, press its “Generate .usmap” key, Ctrl+Numpad 6 by default). It writes Mappings.usmap into the game’s folder, where Himo finds it by itself.</p>
         </div>
       )}
     </div>

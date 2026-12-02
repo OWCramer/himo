@@ -25,7 +25,7 @@ import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
 import { devTools, installDevTool } from './studio/devtools'
-import { ENGINES, exportFilePath, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
+import { ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
@@ -43,10 +43,6 @@ process.on('unhandledRejection', log)
 // program left running there (Codex's background helper, say) keeps the folder in use, so an
 // update can't replace Himo's files.
 try { process.chdir(app.getPath('home')) } catch { /* stays where it is */ }
-
-// Scrollbars that float over the page (Windows 11's), as on macOS: the classic ones take a strip
-// of the window that nothing, the game's banner included, can draw into.
-if (process.platform !== 'darwin') app.commandLine.appendSwitch('enable-features', 'FluentScrollbar,FluentOverlayScrollbar')
 
 // One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
 if (!app.requestSingleInstanceLock()) app.quit()
@@ -314,6 +310,8 @@ async function screenshots(dir: string): Promise<void> {
       await window!.webContents.executeJavaScript('[...document.querySelectorAll(\'button[aria-label="Look inside"]\')].pop()?.click()')
       await wait(1500)
       // Open the Ren'Py archive and a picture in it.
+      await window!.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent?.includes('extras.rpa'))?.click()`)
+      await wait(800)
       await window!.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent?.startsWith('bg room'))?.click()`)
       await wait(1200)
       writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
@@ -569,6 +567,7 @@ const api: HimoApi = {
     const mappings = options.mappings && /\.usmap$/i.test(options.mappings) && existsSync(options.mappings) ? options.mappings : undefined
     return updateSettings({ inspect: { ...settings().inspect, [gameId]: { engine, mappings } } })
   },
+  foundMappings: async (gameId) => gameMappings(gameId) ?? null,
   pickMappings: async () => {
     const r = await dialog.showOpenDialog(window!, { title: 'Pick the game’s mappings file', properties: ['openFile'], filters: [{ name: 'Mappings', extensions: ['usmap'] }] })
     return r.canceled ? null : r.filePaths[0] ?? null

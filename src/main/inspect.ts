@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview, StudioFile } from '@shared/types'
-import { folderOf } from './games'
+import { folderOf, localGame } from './games'
 import { MissingTool, runDevTool, runDevToolOutput } from './studio/devtools'
 import { walk } from './studio/snapshots'
 import { paths, settings } from './store'
@@ -83,7 +83,7 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')
   const opts = settings().inspect?.[gameId] ?? {}
   const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
-  const mappings = opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined
+  const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
   const st = statSync(file)
   const id = createHash('sha256').update([file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
   const out = join(exportsDir(), id)
@@ -91,10 +91,17 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   if (existsSync(out) && shown().length) return { id, files: shown() }
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
-  const read = ['--pak', file, '-g', engine, ...(mappings ? ['-m', mappings] : [])]
+  const settingsArgs = ['-g', engine, ...(mappings ? ['-m', mappings] : [])]
   try {
     // The asset by the name the tool knows it by (its paths can start differently from repak's).
-    const known = await assetNames(file, read)
+    // The pak on its own first; if that finds nothing, the folder it's in (the mod's own files).
+    let read = ['--pak', file, ...settingsArgs]
+    let { names: known, said } = await assetNames(file, read)
+    if (!known.length) {
+      const inFolder = ['-i', dirname(file), ...settingsArgs]
+      const again = await assetNames(file, inFolder)
+      if (again.names.length) { read = inFolder; known = again.names } else said = again.said || said
+    }
     const key = matchAsset(asset, known)
     if (!key) {
       rmSync(out, { recursive: true, force: true })
@@ -103,7 +110,7 @@ export async function previewAsset(gameId: string, key: string, archive: string,
         files: [],
         error: known.length ? `CUE4Parse didn’t find ${asset.split('/').pop()} in this pak.`
           : ioStore ? 'This mod keeps its assets in its .utoc (Unreal 5’s IoStore), which can only be read with the game’s own files, so Himo can’t show them.'
-          : 'CUE4Parse found no assets it can read in this pak. Try another Unreal version under Options.',
+          : `CUE4Parse found no assets it can read in this pak.${said ? ` It said: ${said}` : ''} Try another Unreal version${mappings ? '' : ', or a mappings file'} under Options.`,
       }
     }
     const log = await runDevTool('cue4parse', [...read, '-p', key, '-o', out, '--mesh-format', 'Gltf2', '--texture-format', 'Png', '-y'], dirname(file), 3 * 60_000)
@@ -123,15 +130,37 @@ export async function previewAsset(gameId: string, key: string, archive: string,
 
 const names = new Map<string, string[]>()
 /** The assets in a pak as CUE4Parse names them (its list mode), kept per pak and settings. */
-async function assetNames(file: string, read: string[]): Promise<string[]> {
+async function assetNames(file: string, read: string[]): Promise<{ names: string[]; said: string }> {
   const st = statSync(file)
   const id = [file, st.size, st.mtimeMs, ...read].join('|')
   const have = names.get(id)
-  if (have) return have
-  const { stdout } = await runDevToolOutput('cue4parse', [...read, '-l'], dirname(file), 2 * 60_000)
-  const list = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(warning|error|loading|total|output|added)\b/i.test(l))
-  names.set(id, list)
-  return list
+  if (have) return { names: have, said: '' }
+  const { stdout, stderr } = await runDevToolOutput('cue4parse', [...read, '-l'], dirname(file), 2 * 60_000)
+  const list = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/^(warning|error|loading|total|output|added|no matches)\b/i.test(l))
+  if (list.length) names.set(id, list)
+  // What it complained about, without its routine lines, for the message.
+  const said = `${stderr}\n${stdout}`.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/culture|^loading|^output format|^total assets: \d+$|^no matches/i.test(l)).slice(-3).join(' ').slice(0, 300)
+  return { names: list, said }
+}
+
+/** A mappings file in the game's folder: UE4SS writes Mappings.usmap there when asked to
+ *  (its "generate .usmap" key), and some games or mods ship one. */
+export function gameMappings(gameId: string): string | undefined {
+  let root: string
+  try { root = localGame(gameId).installPath } catch { return undefined }
+  const found: string[] = []
+  let visited = 0
+  const look = (dir: string, depth: number): void => {
+    if (depth > 5 || found.length || ++visited > 3000) return
+    let entries
+    try { entries = readdirSync(dir, { withFileTypes: true }) } catch { return }
+    const usmap = entries.find((e) => e.isFile() && /\.usmap$/i.test(e.name))
+    if (usmap) { found.push(join(dir, usmap.name)); return }
+    // Not the folders of a game's assets and videos: thousands of files, never a mappings file.
+    for (const e of entries) if (e.isDirectory() && !/^(content|movies|splash|localization|shaders|\..*)$/i.test(e.name)) look(join(dir, e.name), depth + 1)
+  }
+  look(root, 0)
+  return found[0]
 }
 
 /** The tool's name for an asset repak listed: the same path, or the same ending (paths can differ

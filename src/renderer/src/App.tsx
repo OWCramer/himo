@@ -27,7 +27,10 @@ export function App() {
         {/* The window's title bar: drag here to move it (its buttons are drawn over the right end). */}
         <div className="drag absolute inset-x-0 top-0 z-10 h-10" />
         <UpdateBanner />
-        <div id="scroller" className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+        <div className="relative min-h-0 flex-1">
+        {/* Behind the page: a banner drawn here reaches under the scrollbar to the window's edge (see Backdrop). */}
+        <div id="backdrop" className="pointer-events-none absolute inset-0 overflow-hidden" />
+        <div id="scroller" className="relative h-full overflow-y-auto [scrollbar-gutter:stable]">
           <Routes>
             <Route path="/" element={<LibraryPage />} />
             <Route path="/game/:id" element={<GamePage />} />
@@ -37,6 +40,7 @@ export function App() {
             <Route path="/account" element={<AccountPage />} />
             <Route path="/settings" element={<SettingsPage />} />
           </Routes>
+        </div>
         </div>
       </main>
       <ModDrawer />

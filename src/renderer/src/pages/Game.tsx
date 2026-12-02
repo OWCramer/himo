@@ -6,6 +6,7 @@ import type { Game, RemoteSource } from '@shared/types'
 import { errorText, himo, useGame } from '../lib/api'
 import { toast } from '../App'
 import { GameArt } from '../components/GameArt'
+import { Backdrop } from '../components/Backdrop'
 import { ModList } from '../components/ModList'
 import { Browse } from '../components/Browse'
 import { Badge, Button, cx, Dialog, Empty, Segmented, Spinner } from '../components/ui'
@@ -37,9 +38,14 @@ export function GamePage() {
 
   return (
     <div className="pb-12">
-      <header className="relative h-60 overflow-hidden">
-        <GameArt game={game} kind="hero" className="absolute inset-0 size-full" />
-        <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-bg/10" />
+      {/* The banner, behind the page so it reaches the window's edge under the scrollbar. */}
+      <Backdrop>
+        <div className="relative h-60 overflow-hidden">
+          <GameArt game={game} kind="hero" className="absolute inset-0 size-full" />
+          <div className="absolute inset-0 bg-gradient-to-t from-bg via-bg/70 to-bg/10" />
+        </div>
+      </Backdrop>
+      <header className="relative h-60">
         <div className="absolute inset-x-0 bottom-0 mx-auto flex max-w-[1400px] items-end gap-5 px-8 pb-5">
           <GameArt game={game} className="hidden h-36 w-24 shrink-0 rounded-lg border border-line shadow-xl sm:block" />
           <div className="min-w-0 flex-1">
