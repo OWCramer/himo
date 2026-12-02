@@ -98,7 +98,18 @@ function UpdateBanner() {
   const [update, setUpdate] = useState<UpdateState | null>(null)
   const [dismissed, setDismissed] = useState(false)
   useHimoEvent('update', setUpdate)
-  if (!update || dismissed || !(update.status === 'ready' || (update.status === 'available' && update.manual))) return null
+  if (!update || dismissed) return null
+  if (update.installFailed) {
+    return (
+      <div className="relative z-20 mx-6 mt-11 mb-1 flex items-center gap-3 rounded-xl border border-warn/40 bg-warn/10 px-4 py-2.5 text-sm shadow-sm">
+        <Sparkles className="size-4 text-warn" />
+        <span className="flex-1">Himo {update.installFailed} didn’t install: Windows didn’t let its installer run. Download it and run it yourself; if Windows Security says it blocked it, allow it there.</span>
+        <Button size="sm" variant="primary" onClick={() => void himo.openUrl(update.url ?? 'https://github.com/OWCramer/himo/releases')}>Download</Button>
+        <IconButton label="Dismiss" onClick={() => setDismissed(true)}><X className="size-4" /></IconButton>
+      </div>
+    )
+  }
+  if (!(update.status === 'ready' || (update.status === 'available' && update.manual))) return null
   return (
     // Below the title-bar strip: the window's buttons and drag area cover the top 40px.
     <div className="relative z-20 mx-6 mt-11 mb-1 flex items-center gap-3 rounded-xl border border-accent/30 bg-accent-soft px-4 py-2.5 text-sm shadow-sm">

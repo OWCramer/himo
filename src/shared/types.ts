@@ -440,6 +440,9 @@ export interface UpdateState {
   manual?: boolean
   url?: string
   error?: string
+  /** Himo restarted to install this version but is still the old one: the installer didn't run
+   *  (Windows can block an unsigned installer). */
+  installFailed?: string
 }
 
 // AI Studio

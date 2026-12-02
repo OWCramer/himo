@@ -2,10 +2,12 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
+import { appendFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { app } from 'electron'
 import electronUpdater from 'electron-updater'
 import type { UpdateState } from '@shared/types'
-import { settings } from './store'
+import { paths, settings } from './store'
 
 const { autoUpdater } = electronUpdater
 
@@ -50,17 +52,42 @@ function set(patch: Partial<UpdateState>): void {
   publish(state)
 }
 
+/** What the updater did, for when an update doesn't go through (kept small). */
+const updaterLog = (): string => join(paths.data, 'updater.log')
+function note(level: string, message: unknown): void {
+  try {
+    if (existsSync(updaterLog()) && statSync(updaterLog()).size > 512_000) rmSync(updaterLog())
+    appendFileSync(updaterLog(), `${new Date().toISOString()} ${level} ${String(message)}\n`)
+  } catch { /* nowhere to write */ }
+}
+
+/** Set just before restarting to install: if Himo opens again on the old version, the installer didn't run. */
+const installingFile = (): string => join(paths.data, 'installing-update.json')
+
 export function initUpdates(onChange: (s: UpdateState) => void): void {
   publish = onChange
   applyChannel()
   if (!app.isPackaged) return
+  autoUpdater.logger = { info: (m: unknown) => note('info', m), warn: (m: unknown) => note('warn', m), error: (m: unknown) => note('error', m), debug: () => {} }
+  try {
+    const tried = JSON.parse(readFileSync(installingFile(), 'utf8')) as { version: string }
+    rmSync(installingFile(), { force: true })
+    if (tried.version !== app.getVersion()) {
+      note('error', `Restarted to install ${tried.version}, but this is still ${app.getVersion()}: the installer didn't run.`)
+      state = { ...state, installFailed: tried.version, url: RELEASE_PAGE(tried.version) }
+    }
+  } catch { /* no update was being installed */ }
   autoUpdater.autoDownload = !manual
   autoUpdater.autoInstallOnAppQuit = !manual
   autoUpdater.on('checking-for-update', () => set({ status: 'checking', error: undefined }))
   autoUpdater.on('update-not-available', () => set({ status: 'none' }))
   autoUpdater.on('update-available', (info) => set({ status: manual ? 'available' : 'downloading', version: info.version, url: RELEASE_PAGE(info.version) }))
   autoUpdater.on('download-progress', (p) => set({ status: 'downloading', progress: p.percent / 100 }))
-  autoUpdater.on('update-downloaded', (info) => set({ status: 'ready', version: info.version, progress: 1 }))
+  autoUpdater.on('update-downloaded', (info) => {
+    set({ status: 'ready', version: info.version, progress: 1 })
+    // Installing on quit would fail the same way; the banner offers the download instead.
+    if (state.installFailed === info.version) autoUpdater.autoInstallOnAppQuit = false
+  })
   autoUpdater.on('error', (e) => set({ status: 'error', error: friendly(e) }))
   void check()
   // And every six hours for those who leave it open.
@@ -86,7 +113,9 @@ function friendly(e: Error & { code?: string }): string {
 
 /** Restarts into the downloaded update. */
 export function installNow(): void {
-  if (state.status === 'ready') autoUpdater.quitAndInstall(false, true)
+  if (state.status !== 'ready') return
+  try { writeFileSync(installingFile(), JSON.stringify({ version: state.version })) } catch { /* only for the message */ }
+  autoUpdater.quitAndInstall(false, true)
 }
 
 export function updateState(): UpdateState { return state }
