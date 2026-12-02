@@ -34,9 +34,9 @@ jobs:
       # Signs in to Azure for Windows code signing with GitHub's own short-lived token (OIDC),
       # so no Azure secret is stored anywhere.
       id-token: write
-    # Only pushes to main and v* tags may use the signing environment (its branch rules);
-    # pull requests and forks build unsigned.
-    environment: ${{ github.event_name == 'push' && matrix.os == 'windows-latest' && 'signing' || '' }}
+    # Only main and v* tags may use the signing environment (its branch rules), for pushes and
+    # manual runs; pull requests and forks build unsigned.
+    environment: ${{ github.event_name != 'pull_request' && matrix.os == 'windows-latest' && 'signing' || '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -88,7 +88,7 @@ jobs:
       # Windows code signing (docs/signing.md): on once the signing environment has its Azure
       # variables. None of them are secret; the sign-in is GitHub's OIDC token.
       - name: Sign in to Azure (code signing)
-        if: runner.os == 'Windows' && github.event_name == 'push' && vars.AZURE_CLIENT_ID != ''
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_CLIENT_ID != ''
         uses: azure/login@v2
         with:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
@@ -104,7 +104,7 @@ jobs:
           SIGN_PUBLISHER: ${{ vars.AZURE_PUBLISHER }}
         run: |
           sign=()
-          if [[ "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" == push && -n "$SIGN_ENDPOINT" ]]; then
+          if [[ "$RUNNER_OS" == Windows && "$GITHUB_EVENT_NAME" != pull_request && -n "$SIGN_ENDPOINT" ]]; then
             # The publisher name also goes into the app, so it only takes updates signed by it.
             sign=(-c.win.azureSignOptions.publisherName="$SIGN_PUBLISHER" -c.win.azureSignOptions.endpoint="$SIGN_ENDPOINT"
                   -c.win.azureSignOptions.codeSigningAccountName="$SIGN_ACCOUNT" -c.win.azureSignOptions.certificateProfileName="$SIGN_PROFILE")
@@ -115,10 +115,10 @@ jobs:
             npm version "$(node scripts/dev-version.mjs)" --no-git-tag-version --allow-same-version
             npx electron-builder ${{ matrix.target }} "${sign[@]}" --publish always -c.publish.releaseType=draft
           else
-            npx electron-builder ${{ matrix.target }} --publish never
+            npx electron-builder ${{ matrix.target }} "${sign[@]}" --publish never
           fi
       - name: Check the Windows signatures
-        if: runner.os == 'Windows' && github.event_name == 'push' && vars.AZURE_SIGNING_ENDPOINT != ''
+        if: runner.os == 'Windows' && github.event_name != 'pull_request' && vars.AZURE_SIGNING_ENDPOINT != ''
         shell: pwsh
         run: |
           # The installers and Himo.exe must be signed; anything else unsigned is listed.
