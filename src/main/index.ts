@@ -44,6 +44,10 @@ process.on('unhandledRejection', log)
 // update can't replace Himo's files.
 try { process.chdir(app.getPath('home')) } catch { /* stays where it is */ }
 
+// Scrollbars that float over the page (Windows 11's), as on macOS: the classic ones take a strip
+// of the window that nothing, the game's banner included, can draw into.
+if (process.platform !== 'darwin') app.commandLine.appendSwitch('enable-features', 'FluentScrollbar,FluentOverlayScrollbar')
+
 // One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
 if (!app.requestSingleInstanceLock()) app.quit()
 

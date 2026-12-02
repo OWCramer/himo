@@ -94,19 +94,8 @@ textarea,
   -webkit-app-region: no-drag;
 }
 
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
-::-webkit-scrollbar-thumb {
-  background: var(--surface-3);
-  border-radius: 8px;
-  border: 2px solid transparent;
-  background-clip: content-box;
-}
-::-webkit-scrollbar-track {
-  background: transparent;
-}
+/* Scrollbars are the system's floating ones (Windows 11 style on Windows and Linux, see the
+   main process; macOS's own): styling them here would turn them back into ones that take room. */
 
 /* Mod descriptions from the sites, sanitised: readable defaults for their HTML. */
 .prose-mod {
