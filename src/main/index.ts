@@ -601,6 +601,7 @@ const api: HimoApi = {
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
   studioUndo: (id, changesId) => studio.undo(id, changesId),
+  studioApply: (id) => studio.apply(id),
   studioDiff: async (id, changesId, path) => studio.diff(id, changesId, path),
   studioDelete: async (id) => studio.remove(id),
   switchProfile: (id, profileId) => gamesApi.switchProfile(id, profileId),

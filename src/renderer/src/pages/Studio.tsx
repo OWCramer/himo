@@ -488,6 +488,7 @@ export function StudioProjectPage() {
                 onAnswer={(allow) => void act(() => (i.kind === 'suggestion' ? himo.studioSuggestion(p.id, i.id, allow).then(set) : himo.studioAnswer(p.id, i.id, allow)))}
                 onOpen={setFile}
                 onUndo={() => void act(async () => set(await himo.studioUndo(p.id, i.id)), 'Undone.')}
+                onApply={() => void act(async () => set(await himo.studioApply(p.id)), 'In the game now.')}
               />
             ))}
             {p.running && !p.items.some((i) => i.kind === 'approval' && i.status === 'waiting') && <div className="flex items-center gap-2 text-sm text-muted"><Loader2 className="size-4 animate-spin" />Working…</div>}
@@ -544,7 +545,7 @@ function PermissionPill({ project: p, onChange }: { project: StudioProject; onCh
   )
 }
 
-function ChatItem({ item: i, project, onAnswer, onOpen, onUndo }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onOpen: (f: OpenFile) => void; onUndo: () => void }) {
+function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onOpen: (f: OpenFile) => void; onUndo: () => void; onApply: () => void }) {
   const agent = project.agent === 'claude' ? 'Claude Code' : 'Codex'
   switch (i.kind) {
     case 'user':
@@ -594,6 +595,12 @@ function ChatItem({ item: i, project, onAnswer, onOpen, onUndo }: { item: Studio
             {i.files.slice(0, 8).map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: i.before, after: i.after, change: f.change })} />)}
             {i.files.length > 8 && <span className="text-xs text-faint">and {i.files.length - 8} more (see Changes)</span>}
           </div>
+          {i.held && !i.undone && (
+            <div className="mt-2 flex items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-xs">
+              <span className="min-w-0 flex-1 text-muted">Not in the game yet: made without asking, so look it over first.</span>
+              <Button size="sm" variant="primary" disabled={project.running} onClick={onApply}>Put in Game</Button>
+            </div>
+          )}
         </div>
       )
     case 'suggestion':

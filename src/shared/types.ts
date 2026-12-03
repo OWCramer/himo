@@ -438,6 +438,8 @@ export interface HimoApi {
   studioAnswer(projectId: string, approvalId: string, allow: boolean): Promise<void>
   /** Puts the mod back as it was before a change. */
   studioUndo(projectId: string, changesId: string): Promise<StudioProject>
+  /** Puts a project's held changes into the game. */
+  studioApply(projectId: string): Promise<StudioProject>
   /** A changed file's text before and after (null when it isn't text). */
   studioDiff(projectId: string, changesId: string, path: string): Promise<{ before: string | null; after: string | null }>
   /** Forgets the project's chat and history; the mod stays installed. */
@@ -490,7 +492,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'mappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'mappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -526,7 +528,7 @@ export type StudioItem =
   | { kind: 'assistant'; id: string; at: string; text: string }
   | { kind: 'tool'; id: string; at: string; name: string; detail?: string; status: 'running' | 'done' | 'failed' }
   | { kind: 'approval'; id: string; at: string; tool: string; detail: string; status: 'waiting' | 'allowed' | 'denied' }
-  | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean }
+  | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean; /** Made without asking: not in the game until the user puts it there. */ held?: boolean }
   | { kind: 'note'; id: string; at: string; text: string; tone?: 'error' }
   /** A mod the agent suggests the mod needs (or would help): the user installs it, or not. */
   | { kind: 'suggestion'; id: string; at: string; mod: StudioSuggestedMod; why: string; requirement: boolean; status: 'open' | 'installing' | 'done' | 'dismissed' | 'failed' }
