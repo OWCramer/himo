@@ -473,6 +473,8 @@ export interface HimoApi {
   pickMappings(): Promise<string | null>
   /** A mappings file found in the game's folder (UE4SS writes one there), used when none is picked. */
   foundMappings(gameId: string): Promise<string | null>
+  /** The game's Unreal version as its executable says (GAME_UE4_25…), for CUE4Parse. */
+  detectedEngine(gameId: string): Promise<string | null>
   /** How Himo's UE4SS mappings script is doing: not installed, waiting for the game to run, or tried. */
   mappingsDump(gameId: string): Promise<'none' | 'off' | 'waiting' | 'tried'>
   /** Adds Himo's mappings script to its UE4SS (the user asked for it). */
@@ -498,7 +500,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -586,6 +588,8 @@ export interface AssetPreview {
   materials?: Record<string, { color?: string; normal?: string }>
   /** Read along with the game's own files. */
   withGame?: boolean
+  /** The mod's own file can't be read along with the game's (only on its own). */
+  modUnreadable?: boolean
 }
 
 /** A file of a Studio mod, for the Files list. */

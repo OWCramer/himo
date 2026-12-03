@@ -25,7 +25,7 @@ import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
 import { devTools, installDevTool } from './studio/devtools'
-import { AES, ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
+import { AES, detectEngine, ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
@@ -594,6 +594,7 @@ const api: HimoApi = {
     return updateSettings({ inspect: { ...settings().inspect, [gameId]: { engine, mappings, aes } } })
   },
   foundMappings: async (gameId) => gameMappings(gameId) ?? null,
+  detectedEngine: async (gameId) => detectEngine(gameId) ?? null,
   mappingsDump: (gameId) => mappingsDump(gameId),
   enableMappingsDump: (gameId) => enableMappingsDump(gameId),
   retryMappingsDump: async (gameId) => retryMappingsDump(gameId),

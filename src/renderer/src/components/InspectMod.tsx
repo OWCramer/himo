@@ -198,7 +198,7 @@ function FilePane({ gameId, mod, path }: { gameId: string; mod: InstalledMod; pa
 const ENGINES: Array<[string, string]> = [
   ['GAME_UE5_LATEST', 'Unreal 5 (newest)'], ['GAME_UE5_6', 'Unreal 5.6'], ['GAME_UE5_5', 'Unreal 5.5'], ['GAME_UE5_4', 'Unreal 5.4'], ['GAME_UE5_3', 'Unreal 5.3'],
   ['GAME_UE5_2', 'Unreal 5.2'], ['GAME_UE5_1', 'Unreal 5.1'], ['GAME_UE5_0', 'Unreal 5.0'], ['GAME_UE4_27', 'Unreal 4.27'], ['GAME_UE4_26', 'Unreal 4.26'],
-  ['GAME_UE4_25', 'Unreal 4.25'], ['GAME_UE4_24', 'Unreal 4.24'], ['GAME_UE4_23', 'Unreal 4.23'], ['GAME_UE4_22', 'Unreal 4.22'], ['GAME_UE4_21', 'Unreal 4.21'], ['GAME_UE4_20', 'Unreal 4.20'],
+  ['GAME_UE4_25', 'Unreal 4.25'], ['GAME_UE4_24', 'Unreal 4.24'], ['GAME_UE4_23', 'Unreal 4.23'], ['GAME_UE4_22', 'Unreal 4.22'], ['GAME_UE4_21', 'Unreal 4.21'], ['GAME_UE4_20', 'Unreal 4.20'], ['GAME_UE4_LATEST', 'Unreal 4 (other)'],
 ]
 
 function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod: InstalledMod; archive: string; asset: PakAsset; unity: boolean }) {
@@ -237,6 +237,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
           : preview.data?.error ? (
             <>
               <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
+              {withGame && !ioStore && <Button size="sm" className="self-start" onClick={() => setWithGame(false)}>Show It Without the Game’s Files</Button>}
               {unreal && <MappingsHelp gameId={gameId} chosen={options.mappings} onRetry={() => void preview.refetch()} />}
             </>
           )
@@ -244,7 +245,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
             <>
               {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game pictures={picturesOf(preview.data)} onDressed={setDressed} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
               {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data, dressed)}</p>}
-              {/\.(glb|gltf)$/i.test(shown) && !preview.data.withGame && unreal && plain(preview.data, dressed) && (
+              {/\.(glb|gltf)$/i.test(shown) && !preview.data.withGame && !preview.data.modUnreadable && unreal && plain(preview.data, dressed) && (
                 <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-xs">
                   <span className="min-w-0 flex-1 text-muted">Its textures may be the game’s own. Himo can read the game’s files along with the mod to find them (slower; the mod has to be turned on).</span>
                   <Button size="sm" onClick={() => { setDressed(null); setWithGame(true) }}>Load the Game’s Textures</Button>
@@ -353,6 +354,9 @@ function ReadOptions({ gameId, engine, mappings, aes }: { gameId: string; engine
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const found = useQuery({ queryKey: ['found-mappings', gameId], queryFn: () => himo.foundMappings(gameId), staleTime: 60_000 })
+  // The version the game's executable names, used until the user picks one.
+  const detected = useQuery({ queryKey: ['detected-engine', gameId], queryFn: () => himo.detectedEngine(gameId), staleTime: Infinity })
+  const label = (v: string | null | undefined): string | undefined => ENGINES.find(([x]) => x === v)?.[1]
   const [key, setKey] = useState(aes ?? '')
   async function save(next: { engine?: string; mappings?: string; aes?: string }) {
     try { client.setQueryData(['settings'], await himo.setInspectOptions(gameId, { engine, mappings, aes, ...next })) } catch (e) { toast('error', errorText(e)) }
@@ -361,14 +365,15 @@ function ReadOptions({ gameId, engine, mappings, aes }: { gameId: string; engine
     <div className="rounded-lg border border-line">
       <button onClick={() => setOpen((o) => !o)} className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-muted hover:text-text">
         {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}Options for reading this game’s mods
-        <span className="ml-auto text-faint">{ENGINES.find(([v]) => v === engine)?.[1] ?? 'Unreal 5 (newest)'}{mappings || found.data ? ' · mappings' : ''}</span>
+        <span className="ml-auto text-faint">{label(engine) ?? (label(detected.data) ? `${label(detected.data)} (the game’s)` : 'Unreal 5 (newest)')}{mappings || found.data ? ' · mappings' : ''}</span>
       </button>
       {open && (
         <div className="flex flex-col gap-3 border-t border-line p-3 text-xs">
           <label className="flex items-center gap-3">
             <span className="w-28 shrink-0 text-muted">Unreal version</span>
-            <select value={engine ?? 'GAME_UE5_LATEST'} onChange={(e) => void save({ engine: e.target.value })} className="h-8 flex-1 rounded-md border border-line bg-surface px-2">
-              {ENGINES.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+            <select value={engine ?? ''} onChange={(e) => void save({ engine: e.target.value || undefined })} className="h-8 flex-1 rounded-md border border-line bg-surface px-2">
+              <option value="">{label(detected.data) ? `${label(detected.data)} (found in the game)` : 'Unreal 5 (newest)'}</option>
+              {ENGINES.map(([v, name]) => <option key={v} value={v}>{name}</option>)}
             </select>
           </label>
           <div className="flex items-center gap-3">

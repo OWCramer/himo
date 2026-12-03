@@ -3,8 +3,8 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview, StudioFile } from '@shared/types'
 import { folderOf, localGame } from './games'
 import { MissingTool, runDevTool, runDevToolOutput } from './studio/devtools'
@@ -111,7 +111,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
   if (!/\.pak$/i.test(file)) throw new Error('Only .pak files.')
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')
   const opts = settings().inspect?.[gameId] ?? {}
-  const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
+  const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : detectEngine(gameId) ?? 'GAME_UE5_LATEST'
   const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
   const st = statSync(file)
   const id = createHash('sha256').update(['3', file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
@@ -125,6 +125,8 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
     // The asset by the name the tool knows it by (its paths can start differently from repak's).
     // The pak on its own first; if that finds nothing, the folder it's in (the mod's own files).
     let read = ['--pak', file, ...settingsArgs]
+    // Read from repak's unpacked copy: CUE4Parse can't open this pak, with the game's files or without.
+    let viaUnpack = false
     const first = await assetNames(file, read)
     let known = first.names
     let said = first.said
@@ -142,7 +144,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
       if ('dir' in loose) {
         const fromLoose = ['-i', loose.dir, ...settingsArgs]
         const third = await assetNames(file, fromLoose)
-        if (third.names.length) { read = fromLoose; known = third.names } else said = third.said || said
+        if (third.names.length) { read = fromLoose; known = third.names; viaUnpack = true } else said = third.said || said
       } else said = `${said} Unpacking it with repak didn’t work either: ${loose.error}`.trim()
     }
     const key = matchAsset(asset, known)
@@ -165,7 +167,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
     }
     // A mesh comes out with its materials' names but no pictures on them: which textures go where.
     const materials = shown().some((f) => /\.(glb|gltf)$/i.test(f)) ? await meshMaterials(out, read, key, file) : undefined
-    return { id, files: shown(), materials }
+    return { id, files: shown(), materials, ...(viaUnpack ? { modUnreadable: true } : {}) }
   } catch (e) {
     rmSync(out, { recursive: true, force: true })
     if (e instanceof MissingTool) return { files: [], missing: e.tool }
@@ -298,7 +300,7 @@ async function previewWithGame(gameId: string, key: string, archive: string, ass
   // Read from the game, so the mod has to be there: deployed, turned on.
   if (!existsSync(join(install, ...archive.split('/')))) return { files: [], error: 'Turn this mod on (and deploy it) to look inside: Himo reads it from the game’s folder, along with the game’s own files.' }
   const opts = settings().inspect?.[gameId] ?? {}
-  const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
+  const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : detectEngine(gameId) ?? 'GAME_UE5_LATEST'
   const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
   const aes = opts.aes && AES.test(opts.aes) ? opts.aes : undefined
   const st = statSync(file)
@@ -314,10 +316,23 @@ async function previewWithGame(gameId: string, key: string, archive: string, ass
     const base = asset.split('/').pop()!.replace(/\.(uasset|umap|uexp|ubulk)$/i, '')
     const { stdout, stderr } = await runDevToolOutput('cue4parse', [...read, '-p', `*${base}*`, '-l', '-v'], dirname(file), 10 * 60_000)
     const known = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[^[\s][^\s]*\/[^\s]+\.[a-z0-9]+$/i.test(l))
+    const all = `${stderr}\n${stdout}`
+    // The tool failed on the game's own settings once it could read them (a bug in it, seen with
+    // Scarlet Nexus's key): without the key, the mod's own assets still show.
+    if (aes && /InternationalizationDictionary|Unhandled exception/i.test(all)) {
+      rmSync(out, { recursive: true, force: true })
+      return { files: [], error: 'With the AES key, CUE4Parse.CLI fails reading this game’s own settings (a bug in the tool). Clear the key under Options: the mod’s own files can still be shown without it.' }
+    }
+    // The mod's own file didn't open (some tools that make paks leave out an index CUE4Parse needs):
+    // what it would show is the game's original, not the mod's. Never that.
+    const name = basename(file).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    if (new RegExp(`(exception|error)[^\\n]*loading pak file[^\\n]*${name}`, 'i').test(all)) {
+      rmSync(out, { recursive: true, force: true })
+      return { files: [], error: 'CUE4Parse can’t open this mod’s .pak together with the game’s files (it was packed without an index CUE4Parse needs), so it would show the game’s original instead. The mod’s own preview, without the game’s textures, still works.', modUnreadable: true }
+    }
     const match = matchAsset(asset, known)
     if (!match) {
       rmSync(out, { recursive: true, force: true })
-      const all = `${stderr}\n${stdout}`
       const locked = /encrypt|aes|key/i.test(all) && !aes
       return { files: [], error: locked
         ? 'This game’s files are encrypted, so CUE4Parse needs the game’s AES key to read them. Modding communities usually share it: add it under Options below.'
@@ -337,6 +352,56 @@ async function previewWithGame(gameId: string, key: string, archive: string, ass
     return { files: [], error: (e as Error).message.slice(0, 500) }
   }
 }
+
+const engines = new Map<string, string | null>()
+/**
+ * The game's Unreal version, from its executable: Unreal writes its build into it as text
+ * ("++UE4+Release-4.25", in the version info and elsewhere). Read once per game; used unless the
+ * user picked a version under Options.
+ */
+export function detectEngine(gameId: string): string | undefined {
+  if (engines.has(gameId)) return engines.get(gameId) ?? undefined
+  let found: string | null = null
+  try {
+    const install = localGame(gameId).installPath
+    const project = unrealProject(install)
+    for (const bin of project ? ['Win64', 'WinGDK'].map((b) => join(install, project, 'Binaries', b)) : []) {
+      if (!existsSync(bin)) continue
+      const exe = readdirSync(bin).find((f) => /-(Win64|WinGDK)-Shipping\.exe$/i.test(f)) ?? readdirSync(bin).find((f) => /\.exe$/i.test(f))
+      const version = exe ? engineIn(join(bin, exe)) : null
+      if (version) { found = version; break }
+    }
+  } catch { /* not found: the default */ }
+  engines.set(gameId, found)
+  return found ?? undefined
+}
+
+/** "GAME_UE4_25" from the "++UE4+Release-4.25" in an executable (ASCII or UTF-16), read in chunks. */
+export function engineIn(file: string): string | null {
+  const ascii = /\+\+UE([45])\+Release-([45])\.(\d{1,2})/
+  const fd = openSync(file, 'r')
+  try {
+    const size = fstatSync(fd).size
+    const chunk = Buffer.alloc(8 << 20)
+    for (let at = 0; at < size; at += chunk.length - 128) {
+      const n = readSync(fd, chunk, 0, chunk.length, at)
+      if (n <= 0) break
+      const part = chunk.subarray(0, n)
+      const m = ascii.exec(part.toString('latin1')) ?? ascii.exec(part.toString('utf16le')) ?? ascii.exec(part.subarray(1).toString('utf16le'))
+      if (m) {
+        const id = `GAME_UE${m[2]}_${m[3]}`
+        return ENGINE_IDS.has(id) ? id : m[2] === '5' ? 'GAME_UE5_LATEST' : 'GAME_UE4_LATEST'
+      }
+      if (n < chunk.length) break
+    }
+  } finally {
+    closeSync(fd)
+  }
+  return null
+}
+
+/** The versions CUE4Parse knows (the ones Options offers). */
+const ENGINE_IDS = new Set(['GAME_UE4_20', 'GAME_UE4_21', 'GAME_UE4_22', 'GAME_UE4_23', 'GAME_UE4_24', 'GAME_UE4_25', 'GAME_UE4_26', 'GAME_UE4_27', 'GAME_UE5_0', 'GAME_UE5_1', 'GAME_UE5_2', 'GAME_UE5_3', 'GAME_UE5_4', 'GAME_UE5_5', 'GAME_UE5_6'])
 
 /** An AES key as CUE4Parse takes it: 64 hex digits, with or without 0x. */
 export const AES = /^(0x)?[0-9a-f]{64}$/i

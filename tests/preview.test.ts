@@ -108,3 +108,22 @@ describe('finding an asset by CUE4Parse’s name for it', () => {
     expect(matchAsset('Game/Characters/Missing.uasset', known)).toBeUndefined()
   })
 })
+
+describe('Unreal version from a game executable', () => {
+  it('finds the engine build in the file, ASCII or UTF-16', async () => {
+    const { mkdtempSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const { engineIn } = await import('../src/main/inspect')
+    const dir = mkdtempSync(join(tmpdir(), 'himo-exe-'))
+    const pad = Buffer.alloc(3000, 0x90)
+    writeFileSync(join(dir, 'a.exe'), Buffer.concat([pad, Buffer.from('++UE4+Release-4.25-CL-0', 'latin1'), pad]))
+    writeFileSync(join(dir, 'b.exe'), Buffer.concat([pad, Buffer.from('x'), Buffer.from('++UE5+Release-5.1', 'utf16le'), pad]))
+    writeFileSync(join(dir, 'c.exe'), Buffer.concat([pad, Buffer.from('++UE4+Release-4.18', 'latin1')]))
+    writeFileSync(join(dir, 'd.exe'), pad)
+    expect(engineIn(join(dir, 'a.exe'))).toBe('GAME_UE4_25')
+    expect(engineIn(join(dir, 'b.exe'))).toBe('GAME_UE5_1')
+    expect(engineIn(join(dir, 'c.exe'))).toBe('GAME_UE4_LATEST')
+    expect(engineIn(join(dir, 'd.exe'))).toBeNull()
+  })
+})
