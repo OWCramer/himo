@@ -80,7 +80,23 @@ export function archiveEntries(output: string): string[] {
 const exportsDir = (): string => join(paths.data, 'inspect')
 export const ENGINES = /^GAME_[A-Za-z0-9_]{2,60}$/
 
-export async function previewAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
+const previewing = new Map<string, Promise<AssetPreview>>()
+
+/**
+ * One asset as something to show. Asked twice at once (the window asks again when what it knows
+ * changes), the second waits for the first: two exports into one folder would clear each other's.
+ */
+export function previewAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
+  const opts = settings().inspect?.[gameId] ?? {}
+  const id = [gameId, key, archive, asset, opts.engine ?? '', opts.mappings ?? ''].join('|')
+  const running = previewing.get(id)
+  if (running) return running
+  const work = previewOnce(gameId, key, archive, asset).finally(() => previewing.delete(id))
+  previewing.set(id, work)
+  return work
+}
+
+async function previewOnce(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
   const file = modFilePath(gameId, key, archive)
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
@@ -138,7 +154,8 @@ export async function previewAsset(gameId: string, key: string, archive: string,
     if (!shown().length) {
       rmSync(out, { recursive: true, force: true })
       const why = log.split(/\r?\n/).filter((l) => /error|exception|fail|unsupported|mapping/i.test(l) && !/culture/i.test(l)).slice(-3).join(' ')
-      return { files: [], error: why ? `Couldn’t turn it into something to show: ${why.slice(0, 400)}` : 'There was nothing in it to show (it may not be a mesh or a texture).' }
+      const said = log.replace(/\x1b\[[\d;]*m/g, '').split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !/culture|^loading|^output format|^total assets/i.test(l)).slice(-2).join(' ').slice(0, 300)
+      return { files: [], error: why ? `Couldn’t turn it into something to show: ${why.slice(0, 400)}` : `There was nothing in it to show (it may not be a mesh or a texture).${said ? ` CUE4Parse said: ${said}` : ''}` }
     }
     // A mesh comes out with its materials' names but no pictures on them: which textures go where.
     const materials = shown().some((f) => /\.(glb|gltf)$/i.test(f)) ? await meshMaterials(out, read, key, file) : undefined
