@@ -90,6 +90,7 @@ export function trackedInstall(gameId: string, source: RemoteSource, modId: stri
       return false
     }
   })()
+  r.done = done
   return { id: r.job.id, done }
 }
 
@@ -101,7 +102,9 @@ function start(gameId: string, title: string): Running {
   return r
 }
 
-async function installInner(r: Running, gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, extra: Record<string, string>, dependency: boolean): Promise<void> {
+async function installInner(r: Running, gameId: string, source: RemoteSource, modId: string, fileId: string | undefined, extra: Record<string, string>, dependency: boolean, seen = new Set<string>()): Promise<void> {
+  // Packages that need each other (A needs B, B needs A): each installs once.
+  seen.add(`${source}|${modId.toLowerCase()}`)
   const game = toGame(gameId)
   const adapter = SOURCES[source]
   let resolved: ResolvedInstall
@@ -120,12 +123,15 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
     resolved = await adapter.resolve(game, modId, fileId, { ...extra, ...more })
   }
   update(r.job, { title: resolved.name })
+  // A patch's own installer runs only when the user said yes to it (in the mod's page), not from
+  // a restore, an update of everything, or a link.
+  if (resolved.installer && extra.runProgram !== '1') throw new Error(`${resolved.name} runs its own installer. Install it from its page in Himo, where you can see what it runs and say yes.`)
 
   // Thunderstore dependencies first, unless a version of each is already installed.
   for (const dep of resolved.dependencies ?? []) {
     const have = folderOf(gameId).load().mods.some((m) => m.source === source && m.sourceId.toLowerCase() === dep.modId.toLowerCase())
-    if (have) continue
-    await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, {}, true)
+    if (have || seen.has(`${source}|${dep.modId.toLowerCase()}`)) continue
+    await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, {}, true, seen)
     update(r.job, { title: resolved.name })
   }
 

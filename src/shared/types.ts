@@ -158,6 +158,9 @@ export interface ModDetail extends ModSummary {
   files: ModFile[]
   /** What it needs, from the site's own list (and, for Unity games, the loader its page names). */
   requirements: Requirement[]
+  /** A program installing it runs (a patch's own installer): "Setup.exe, from drive.google.com".
+   *  The user says yes to it first. */
+  runs?: string
 }
 
 export interface InstalledMod {
@@ -361,7 +364,7 @@ export interface HimoApi {
   modDetail(gameId: string, source: RemoteSource, modId: string): Promise<ModDetail>
   /** Installs a mod, after the requirements given (the ones the user kept ticked). */
   /** `separate`: one of several files of the mod picked at once, kept as its own entry. */
-  install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[], separate?: boolean): Promise<string>
+  install(gameId: string, source: RemoteSource, modId: string, fileId?: string, requirements?: Requirement[], separate?: boolean, runProgram?: boolean): Promise<string>
   installLoader(gameId: string, loader: Loader): Promise<string>
   /** Answers a confirm-install event. */
   confirmInstall(token: string, install: boolean): Promise<void>

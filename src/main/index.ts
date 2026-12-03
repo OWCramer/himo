@@ -492,8 +492,8 @@ const api: HimoApi = {
     if (named && !requirements.some((r) => r.loader || r.source === 'thunderstore')) requirements = [loaderRequirement(named), ...requirements]
     return { ...detail, requirements: withStatus(requirements, here.mods, here.engine) }
   },
-  install: async (id, source, modId, fileId, requirements, separate) => {
-    const extra: Record<string, string> = separate ? { separate: '1' } : {}
+  install: async (id, source, modId, fileId, requirements, separate, runProgram) => {
+    const extra: Record<string, string> = { ...(separate ? { separate: '1' } : {}), ...(runProgram === true ? { runProgram: '1' } : {}) }
     return requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements, extra) : installMod(id, source, modId, fileId, extra)
   },
   installLoader: async (id, loader) => trackedLoader(id, loader).id,

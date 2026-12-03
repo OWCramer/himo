@@ -93,6 +93,17 @@ export async function shioriFileId(appId: number, id: string): Promise<string | 
   return p ? fingerprint(p) : undefined
 }
 
+const isProgram = (f: { installer?: boolean; url: string; name?: string }): boolean => !!f.installer || /\.exe$/i.test(f.url) || /\.exe$/i.test(f.name ?? '')
+
+/** The program a patch runs when installed, and where it comes from, for the user to agree to. */
+function runsOf(p: Patch): string | undefined {
+  const f = p.files.find(isProgram)
+  if (!f) return undefined
+  let host = f.host
+  try { host = new URL(f.url).hostname.replace(/^www\./, '') } catch { /* keep the list's name */ }
+  return `${f.name ?? f.url.split('/').pop()?.split('?')[0] ?? 'an installer'}, from ${host}`
+}
+
 export const shiori: ModSource = {
   id: 'shiori',
 
@@ -122,6 +133,7 @@ export const shiori: ModSource = {
       images: [],
       files: [{ id: 'all', name: p.files.length > 1 ? `${p.files.length} parts` : (p.files[0]?.name ?? p.name), size: p.files.reduce((s, f) => s + (f.size ?? 0), 0) || undefined, version: p.version }],
       requirements: [],
+      runs: runsOf(p),
     }
   },
 
@@ -137,6 +149,10 @@ export const shiori: ModSource = {
     const installer = p.files.some((f) => f.installer || f.url.toLowerCase().endsWith('.exe') || f.name?.toLowerCase().endsWith('.exe'))
     if (installer && process.platform !== 'win32') {
       throw new SourceError('This patch is a Windows installer and only installs on Windows.')
+    }
+    // A program Himo runs has to be exactly the one the list was checked with.
+    if (installer && p.files.some((f) => isProgram(f) && !/^[a-f0-9]{64}$/i.test(f.sha256 ?? ''))) {
+      throw new SourceError('This patch runs an installer, and its entry in the Shiori list has no checksum to make sure it’s the right file, so Himo won’t run it. Get it from its page instead.')
     }
     return {
       sourceId: p.id,

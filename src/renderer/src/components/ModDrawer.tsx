@@ -44,6 +44,7 @@ export function ModDrawer() {
   const [image, setImage] = useState(0)
   const [lightbox, setLightbox] = useState<{ images: string[]; index: number } | null>(null)
   const [warning, setWarning] = useState<Requirement[] | null>(null)
+  const [runAsk, setRunAsk] = useState(false)
   const [width, setWidth] = useState(() => clampWidth(savedWidth()))
   const [dragging, setDragging] = useState(false)
   const layers = useRef({ lightbox: false, warning: false })
@@ -108,6 +109,9 @@ export function ModDrawer() {
 
   /** Install, after a word about anything the mod needs that won't come with it. */
   function askInstall() {
+    // A patch that runs a program: the user agrees to that first.
+    if (d?.runs && !runAsk) { setRunAsk(true); return }
+    setRunAsk(false)
     const needed = (d?.requirements ?? []).filter((r) => needsAttention(r, skip.has(key(r))))
     if (needed.length) setWarning(needed)
     else void install()
@@ -121,7 +125,7 @@ export function ModDrawer() {
       const files = d.files.length ? d.files.filter((f) => chosen.includes(f.id)).map((f) => f.id) : [undefined]
       // Several files: each is installed as its own entry, the requirements with the first.
       for (const [i, file] of files.entries()) {
-        await himo.install(current.gameId, current.source, current.modId, file, i === 0 ? withIt : [], files.length > 1)
+        await himo.install(current.gameId, current.source, current.modId, file, i === 0 ? withIt : [], files.length > 1, !!d.runs)
       }
       const what = files.length > 1 ? `${files.length} files of ${d.name}` : d.name
       toast('info', withIt.length ? `Installing ${what} and ${withIt.map((r) => r.name).join(', ')}.` : `Installing ${what}.`)
@@ -277,6 +281,16 @@ export function ModDrawer() {
           </>
         )}
       </aside>
+
+      <Dialog
+        open={runAsk}
+        onClose={() => setRunAsk(false)}
+        title={`${d?.name ?? 'This patch'} runs a program`}
+        footer={<><Button onClick={() => setRunAsk(false)}>Cancel</Button><Button variant="primary" onClick={() => askInstall()}>Run It and Install</Button></>}
+      >
+        <p className="mb-2 text-sm">Installing it runs <span className="font-mono">{d?.runs}</span>, the patch’s own installer. It installs into the game’s folder by itself, without its windows if it can.</p>
+        <p className="text-sm text-muted">Himo checks it’s the exact file the Shiori list was made with, and keeps track of the files it adds so the patch can be removed like any other. Only run programs from people you trust.</p>
+      </Dialog>
 
       <Dialog
         open={!!warning}
