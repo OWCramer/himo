@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process'
 import { openSync, readSync, closeSync, readdirSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
+import { windowsProgram } from './store'
 
 /** inno, nsis or other, from the markers each setup builder leaves in the .exe. */
 export function installerType(path: string): 'inno' | 'nsis' | 'other' {
@@ -49,9 +50,15 @@ export function runInstaller(exe: string, gameFolder: string, signal: AbortSigna
   const args = kind === 'inno'
     ? ['/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', `/DIR=${gameFolder}`]
     : kind === 'nsis' ? ['/S', `/D=${gameFolder}`] : [] // NSIS wants /D= last and unquoted.
+  // NSIS wants /D= last and unquoted (it takes the rest of the line, spaces and all); Inno takes
+  // its /DIR= in quotes. Built as one line and handed over as it is.
+  const line = kind === 'nsis' ? args.join(' ') : args.map((a) => (/\s/.test(a) ? `"${a}"` : a)).join(' ')
+  const quote = (s: string): string => `'${s.replace(/'/g, "''")}'`
+  // PowerShell's Start-Process (by its full path, not through cmd, which reads & ^ % in names):
+  // an installer that asks for elevation still gets Windows' prompt, and Himo waits for it.
+  const script = `$p = Start-Process -FilePath ${quote(exe)}${line ? ` -ArgumentList ${quote(line)}` : ''} -WorkingDirectory ${quote(dirname(exe))} -Wait -PassThru; exit $p.ExitCode`
   return new Promise((done, fail) => {
-    // Through cmd's start /wait, so an installer that asks for elevation still gets its prompt.
-    const child = spawn('cmd.exe', ['/d', '/s', '/c', 'start', '""', '/wait', exe, ...args], { cwd: dirname(exe), windowsHide: true, windowsVerbatimArguments: false, signal })
+    const child = spawn(windowsProgram('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', script], { cwd: dirname(exe), windowsHide: true, signal })
     child.on('error', fail)
     child.on('close', (code) => done(code ?? 0))
   })

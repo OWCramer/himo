@@ -15,6 +15,12 @@ export const paths = {
   get log() { return join(this.data, 'error.log') },
 }
 
+/** A program that comes with Windows, by its full path (never one found in the current folder
+ *  or on PATH under the same name). */
+export function windowsProgram(name: string): string {
+  return `${process.env.SystemRoot ?? 'C:\\Windows'}\\System32\\${name}`
+}
+
 /** Set at start: whether this is an installed Himo rather than one run from its source. */
 export const runtime = { packaged: false }
 

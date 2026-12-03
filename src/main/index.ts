@@ -46,7 +46,8 @@ process.on('unhandledRejection', log)
 try { process.chdir(app.getPath('home')) } catch { /* stays where it is */ }
 
 // One Himo at a time: a second launch (an nxm:// or himo:// link) hands its link to the first.
-if (!app.requestSingleInstanceLock()) app.quit()
+const primary = app.requestSingleInstanceLock()
+if (!primary) app.quit()
 
 protocol.registerSchemesAsPrivileged([
   { scheme: 'himo-art', privileges: { standard: true, secure: true, supportFetchAPI: true } },
@@ -704,6 +705,8 @@ for (const method of API_METHODS) {
 }
 
 void app.whenReady().then(async () => {
+  // A second Himo only hands over its link (above); it starts nothing of its own.
+  if (!primary) return
   useCipher({
     available: keyringAvailable,
     encrypt: (text) => safeStorage.encryptString(text).toString('base64'),

@@ -8,7 +8,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { block, parseVdf, str } from './vdf'
-import { devEnv } from '../store'
+import { devEnv, windowsProgram } from '../store'
 
 /** A Steam install: the native one, or one inside a CrossOver/Whisky bottle on macOS. */
 export interface SteamRoot {
@@ -72,7 +72,7 @@ export async function findSteamRoots(platform: NodeJS.Platform = process.platfor
 
 async function registrySteamPath(): Promise<string | undefined> {
   try {
-    const { stdout } = await run('reg', ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true })
+    const { stdout } = await run(windowsProgram('reg.exe'), ['query', 'HKCU\\Software\\Valve\\Steam', '/v', 'SteamPath'], { windowsHide: true })
     const m = /SteamPath\s+REG_SZ\s+(.+)/.exec(stdout)
     return m?.[1]?.trim().replaceAll('/', '\\')
   } catch {

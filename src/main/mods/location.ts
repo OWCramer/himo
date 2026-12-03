@@ -20,6 +20,9 @@ export function stagingRoot(game: { library: string; steamRoot?: string; appId: 
   const candidates = preferred(game)
   const found = candidates.find((c) => existsSync(c))
   if (found) return found
+  // Nothing made yet: the folder is made when the game's first mod is staged, not when Himo
+  // looks at the game (no Himo folder on every drive with a game on it).
+  if (!existsSync(legacy)) return candidates[0]!
   for (const want of candidates) {
     try {
       mkdirSync(dirname(want), { recursive: true })

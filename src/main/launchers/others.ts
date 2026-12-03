@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import { promisify } from 'node:util'
 import type { FoundGame } from './types'
+import { windowsProgram } from '../store'
 
 /**
  * Games from launchers other than Steam:
@@ -132,7 +133,7 @@ export function epicV2(dataDir: string): FoundGame[] {
 async function gog(): Promise<FoundGame[]> {
   if (process.platform !== 'win32') return []
   let out = ''
-  try { out = (await run('reg', ['query', 'HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', '/s'], { windowsHide: true, maxBuffer: 8 << 20 })).stdout } catch { return [] }
+  try { out = (await run(windowsProgram('reg.exe'), ['query', 'HKLM\\SOFTWARE\\WOW6432Node\\GOG.com\\Games', '/s'], { windowsHide: true, maxBuffer: 8 << 20 })).stdout } catch { return [] }
   const games: FoundGame[] = []
   for (const block of out.split(/\r?\n(?=HKEY_)/)) {
     const value = (name: string): string | undefined => new RegExp(`^\\s+${name}\\s+REG_\\w+\\s+(.+)$`, 'mi').exec(block)?.[1]?.trim()

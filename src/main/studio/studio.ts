@@ -12,7 +12,7 @@ import { addRequirement, detail, folderOf, games, localGame, modEdited, studioMo
 import { SOURCES, trackedInstall, trackedLink } from '../jobs'
 import { resolveModLink } from '../links'
 import { engineOf } from '../loaders'
-import { paths, readJson, settings, writeJson } from '../store'
+import { paths, readJson, settings, windowsProgram, writeJson } from '../store'
 import { agents, findAgent, startAgent } from './agents'
 import { openRun, type McpContent, type McpTool } from './mcp'
 import { changesBetween, History, looksLikeText, walk } from './snapshots'
@@ -171,7 +171,7 @@ export function stop(id: string): void {
   l.stopped = true
   for (const resolveIt of l.approvals.values()) resolveIt(false)
   const pid = l.child?.pid
-  if (pid && process.platform === 'win32') execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
+  if (pid && process.platform === 'win32') execFile(windowsProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
   else l.child?.kill('SIGTERM')
 }
 

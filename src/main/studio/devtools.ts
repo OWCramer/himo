@@ -208,8 +208,13 @@ export function runDevToolOutput(id: StudioToolId, args: string[], cwd: string, 
   if (!program || (DEV_TOOLS[id].support && !supportReady(id))) return Promise.reject(new MissingTool(id))
   // A tool with support files gets its own temp folder: they're there, and nothing else can put a library there for it to load.
   const env = DEV_TOOLS[id].support ? { ...process.env, TMP: tempOf(id), TEMP: tempOf(id), TMPDIR: tempOf(id) } : process.env
+  // Run from an empty folder of Himo's, never the mod's: Windows looks for a program's libraries
+  // in its current folder too, and a mod could bring one. Every path given to a tool is absolute.
+  void cwd
+  const here = join(paths.data, 'tools', '.run')
+  mkdirSync(here, { recursive: true })
   return new Promise((resolve, reject) => {
-    execFile(program, args, { cwd, env, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
+    execFile(program, args, { cwd: here, env, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
         // Windows wouldn't start it: Smart App Control (or another app-control policy) blocks
         // programs that aren't signed or widely used. Nothing Himo can change for the user.

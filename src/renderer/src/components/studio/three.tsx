@@ -95,8 +95,12 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
       scene.add(grid)
     }
 
+    // Only Himo's own files: a model or its .mtl naming a web address (a texture "on a server")
+    // isn't fetched.
+    const manager = new THREE.LoadingManager()
+    manager.setURLModifier((u) => (/^(himo-mod|himo-studio|blob|data):/i.test(u) ? u : 'data:,'))
     // The game's pictures on the materials (glTF's way up: not flipped).
-    const loader = new THREE.TextureLoader()
+    const loader = new THREE.TextureLoader(manager)
     const byName = new Map(Object.entries(textures ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
     const picture = (src: string, color: boolean): THREE.Texture => {
       const t = loader.load(src)
@@ -158,14 +162,14 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     }
 
     const kind = ext(path)
-    if (kind === 'glb' || kind === 'gltf') new GLTFLoader().load(url, (g) => loaded(g.scene, g.animations), undefined, failed)
-    else if (kind === 'fbx') new FBXLoader().load(url, (g) => loaded(g, g.animations), undefined, failed)
-    else if (kind === 'stl') new STLLoader().load(url, (g) => loaded(asMesh(g)), undefined, failed)
-    else if (kind === 'ply') new PLYLoader().load(url, (g) => loaded(asMesh(g)), undefined, failed)
+    if (kind === 'glb' || kind === 'gltf') new GLTFLoader(manager).load(url, (g) => loaded(g.scene, g.animations), undefined, failed)
+    else if (kind === 'fbx') new FBXLoader(manager).load(url, (g) => loaded(g, g.animations), undefined, failed)
+    else if (kind === 'stl') new STLLoader(manager).load(url, (g) => loaded(asMesh(g)), undefined, failed)
+    else if (kind === 'ply') new PLYLoader(manager).load(url, (g) => loaded(asMesh(g)), undefined, failed)
     else if (kind === 'obj') {
       // Its materials, if a .mtl of the same name is next to it.
       const mtl = url.replace(/\.obj$/i, '.mtl')
-      new MTLLoader().load(mtl, (m) => { m.preload(); new OBJLoader().setMaterials(m).load(url, (o) => loaded(o), undefined, failed) }, undefined, () => new OBJLoader().load(url, (o) => loaded(o), undefined, failed))
+      new MTLLoader(manager).load(mtl, (m) => { m.preload(); new OBJLoader(manager).setMaterials(m).load(url, (o) => loaded(o), undefined, failed) }, undefined, () => new OBJLoader(manager).load(url, (o) => loaded(o), undefined, failed))
     } else failed(new Error('not a model Himo can show'))
 
     api.current = {

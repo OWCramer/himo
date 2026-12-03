@@ -23,7 +23,9 @@ export interface RpaEntry { path: string; offset: number; length: number; prefix
 
 export class RpaError extends Error {}
 
-const MAX_INDEX = 256 << 20
+// An index this big is millions of files: more than any game has, and enough to run Himo out of memory.
+const MAX_INDEX = 32 << 20
+const MAX_ITEMS = 2_000_000
 
 export function readRpa(file: string): RpaEntry[] {
   let header: string
@@ -66,7 +68,8 @@ export function readRpa(file: string): RpaEntry[] {
 
 /** One file out of the archive. */
 export function readRpaFile(file: string, entry: RpaEntry): Buffer {
-  const rest = Math.max(0, entry.length - entry.prefix.length)
+  // No bigger than what's in the archive after the file's start (an index can claim anything).
+  const rest = Math.max(0, Math.min(entry.length - entry.prefix.length, statSync(file).size - entry.offset))
   return Buffer.concat([entry.prefix, readPart(file, entry.offset, rest)])
 }
 
@@ -115,6 +118,8 @@ export function unpickle(data: Buffer): unknown {
   const marks: number[] = []
   const memo = new Map<number, unknown>()
   let i = 0
+  let made = 0
+  const count = (): void => { if (++made > MAX_ITEMS) throw new RpaError('The archive’s index is too big to read.') }
   const u8 = (): number => { if (i >= data.length) throw new RpaError('The archive’s index is cut short.'); return data[i++]! }
   const take = (n: number): Buffer => { if (i + n > data.length) throw new RpaError('The archive’s index is cut short.'); const b = data.subarray(i, i + n); i += n; return b }
   const u32 = (): number => take(4).readUInt32LE(0)
@@ -132,12 +137,13 @@ export function unpickle(data: Buffer): unknown {
   }
   for (;;) {
     const op = u8()
+    count()
     switch (op) {
       case 0x80: u8(); break // PROTO
       case 0x95: take(8); break // FRAME
       case 0x2e: return stack.pop() // STOP
       case 0x28: marks.push(stack.length); break // MARK
-      case 0x7d: stack.push({}); break // EMPTY_DICT
+      case 0x7d: stack.push(Object.create(null)); break // EMPTY_DICT (no prototype: a key named __proto__ is just a key)
       case 0x5d: stack.push([]); break // EMPTY_LIST
       case 0x29: stack.push([]); break // EMPTY_TUPLE
       case 0x4e: stack.push(null); break // NONE
@@ -147,7 +153,7 @@ export function unpickle(data: Buffer): unknown {
       case 0x4d: stack.push(take(2).readUInt16LE(0)); break // BININT2
       case 0x4a: stack.push(take(4).readInt32LE(0)); break // BININT
       case 0x8a: stack.push(long(take(u8()))); break // LONG1
-      case 0x8b: stack.push(long(take(u32()))); break // LONG4
+      case 0x8b: { const n = u32(); if (n > 16) throw new RpaError('The archive’s index has a number too big to be an offset.'); stack.push(long(take(n))); break } // LONG4
       case 0x58: stack.push(take(u32()).toString('utf8')); break // BINUNICODE
       case 0x8c: stack.push(take(u8()).toString('utf8')); break // SHORT_BINUNICODE
       case 0x8d: stack.push(take(Number(take(8).readBigUInt64LE(0))).toString('utf8')); break // BINUNICODE8
@@ -161,7 +167,7 @@ export function unpickle(data: Buffer): unknown {
       case 0x87: { const c = stack.pop(); const b = stack.pop(); const a = stack.pop(); stack.push([a, b, c]); break } // TUPLE3
       case 0x74: stack.push(popMark()); break // TUPLE
       case 0x6c: stack.push(popMark()); break // LIST
-      case 0x64: { const d = {}; setItems(d, popMark()); stack.push(d); break } // DICT
+      case 0x64: { const d = Object.create(null) as Record<string, unknown>; setItems(d, popMark()); stack.push(d); break } // DICT
       case 0x61: { const v = stack.pop(); (top() as unknown[]).push(v); break } // APPEND
       case 0x65: { const items = popMark(); (top() as unknown[]).push(...items); break } // APPENDS
       case 0x73: { const v = stack.pop(); const k = stack.pop(); (top() as Record<string, unknown>)[keyOf(k)] = v; break } // SETITEM

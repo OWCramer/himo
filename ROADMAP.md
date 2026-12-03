@@ -37,3 +37,5 @@ Next:
 - **Retiring Shiori Patches for Windows:** import its `shiori-patches/<appid>/record.json` installs so existing users move over.
 
 - **Himo's own Unity bundle reader**, like its .rpa reader: UnityFS (LZ4, then LZMA), serialized files by their type trees, Texture2D (the BC formats Himo already decodes), Mesh with its submeshes, and the materials' main textures, so bundles preview without AssetStudioModCLI, which Windows 11's Smart App Control blocks (it's unsigned), and on Mac and Linux too.
+- **Deploys off the main thread**, so a big one doesn't freeze the window (the deploy journal already makes a killed deploy safe).
+- **Codex in AI Studio** can read the whole disk in its `workspace-write` sandbox and never asks; its changes are held out of the game until Put in Game. A tighter sandbox when Codex offers one.
