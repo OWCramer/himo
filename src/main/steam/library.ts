@@ -8,6 +8,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { block, parseVdf, str } from './vdf'
+import { devEnv } from '../store'
 
 /** A Steam install: the native one, or one inside a CrossOver/Whisky bottle on macOS. */
 export interface SteamRoot {
@@ -40,8 +41,8 @@ export async function findSteamRoots(platform: NodeJS.Platform = process.platfor
     if (!roots.some((r) => samePath(r.path, full))) roots.push({ path: full, bottle })
   }
   // A made-up library for the smoke test (scripts/fake-steam.mjs), in place of the real ones.
-  if (process.env.HIMO_STEAM_ROOT) {
-    add(process.env.HIMO_STEAM_ROOT)
+  if (devEnv('HIMO_STEAM_ROOT')) {
+    add(devEnv('HIMO_STEAM_ROOT')!)
     return roots
   }
   if (platform === 'win32') {

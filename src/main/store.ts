@@ -15,6 +15,18 @@ export const paths = {
   get log() { return join(this.data, 'error.log') },
 }
 
+/** Set at start: whether this is an installed Himo rather than one run from its source. */
+export const runtime = { packaged: false }
+
+/**
+ * Switches for tests and development (a stand-in Steam, a data folder, screenshots, a stand-in
+ * agent, a dev server's page): ignored by an installed Himo, where they'd be a way to change
+ * what it loads or does from outside.
+ */
+export function devEnv(name: string): string | undefined {
+  return runtime.packaged ? undefined : process.env[name]
+}
+
 export function readJson<T>(file: string, fallback: T): T {
   try { return JSON.parse(readFileSync(file, 'utf8')) as T } catch { return fallback }
 }

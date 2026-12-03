@@ -18,3 +18,6 @@ createRoot(document.getElementById('root')!).render(
     </QueryClientProvider>
   </StrictMode>,
 )
+
+// A file dropped on the window would otherwise open in it, in place of Himo.
+for (const type of ['dragover', 'drop'] as const) document.addEventListener(type, (e) => { if (!e.defaultPrevented) e.preventDefault() })

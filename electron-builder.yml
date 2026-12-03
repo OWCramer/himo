@@ -4,16 +4,14 @@ copyright: Copyright © 2026 OWCramer
 directories:
   output: dist
   buildResources: resources
-# The app's files. A platform's own `files` replaces this list rather than adding to it, so
-# Windows and Linux repeat it with their 7-Zip filter: keep the three lists the same.
+# The app's files. 7zip-bin's own binaries (2016's on Linux and macOS) stay out: Himo ships a
+# current 7-Zip as a resource instead (scripts/fetch-7zip.mjs, pinned by hash), per platform below.
 files:
   - out/**
   - resources/icon.png
   - resources/icon-glyph.png
   - '!**/*.{map,md,ts}'
-# 7-Zip has to run from outside app.asar.
-asarUnpack:
-  - node_modules/7zip-bin/**
+  - '!node_modules/7zip-bin/{mac,linux,win}/**'
 # Nexus Mods' "Mod Manager Download" links, and Himo's own (sign-in callbacks).
 protocols:
   - name: Nexus Mods download
@@ -36,15 +34,10 @@ publish:
   releaseType: release
 
 win:
-  # Only this build's own 7-Zip (one less program to sign, and smaller). macOS keeps both of its
-  # own: the universal build joins the x64 and arm64 apps.
-  files:
-    - out/**
-    - resources/icon.png
-    - resources/icon-glyph.png
-    - '!**/*.{map,md,ts}'
-    - '!node_modules/7zip-bin/{mac,linux}/**'
-    - '!node_modules/7zip-bin/win/!(${arch})/**'
+  # This build's own 7-Zip, signed with Himo when the build signs.
+  extraResources:
+    - from: vendor/7zip/win/${arch}
+      to: 7zip
   # Windows and Linux icons are the ribbon alone; macOS's sit on a tile.
   icon: resources/icon-glyph.png
   target:
@@ -74,17 +67,17 @@ mac:
   # the fuses above change the binary. Gatekeeper still asks first (right-click → Open).
   identity: '-'
   mergeASARs: false
-  # 7-Zip ships one binary per architecture; the universal app carries both.
-  x64ArchFiles: '**/node_modules/7zip-bin/**'
+  # 7-Zip's macOS build is universal already: the same file in both halves, which joining the
+  # x64 and arm64 apps has to be told is fine.
+  x64ArchFiles: '**/7zip/7zz'
+  extraResources:
+    - from: vendor/7zip/mac
+      to: 7zip
 
 linux:
-  files:
-    - out/**
-    - resources/icon.png
-    - resources/icon-glyph.png
-    - '!**/*.{map,md,ts}'
-    - '!node_modules/7zip-bin/{mac,win}/**'
-    - '!node_modules/7zip-bin/linux/!(${arch})/**'
+  extraResources:
+    - from: vendor/7zip/linux/${arch}
+      to: 7zip
   icon: resources/icon-glyph.png
   category: Game
   maintainer: OWCramer

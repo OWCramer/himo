@@ -18,7 +18,7 @@ import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { parseGameBananaLink } from './sources/gamebanana'
-import { paths, settings, updateSettings, useCipher } from './store'
+import { devEnv, paths, runtime, settings, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
@@ -29,7 +29,8 @@ import { ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFil
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
-if (process.env.HIMO_DATA) app.setPath('userData', process.env.HIMO_DATA)
+runtime.packaged = app.isPackaged
+if (devEnv('HIMO_DATA')) app.setPath('userData', devEnv('HIMO_DATA')!)
 paths.data = app.getPath('userData')
 mkdirSync(paths.data, { recursive: true })
 
@@ -256,15 +257,21 @@ function createWindow(): void {
   // Links in mod descriptions open in the user's browser, never inside Himo.
   window.webContents.setWindowOpenHandler(({ url }) => { openUrl(url); return { action: 'deny' } })
   window.webContents.on('context-menu', (_event, params) => contextMenu(params))
+  // Himo's page only: a link opens in the browser, and a file dropped on the window or anything
+  // else that would load another page (which would get Himo's API) is stopped.
   window.webContents.on('will-navigate', (event, url) => {
-    if (!url.startsWith(process.env.ELECTRON_RENDERER_URL ?? 'file://')) { event.preventDefault(); openUrl(url) }
+    if (isHimoPage(url)) return
+    event.preventDefault()
+    if (/^https?:/i.test(url)) openUrl(url)
   })
-  if (process.env.ELECTRON_RENDERER_URL) void window.loadURL(process.env.ELECTRON_RENDERER_URL)
+  window.webContents.on('will-redirect', (event, url) => { if (!isHimoPage(url)) event.preventDefault() })
+  const dev = devEnv('ELECTRON_RENDERER_URL')
+  if (dev) void window.loadURL(dev)
   else void window.loadFile(join(__dirname, '../renderer/index.html'))
   window.webContents.once('did-finish-load', () => {
     for (const link of pendingLinks.splice(0)) void handleLink(link)
     // A step that throws ends the smoke test with an error rather than leaving it running.
-    if (process.env.HIMO_SCREENSHOTS) screenshots(process.env.HIMO_SCREENSHOTS).catch((e) => { log(e); app.exit(1) })
+    if (devEnv('HIMO_SCREENSHOTS')) screenshots(devEnv('HIMO_SCREENSHOTS')!).catch((e) => { log(e); app.exit(1) })
   })
   window.on('closed', () => { window = null })
   if (process.platform !== 'darwin') {
@@ -645,10 +652,20 @@ const api: HimoApi = {
   installUpdate: async () => updates.installNow(),
 }
 
-/** Only Himo's own page may call in (not a page a link or a description managed to load). */
+/** Himo's own page (any route within it), and nothing else: not another local file. */
+function isHimoPage(url: string): boolean {
+  const dev = devEnv('ELECTRON_RENDERER_URL')
+  if (dev) return url.startsWith(dev)
+  const own = pathToFileURL(join(__dirname, '../renderer/index.html')).href
+  try {
+    const u = new URL(url)
+    return `${u.protocol}//${u.host}${u.pathname}` === own
+  } catch { return false }
+}
+
+/** Only Himo's own page may call in (not a page a link or a dropped file managed to load). */
 function fromHimo(event: Electron.IpcMainInvokeEvent): boolean {
-  const url = event.senderFrame?.url ?? ''
-  return event.sender === window?.webContents && (process.env.ELECTRON_RENDERER_URL ? url.startsWith(process.env.ELECTRON_RENDERER_URL) : url.startsWith('file://'))
+  return event.sender === window?.webContents && !!event.senderFrame && event.senderFrame === event.sender.mainFrame && isHimoPage(event.senderFrame.url)
 }
 
 for (const method of API_METHODS) {

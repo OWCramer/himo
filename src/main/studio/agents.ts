@@ -7,6 +7,7 @@ import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { StudioAgent, StudioAgentId } from '@shared/types'
+import { devEnv } from '../store'
 
 /**
  * The coding agents AI Studio runs: the user's own Claude Code (`claude`) or Codex (`codex`),
@@ -28,7 +29,7 @@ const EXTS = process.platform === 'win32' ? ['.exe', '.cmd', '.bat', ''] : ['']
 
 /** The agent's program, if it's installed. Tests can point at a stand-in with HIMO_AGENT_<ID>. */
 export function findAgent(id: StudioAgentId): string | undefined {
-  const override = process.env[`HIMO_AGENT_${id.toUpperCase()}`]
+  const override = devEnv(`HIMO_AGENT_${id.toUpperCase()}`)
   if (override) return existsSync(override) ? override : undefined
   return findProgram(id)
 }

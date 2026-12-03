@@ -20,7 +20,7 @@ import { otherLaunchers } from './launchers/others'
 import { steamAppIdFor } from './launchers/steamMatch'
 import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
 import type { FoundGame, LocalGame } from './launchers/types'
-import { readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
+import { devEnv, readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
@@ -50,7 +50,7 @@ export async function scan(): Promise<Game[]> {
     launch: `steam://rungameid/${s.appId}`,
   }))
   // A made-up Steam library (the smoke test) stands alone: no real launchers' games.
-  const launchers = process.env.HIMO_STEAM_ROOT ? [] : await otherLaunchers().catch(() => [])
+  const launchers = devEnv('HIMO_STEAM_ROOT') ? [] : await otherLaunchers().catch(() => [])
   const others: FoundGame[] = [...launchers, ...customGames()]
   for (const g of others) {
     if (found.some((f) => f.installPath.toLowerCase() === g.installPath.toLowerCase())) continue

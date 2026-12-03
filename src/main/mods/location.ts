@@ -4,7 +4,7 @@
 
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync } from 'node:fs'
 import { dirname, join, parse, resolve } from 'node:path'
-import { paths } from '../store'
+import { devEnv, paths } from '../store'
 
 /**
  * Where a Steam game's Himo folder (its mods, backups and downloads) lives. It has to be on the
@@ -38,7 +38,7 @@ export function stagingRoot(game: { library: string; steamRoot?: string; appId: 
 function preferred(game: { library: string; steamRoot?: string; appId: number; id: string }): string[] {
   const sibling = join(game.library, 'Himo', String(game.appId))
   // A made-up library (tests, the smoke test) keeps everything inside it.
-  if (process.env.HIMO_STEAM_ROOT) return [sibling]
+  if (devEnv('HIMO_STEAM_ROOT')) return [sibling]
   if (process.platform === 'win32') return [join(parse(resolve(game.library)).root, 'Himo', String(game.appId)), sibling]
   const isSteamsOwn = !!game.steamRoot && resolve(game.steamRoot) === resolve(game.library)
   return isSteamsOwn ? [join(paths.data, 'games', game.id.replace(/[^\w.-]+/g, '_'))] : [sibling]

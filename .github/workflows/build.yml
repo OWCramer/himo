@@ -62,6 +62,8 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
+      # The 7-Zip Himo ships (pinned by hash), for the smoke test and the package.
+      - run: node scripts/fetch-7zip.mjs
       - run: npm run typecheck
       - run: npm test
       - run: npm run build

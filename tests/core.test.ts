@@ -373,3 +373,13 @@ describe('mod updates', () => {
     expect(isNewer(undefined, '1')).toBe(false)
   })
 })
+
+describe('archive safety', () => {
+  it('reads 7-Zip’s listing and finds links and paths that lead outside', async () => {
+    const { parseListing, unsafeEntries } = await import('../src/main/archive')
+    const listing = `7-Zip 26.06\n\nListing archive: mod.zip\n\n--\nPath = mod.zip\nType = zip\n\n----------\nPath = Mod/readme.txt\nFolder = -\nAttributes = A\n\nPath = Mod/link\nFolder = -\nAttributes = A -lrwxrwxrwx\n\nPath = ../../evil.dll\nAttributes = A\n\nPath = C:\\Windows\\evil.dll\nAttributes = A\n\nPath = Mod/Data\nFolder = +\nAttributes = D drwxr-xr-x\n`
+    const entries = parseListing(listing)
+    expect(entries.map((e) => e.path)).toEqual(['Mod/readme.txt', 'Mod/link', '../../evil.dll', 'C:\\Windows\\evil.dll', 'Mod/Data'])
+    expect(unsafeEntries(entries)).toEqual(['Mod/link', '../../evil.dll', 'C:\\Windows\\evil.dll'])
+  })
+})
