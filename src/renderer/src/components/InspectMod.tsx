@@ -67,7 +67,7 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
         : files.error ? <p className="text-sm text-danger">{errorText(files.error)}</p>
         : list.length === 0 ? <p className="text-sm text-muted">This mod has no files.</p>
         : (
-          <div className="grid h-[72vh] grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-5">
+          <div className="grid h-full grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-5">
             <div className="flex min-h-0 flex-col">
               <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">

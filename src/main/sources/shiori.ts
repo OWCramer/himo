@@ -4,7 +4,7 @@
 
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary } from '@shared/types'
 import { resolveHost } from '../download/downloader'
-import { settings } from '../store'
+import { adultOk, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
 import { NeedsBrowser, type ModSource, type ResolvedInstall } from './types'
 
@@ -111,9 +111,9 @@ export const shiori: ModSource = {
     const list = await patches(game.appId)
     if (list.length === 0) return { items: [], hasMore: false, unavailable: 'No Shiori patches for this game.' }
     const q = query.query?.trim().toLowerCase()
-    const shown = settings().showAdult ? list : list.filter((p) => !p.adult)
+    const shown = adultOk(query) ? list : list.filter((p) => !p.adult)
     if (shown.length === 0) {
-      return { items: [], hasMore: false, unavailable: `${list.length === 1 ? 'One 18+ patch is' : `${list.length} 18+ patches are`} hidden. Turn on 18+ content in Settings.` }
+      return { items: [], hasMore: false, unavailable: `${list.length === 1 ? 'One 18+ patch is' : `${list.length} 18+ patches are`} hidden. ${settings().showAdult ? 'Turn on 18+ above to see them.' : 'Turn on 18+ content in Settings.'}` }
     }
     return { items: shown.map((p) => summary(game.appId, p)).filter((s) => !q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)), hasMore: false }
   },

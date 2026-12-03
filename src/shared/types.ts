@@ -282,6 +282,8 @@ export interface BrowseQuery {
   query?: string
   sort?: 'popular' | 'updated' | 'new'
   page?: number
+  /** Browse's own 18+ switch: false hides adult mods here even when Settings allows them. */
+  adult?: boolean
 }
 
 export interface BrowseResult {

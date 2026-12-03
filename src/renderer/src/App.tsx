@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { NavLink, Route, Routes, useNavigate } from 'react-router'
+import { NavLink, Route, Routes, useLocation, useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { CircleUserRound, Download, Library, Settings as SettingsIcon, Sparkles, X } from 'lucide-react'
 import type { HimoEvents, UpdateState } from '@shared/types'
@@ -47,9 +47,45 @@ export function App() {
       <ModDrawer />
       <ConfirmInstall />
       <Onboarding />
+      <ScrollMemory />
       <Toasts />
     </div>
   )
+}
+
+/** Each page's scroll, by its address: back on a page (a game's Browse list after Downloads),
+ *  it's where it was. Content can still be arriving, so it tries for a moment, until the user
+ *  scrolls themselves. */
+const scrolls = new Map<string, number>()
+function ScrollMemory() {
+  const loc = useLocation()
+  const where = loc.pathname + loc.search
+  useEffect(() => {
+    const el = document.getElementById('scroller')
+    if (!el) return
+    const saved = scrolls.get(where) ?? 0
+    let tries = 0
+    let timer = 0
+    let user = false
+    const restore = (): void => {
+      if (user) return
+      el.scrollTop = saved
+      if (Math.abs(el.scrollTop - saved) > 2 && tries++ < 25) timer = window.setTimeout(restore, 100)
+    }
+    timer = window.setTimeout(restore, 0)
+    const stop = (): void => { user = true }
+    const onScroll = (): void => { scrolls.set(where, el.scrollTop) }
+    el.addEventListener('scroll', onScroll, { passive: true })
+    el.addEventListener('wheel', stop, { passive: true })
+    el.addEventListener('pointerdown', stop)
+    return () => {
+      clearTimeout(timer)
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', stop)
+      el.removeEventListener('pointerdown', stop)
+    }
+  }, [where])
+  return null
 }
 
 function Sidebar() {

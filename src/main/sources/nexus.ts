@@ -4,7 +4,7 @@
 
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, NexusStatus, Requirement, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick } from '../match'
-import { secrets, settings } from '../store'
+import { adultOk, secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
 import { NeedsBrowser, partKey, type ModSource, type ResolvedInstall } from './types'
 
@@ -237,7 +237,7 @@ export const nexus: ModSource = {
     if (page >= 100) return { items: [], hasMore: false }
     const body = {
       ...(text.replace(/\s/g, '').length >= 2 ? { query: text.slice(0, 100) } : {}),
-      filters: { games: [domain], adult: settings().showAdult ? 'include' : 'exclude' },
+      filters: { games: [domain], adult: adultOk(query) ? 'include' : 'exclude' },
       sort: { field: query.sort === 'updated' ? 'updated' : query.sort === 'new' ? 'new' : text ? 'endorsements' : 'downloads', direction: 'desc' },
       pagination: { type: 'page', page: page + 1, page_size: PAGE },
     }

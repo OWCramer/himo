@@ -5,7 +5,7 @@
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick, searchTerms } from '../match'
 import { requirementFromLink } from './requirements'
-import { settings } from '../store'
+import { adultOk, settings } from '../store'
 import { getJson, SourceError } from './http'
 import { partKey, type ModSource, type ResolvedInstall } from './types'
 
@@ -97,7 +97,7 @@ export const gamebanana: ModSource = {
       ? await getJson<GbList>(`${API}/Util/Search/Results?_sModelName=Mod&_sSearchString=${encodeURIComponent(query.query.trim())}&_idGameRow=${id}&_nPage=${page}`)
       : await getJson<GbList>(`${API}/Game/${id}/Subfeed?_nPage=${page}&_sSort=${query.sort === 'new' ? 'new' : query.sort === 'updated' ? 'updated' : 'default'}`)
     return {
-      items: list._aRecords.filter((r) => r._sModelName === 'Mod').map(summary).filter((m) => settings().showAdult || !m.adult),
+      items: list._aRecords.filter((r) => r._sModelName === 'Mod').map(summary).filter((m) => adultOk(query) || !m.adult),
       hasMore: !list._aMetadata._bIsComplete,
     }
   },

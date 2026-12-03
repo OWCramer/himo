@@ -12,13 +12,29 @@ import { Browse } from '../components/Browse'
 import { Badge, Button, cx, Dialog, Empty, Segmented, Spinner } from '../components/ui'
 import { FindOnSites, LinkDialog, type Site } from '../components/SitePicker'
 
+/** Each game's page as the user left it (its address's query), for this run of Himo. */
+const lastView = new Map<string, string>()
+
 export function GamePage() {
   const id = decodeURIComponent(useParams().id ?? '')
   const { data, isLoading, error } = useGame(id)
-  const [params] = useSearchParams()
-  const [tab, setTab] = useState<'mods' | 'browse'>(params.get('tab') === 'browse' ? 'browse' : 'mods')
-  // Each game opens on its installed mods (or the tab the link asks for).
-  useEffect(() => setTab(params.get('tab') === 'browse' ? 'browse' : 'mods'), [id, params])
+  // Where the user is in the game's page (its tab, and in Browse the site, search, sort and 18+)
+  // lives in the address, so going back returns to it; and it's remembered per game, so coming
+  // back from elsewhere (Downloads, another game) lands there too.
+  const [params, setParams] = useSearchParams()
+  useEffect(() => {
+    if (params.toString()) return
+    const last = lastView.get(id)
+    if (last) setParams(last, { replace: true })
+  }, [id, params, setParams])
+  const tab: 'mods' | 'browse' = params.get('tab') === 'browse' ? 'browse' : 'mods'
+  const view = (patch: Record<string, string | null>): void => {
+    const next = new URLSearchParams(params)
+    for (const [k, v] of Object.entries(patch)) { if (v === null || v === '') next.delete(k); else next.set(k, v) }
+    lastView.set(id, next.toString())
+    setParams(next, { replace: true })
+  }
+  const setTab = (t: 'mods' | 'browse'): void => view({ tab: t === 'browse' ? 'browse' : null })
   const [linking, setLinking] = useState<{ site?: Site } | null>(null)
   const [artwork, setArtwork] = useState(false)
 
@@ -83,7 +99,7 @@ export function GamePage() {
         <div className="mt-5 mb-5">
           <Segmented value={tab} onChange={setTab} options={[{ value: 'mods', label: `Installed${data.mods.length ? ` · ${data.mods.length}` : ''}` }, { value: 'browse', label: 'Browse' }]} />
         </div>
-        {tab === 'mods' ? <ModList detail={data} onBrowse={() => setTab('browse')} /> : <Browse game={game} installed={data.mods} />}
+        {tab === 'mods' ? <ModList detail={data} onBrowse={() => setTab('browse')} /> : <Browse game={game} installed={data.mods} view={params} onView={view} />}
       </div>
       <LinkDialog game={game} open={!!linking} start={linking?.site} onClose={() => setLinking(null)} />
       <ArtworkDialog game={game} open={artwork} onClose={() => setArtwork(false)} />

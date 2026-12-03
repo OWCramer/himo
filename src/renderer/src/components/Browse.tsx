@@ -4,10 +4,11 @@ import { Download, Heart, Search, SearchX } from 'lucide-react'
 import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModSummary, type RemoteSource } from '@shared/types'
 import { errorText, himo, useSettings } from '../lib/api'
 import { ago, count } from '../lib/format'
-import { Badge, Empty, Input, Segmented, Spinner, cx } from './ui'
+import { Badge, Empty, Input, Segmented, Spinner, Switch, cx } from './ui'
 import { viewer } from '../lib/viewer'
 
-export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
+/** `view` holds what the user picked (site, q, sort, adult) and `onView` changes it, in the page's address. */
+export function Browse({ game, installed, view, onView }: { game: Game; installed: InstalledMod[]; view: URLSearchParams; onView: (patch: Record<string, string | null>) => void }) {
   const settings = useSettings()
   const on = settings.data?.sources
   const sources = useMemo(() => {
@@ -19,19 +20,27 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
     // Only the sites the user uses.
     return all.filter((s) => on?.[s] !== false)
   }, [game.links, on])
-  const [source, setSource] = useState<RemoteSource | undefined>(sources[0])
-  const [query, setQuery] = useState('')
-  const [debounced, setDebounced] = useState('')
-  const [sort, setSort] = useState<NonNullable<BrowseQuery['sort']>>('popular')
+  const picked = view.get('site') as RemoteSource | null
+  const source: RemoteSource | undefined = picked && sources.includes(picked) ? picked : sources[0]
+  const setSource = (s: RemoteSource): void => onView({ site: s })
+  const debounced = view.get('q') ?? ''
+  const [query, setQuery] = useState(debounced)
+  const sort = (view.get('sort') ?? 'popular') as NonNullable<BrowseQuery['sort']>
+  const setSort = (s: NonNullable<BrowseQuery['sort']>): void => onView({ sort: s === 'popular' ? null : s })
+  // Browse's own 18+ switch, offered only when Settings allows 18+ content.
+  const adultAllowed = !!settings.data?.showAdult
+  const adult = adultAllowed && view.get('adult') !== '0'
 
-  useEffect(() => { if (!source || !sources.includes(source)) setSource(sources[0]) }, [sources, source])
-  useEffect(() => { const t = setTimeout(() => setDebounced(query), 350); return () => clearTimeout(t) }, [query])
+  // The search goes into the address a moment after typing stops.
+  const onViewNow = useRef(onView)
+  onViewNow.current = onView
+  useEffect(() => { const t = setTimeout(() => { if (query !== debounced) onViewNow.current({ q: query }) }, 350); return () => clearTimeout(t) }, [query, debounced])
 
   const list = useInfiniteQuery({
-    queryKey: ['browse', game.id, source, debounced, sort],
+    queryKey: ['browse', game.id, source, debounced, sort, adult],
     enabled: !!source,
     initialPageParam: 0,
-    queryFn: ({ pageParam }) => himo.browse(game.id, source!, { query: debounced, sort, page: pageParam }),
+    queryFn: ({ pageParam }) => himo.browse(game.id, source!, { query: debounced, sort, page: pageParam, adult }),
     getNextPageParam: (last, pages) => (last.hasMore ? pages.length : undefined),
   })
 
@@ -49,6 +58,12 @@ export function Browse({ game, installed }: { game: Game; installed: InstalledMo
       <div className="mb-5 flex flex-wrap items-center gap-3">
         <Segmented value={source ?? sources[0]!} onChange={setSource} options={sources.map((s) => ({ value: s, label: SOURCE_NAMES[s] }))} />
         <Input icon={<Search className="size-4" />} placeholder={`Search ${SOURCE_NAMES[source ?? sources[0]!]}`} value={query} onChange={(e) => setQuery(e.target.value)} className="w-72" />
+        {adultAllowed && (
+          <label className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface px-3 text-sm">
+            <Switch label="Show 18+ mods" checked={adult} onChange={(on) => onView({ adult: on ? null : '0' })} />
+            18+
+          </label>
+        )}
         {source !== 'shiori' && (
           <select value={sort} onChange={(e) => setSort(e.target.value as typeof sort)} className="h-9 rounded-lg border border-line bg-surface px-2 text-sm outline-none">
             <option value="popular">Most downloaded</option>

@@ -4,7 +4,7 @@
 
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary, SiteGame } from '@shared/types'
 import { AUTO_LINK, pick } from '../match'
-import { settings } from '../store'
+import { adultOk, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
 import type { ModSource, ResolvedInstall } from './types'
 
@@ -98,7 +98,7 @@ export const thunderstore: ModSource = {
       page: String((query.page ?? 0) + 1),
       page_size: String(PAGE),
       deprecated: 'false',
-      nsfw: settings().showAdult ? 'true' : 'false',
+      nsfw: adultOk(query) ? 'true' : 'false',
     })
     if (query.query?.trim()) params.set('q', query.query.trim())
     const list = await getJson<{ count: number; next: string | null; results: Listed[] }>(`${SITE}/api/cyberstorm/listing/${c}/?${params}`)

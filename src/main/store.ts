@@ -33,6 +33,11 @@ export function devEnv(name: string): string | undefined {
   return runtime.packaged ? undefined : process.env[name]
 }
 
+/** Whether adult mods may show in this listing: allowed in Settings, and not switched off in Browse. */
+export function adultOk(query?: { adult?: boolean }): boolean {
+  return settings().showAdult && query?.adult !== false
+}
+
 /** Whether Himo may use this mod site: the user answered the first-start question and left it on. */
 export function sourceOn(source: string): boolean {
   const s = settings()
