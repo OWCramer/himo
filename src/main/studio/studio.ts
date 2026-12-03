@@ -679,7 +679,7 @@ function tools(p: StudioProject, l: { approvals: Map<string, (allow: boolean) =>
       inputSchema: { type: 'object', properties: { mod: where, path: { type: 'string' }, aes_key: { type: 'string' } }, required: ['path'] },
       async run(a) {
         const f = fileIn(a.mod, a.path)
-        const out = await runDevTool('retoc', [...aes(a), 'list', f], dirname(f)).catch((e) => needs(e, 'To look inside the game’s .utoc files.'))
+        const out = await runDevTool('retoc', [...aes(a), 'list', '--path', f], dirname(f)).catch((e) => needs(e, 'To look inside the game’s .utoc files.'))
         return out.length > 60_000 ? `${out.slice(0, 60_000)}\n…` : out
       },
     },

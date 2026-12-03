@@ -71,6 +71,8 @@ describe('looking inside a .pak', () => {
     const { archiveEntries } = await import('../src/main/inspect')
     expect(archiveEntries('../../../Game/Content/A.uasset\r\nGame/Content/A.uexp\n\n')).toEqual(['Game/Content/A.uasset', 'Game/Content/A.uexp'])
     expect(archiveEntries('  12  0x00ab  Game\\Content\\B.uasset')).toEqual(['Game/Content/B.uasset'])
+    // retoc list --path: container, chunk id, type, then the path ("-" for chunks without one).
+    expect(archiveEntries('z-300_BunnyGirls_P             0a1b2c3d4e5f60718293a4b5 ExportBundleData     ../../../ScarletNexus/Content/Character/Bunny.uasset\nz-300_BunnyGirls_P             ffeeddccbbaa998877665544 ContainerHeader      -\n')).toEqual(['ScarletNexus/Content/Character/Bunny.uasset'])
   })
 })
 

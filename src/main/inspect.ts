@@ -52,8 +52,14 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
   const utoc = /\.utoc$/i.test(file)
   if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa and Unity bundle files list their contents.')
   try {
-    const out = await runDevTool(utoc ? 'retoc' : 'repak', ['list', file], dirname(file), 2 * 60_000)
-    return { entries: archiveEntries(out) }
+    // retoc lists chunks (container, id, type), with each one's file path only when asked.
+    const out = await runDevTool(utoc ? 'retoc' : 'repak', utoc ? ['list', '--path', file] : ['list', file], dirname(file), 2 * 60_000)
+    const entries = archiveEntries(out)
+    // An IoStore mod's .pak is a stub the game needs to load the .utoc beside it: nothing in it.
+    if (!utoc && entries.length === 0 && existsSync(file.replace(/\.pak$/i, '.utoc'))) {
+      return { entries, note: 'This .pak is only a marker: the game needs it to load the .utoc beside it, which is where this mod’s files are.' }
+    }
+    return { entries }
   } catch (e) {
     if (e instanceof MissingTool) return { entries: [], missing: e.tool }
     const message = (e as Error).message

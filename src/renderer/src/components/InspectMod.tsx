@@ -154,7 +154,7 @@ function ArchiveGroup({ gameId, mod, path, unity, bytes, filter, open: startOpen
               </div>
             )
             : listing.data?.error ? <p className="p-2 text-xs text-danger">{listing.data.error}</p>
-            : shown.length === 0 ? <p className="p-2 text-xs text-muted">{assets.length ? 'Nothing matches the filter.' : 'It’s empty.'}</p>
+            : shown.length === 0 ? <p className="p-2 text-xs text-muted">{assets.length ? 'Nothing matches the filter.' : listing.data?.note ?? 'It’s empty.'}</p>
             : shown.slice(0, 2000).map((a) => {
               const on = pick?.type === 'asset' && pick.archive === path && pick.asset.path === a.path
               return (

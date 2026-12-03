@@ -571,7 +571,7 @@ export interface StudioToolStatus {
 }
 
 /** What a mod's .pak or .utoc holds; `missing` when the tool to read it isn't installed. */
-export interface ArchiveListing { entries: string[]; missing?: StudioToolId; error?: string }
+export interface ArchiveListing { entries: string[]; missing?: StudioToolId; error?: string; /** Said in place of "It's empty" (an IoStore mod's stub .pak). */ note?: string }
 
 /** A mod asset turned into something Himo can show: files under the himo-mod://x/<id>/ link. */
 export interface AssetPreview {
