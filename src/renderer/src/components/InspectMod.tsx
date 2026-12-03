@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Box, ChevronDown, ChevronRight, Eye, Play, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
-import type { GameDetail, InstalledMod } from '@shared/types'
+import type { AssetPreview, GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
 import { assetSummary, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
@@ -235,7 +235,7 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
           )
           : shown && preview.data?.id ? (
             <>
-              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
+              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
               {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
             </>
           ) : null
@@ -360,4 +360,11 @@ function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: st
 function Overview({ gameId, mod }: { gameId: string; mod: InstalledMod }) {
   void gameId
   return <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted">Pick a file to look at it. {mod.files} file{mod.files === 1 ? '' : 's'} in this mod.</div>
+}
+
+/** A mesh's pictures, as URLs the viewer can load. */
+function texturesOf(p: AssetPreview): Record<string, { color?: string; normal?: string }> | undefined {
+  if (!p.id || !p.materials) return undefined
+  const url = (f?: string): string | undefined => f && exportUrl(p.id!, f)
+  return Object.fromEntries(Object.entries(p.materials).map(([k, v]) => [k, { color: url(v.color), normal: url(v.normal) }]))
 }

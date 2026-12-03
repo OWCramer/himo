@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview, StudioFile } from '@shared/types'
 import { folderOf, localGame } from './games'
@@ -85,10 +85,10 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
   const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
   const st = statSync(file)
-  const id = createHash('sha256').update([file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
+  const id = createHash('sha256').update(['2', file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
   const out = join(exportsDir(), id)
   const shown = (): string[] => walk(out).filter((f) => /\.(glb|gltf|png)$/i.test(f)).sort((a, b) => rank(a) - rank(b))
-  if (existsSync(out) && shown().length) return { id, files: shown() }
+  if (existsSync(out) && shown().length) return { id, files: shown(), materials: savedMaterials(out) }
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   const settingsArgs = ['-g', engine, ...(mappings ? ['-m', mappings] : [])]
@@ -133,13 +133,78 @@ export async function previewAsset(gameId: string, key: string, archive: string,
       const why = log.split(/\r?\n/).filter((l) => /error|exception|fail|unsupported|mapping/i.test(l) && !/culture/i.test(l)).slice(-3).join(' ')
       return { files: [], error: why ? `Couldn’t turn it into something to show: ${why.slice(0, 400)}` : 'There was nothing in it to show (it may not be a mesh or a texture).' }
     }
-    return { id, files: shown() }
+    // A mesh comes out with its materials' names but no pictures on them: which textures go where.
+    const materials = shown().some((f) => /\.(glb|gltf)$/i.test(f)) ? await meshMaterials(out, read, key, file) : undefined
+    return { id, files: shown(), materials }
   } catch (e) {
     rmSync(out, { recursive: true, force: true })
     if (e instanceof MissingTool) return { files: [], missing: e.tool }
     const message = (e as Error).message
     return { files: [], error: /mapping|unversioned/i.test(message) ? 'This game’s assets need a mappings file (.usmap) to read. Pick one under Options.' : message.slice(0, 500) }
   }
+}
+
+type Materials = NonNullable<AssetPreview['materials']>
+
+function savedMaterials(out: string): Materials | undefined {
+  try { return JSON.parse(readFileSync(join(out, MATERIALS_FILE), 'utf8')) as Materials } catch { return undefined }
+}
+
+const MATERIALS_FILE = 'himo-materials.json'
+/** Unreal's names for a material's colour and normal textures (as CUE4Parse guesses them). */
+const COLOR_PARAM = /diff|_?tex$|albedo|base_?colou?r|^bc$|^color$|maintex|^texture$/i
+const NORMAL_PARAM = /norm|^nm$/i
+const COLOR_NAME = /_(d|b|bc|c|cm|col|color|colour|albedo|basecolor|diffuse)$/i
+const NORMAL_NAME = /_(n|nm|nrm|normal)$/i
+const OTHER_NAME = /_(m|mask|orm|rma|mra|s|spec|e|emissive|ao|r|rough(ness)?|h|height|id)$/i
+
+/**
+ * Which exported textures belong on which of the mesh's materials. CUE4Parse writes each material
+ * as a .json (its texture parameters) beside the pictures, and the mesh's own properties say which
+ * material is in which slot, the name its glTF gives the material. A guess where names say less.
+ */
+export async function meshMaterials(out: string, read: string[], key: string, file: string): Promise<Materials | undefined> {
+  const pictures = new Map<string, string>()
+  for (const f of walk(out)) if (/\.png$/i.test(f)) pictures.set(f.split('/').pop()!.replace(/\.png$/i, '').toLowerCase(), f)
+  if (!pictures.size) return undefined
+  const nameOf = (ref: string): string => ref.replace(/^.*[/']/, '').replace(/'$/, '').split('.')[0]!.toLowerCase()
+  // Each material's colour and normal, from its parameters, then from the textures' names.
+  const byMaterial = new Map<string, { color?: string; normal?: string }>()
+  for (const f of walk(out)) {
+    if (!/\.json$/i.test(f) || f.startsWith('_props/') || f === MATERIALS_FILE) continue
+    let textures: Record<string, string> | undefined
+    try { textures = (JSON.parse(readFileSync(join(out, f), 'utf8')) as { Textures?: Record<string, string> }).Textures } catch { continue }
+    if (!textures) continue
+    const entries = Object.entries(textures).map(([param, ref]) => ({ param, name: nameOf(ref) })).filter((t) => pictures.has(t.name))
+    const pick = (test: (t: { param: string; name: string }) => boolean): string | undefined => { const t = entries.find(test); return t && pictures.get(t.name) }
+    const normal = pick((t) => NORMAL_PARAM.test(t.param)) ?? pick((t) => NORMAL_NAME.test(t.name))
+    const color = pick((t) => COLOR_PARAM.test(t.param) && !NORMAL_NAME.test(t.name)) ?? pick((t) => COLOR_NAME.test(t.name))
+      ?? pick((t) => !NORMAL_NAME.test(t.name) && !OTHER_NAME.test(t.name) && !NORMAL_PARAM.test(t.param))
+    if (color || normal) byMaterial.set(f.split('/').pop()!.replace(/\.json$/i, '').toLowerCase(), { color, normal })
+  }
+  if (!byMaterial.size) return undefined
+  const result: Materials = {}
+  // The mesh's slots: its slot names are what its glTF calls the materials.
+  try {
+    await runDevTool('cue4parse', [...read, '-p', key, '-o', join(out, '_props'), '-f', 'json', '-y'], dirname(file), 2 * 60_000)
+    for (const f of walk(join(out, '_props')).filter((x) => /\.json$/i.test(x))) {
+      const exports = JSON.parse(readFileSync(join(out, '_props', f), 'utf8')) as unknown
+      for (const e of Array.isArray(exports) ? exports : [exports]) {
+        const props = (e as { SkeletalMaterials?: unknown[]; StaticMaterials?: unknown[]; Properties?: Record<string, unknown[]> }) ?? {}
+        const slots = props.SkeletalMaterials ?? props.StaticMaterials ?? props.Properties?.SkeletalMaterials ?? props.Properties?.StaticMaterials ?? []
+        for (const slot of slots as { MaterialSlotName?: string; MaterialInterface?: { ObjectName?: string; ObjectPath?: string } }[]) {
+          const mi = slot.MaterialInterface?.ObjectPath ?? slot.MaterialInterface?.ObjectName
+          const found = mi && byMaterial.get(nameOf(mi))
+          if (slot.MaterialSlotName && found) result[slot.MaterialSlotName] = found
+        }
+      }
+    }
+  } catch { /* no properties: the names below */ }
+  // Slots named after their materials, and one material that's the only one.
+  for (const [name, m] of byMaterial) result[name] ??= m
+  if (byMaterial.size === 1) result['*'] = [...byMaterial.values()][0]!
+  writeFileSync(join(out, MATERIALS_FILE), JSON.stringify(result))
+  return result
 }
 
 /**

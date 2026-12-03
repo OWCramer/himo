@@ -557,7 +557,15 @@ export interface StudioToolStatus {
 export interface ArchiveListing { entries: string[]; missing?: StudioToolId; error?: string }
 
 /** A mod asset turned into something Himo can show: files under the himo-mod://x/<id>/ link. */
-export interface AssetPreview { id?: string; files: string[]; missing?: StudioToolId; error?: string }
+export interface AssetPreview {
+  id?: string
+  files: string[]
+  missing?: StudioToolId
+  error?: string
+  /** For a mesh: the exported pictures (paths among `files`) to put on each of its materials, by
+   *  the material's name in the model ('*' for any). */
+  materials?: Record<string, { color?: string; normal?: string }>
+}
 
 /** A file of a Studio mod, for the Files list. */
 export interface StudioFile { path: string; size: number }

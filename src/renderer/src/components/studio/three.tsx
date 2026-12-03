@@ -45,7 +45,10 @@ function useRenderer(host: React.RefObject<HTMLDivElement | null>, setup: (r: TH
 }
 
 /** A model, lit, centred and fitted, turned with the mouse. */
-export function ModelView({ url, path, className }: { url: string; path: string; className?: string }) {
+/** Pictures to put on a model's materials, by material name ('*' for any), as URLs. */
+export type ModelTextures = Record<string, { color?: string; normal?: string }>
+
+export function ModelView({ url, path, className, textures }: { url: string; path: string; className?: string; textures?: ModelTextures }) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ error?: string; loading: boolean; stats?: string; animated?: boolean }>({ loading: true })
   const [wire, setWire] = useState(false)
@@ -87,6 +90,24 @@ export function ModelView({ url, path, className }: { url: string; path: string;
       scene.add(grid)
     }
 
+    // The game's pictures on the materials (glTF's way up: not flipped).
+    const loader = new THREE.TextureLoader()
+    const byName = new Map(Object.entries(textures ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+    const picture = (src: string, color: boolean): THREE.Texture => {
+      const t = loader.load(src)
+      t.flipY = false
+      t.wrapS = t.wrapT = THREE.RepeatWrapping
+      if (color) t.colorSpace = THREE.SRGBColorSpace
+      return t
+    }
+    const dress = (m: THREE.MeshStandardMaterial): void => {
+      const tex = byName.get(m.name.toLowerCase()) ?? byName.get('*')
+      if (!tex) return
+      if (tex.color) { m.map = picture(tex.color, true); m.color.set(0xffffff) }
+      if (tex.normal) m.normalMap = picture(tex.normal, false)
+      m.needsUpdate = true
+    }
+
     const loaded = (obj: THREE.Object3D, clips: THREE.AnimationClip[] = []): void => {
       model = obj
       scene.add(obj)
@@ -96,7 +117,15 @@ export function ModelView({ url, path, className }: { url: string; path: string;
       obj.traverse((o) => {
         // Both sides: game meshes are often open or wound either way, and this is for looking.
         const mat = (o as THREE.Mesh).material
-        for (const x of Array.isArray(mat) ? mat : mat ? [mat] : []) x.side = THREE.DoubleSide
+        for (const x of Array.isArray(mat) ? mat : mat ? [mat] : []) {
+          x.side = THREE.DoubleSide
+          if (x instanceof THREE.MeshStandardMaterial) {
+            // glTF's default is fully metallic, which with no reflections to show is black: an
+            // exported game mesh that says nothing about it is more likely cloth or skin.
+            if (!x.metalnessMap) x.metalness = Math.min(x.metalness, 0.1)
+            dress(x)
+          }
+        }
         const g = (o as THREE.Mesh).geometry as THREE.BufferGeometry | undefined
         if (!g?.attributes?.position) return
         verts += g.attributes.position.count
@@ -149,7 +178,7 @@ export function ModelView({ url, path, className }: { url: string; path: string;
         for (const x of Array.isArray(m) ? m : m ? [m] : []) { for (const v of Object.values(x)) if (v instanceof THREE.Texture) v.dispose(); x.dispose() }
       })
     }
-  }, [url, path], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
+  }, [url, path, JSON.stringify(textures ?? {})], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
 
   useEffect(() => api.current?.wire(wire), [wire])
   useEffect(() => api.current?.play(playing), [playing])

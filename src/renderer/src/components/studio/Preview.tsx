@@ -12,12 +12,12 @@ const ModelView = lazy(() => import('./three').then((m) => ({ default: m.ModelVi
 const TextureView = lazy(() => import('./three').then((m) => ({ default: m.TextureView })))
 
 /** The right viewer for a file. */
-export function FileView({ url, path, className = 'h-80' }: { url: string; path: string; className?: string }) {
+export function FileView({ url, path, className = 'h-80', textures }: { url: string; path: string; className?: string; textures?: Record<string, { color?: string; normal?: string }> }) {
   const kind = previewKind(path)
   const fallback = <div className={cx('flex items-center justify-center rounded-lg bg-surface-2', className)}><Spinner /></div>
   if (kind === 'image') return <div className={cx('checker flex items-center justify-center overflow-hidden rounded-lg', className)}><img src={url} alt={path} className="max-h-full max-w-full object-contain" /></div>
   if (kind === 'texture') return <Suspense fallback={fallback}><TextureView url={url} path={path} className={className} /></Suspense>
-  if (kind === 'model') return <Suspense fallback={fallback}><ModelView url={url} path={path} className={className} /></Suspense>
+  if (kind === 'model') return <Suspense fallback={fallback}><ModelView url={url} path={path} className={className} textures={textures} /></Suspense>
   if (kind === 'audio') return <div className="rounded-lg bg-surface-2 p-3"><audio controls src={url} className="w-full" /></div>
   return <div className={cx('flex items-center justify-center rounded-lg bg-surface-2 text-sm text-muted', className)}>Himo can’t show this kind of file.</div>
 }
