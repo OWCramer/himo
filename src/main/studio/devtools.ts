@@ -5,7 +5,7 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, createWriteStream, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { gunzipSync } from 'node:zlib'
@@ -36,6 +36,10 @@ interface Tool {
   support?: Record<string, Support[]>
   /** Said before installing: what else it downloads. */
   note?: string
+  /** Its program's name, when not the tool's id. */
+  program?: string
+  /** Made of many files (libraries beside the program): the whole folder is kept. */
+  folder?: boolean
 }
 
 export const DEV_TOOLS: Record<StudioToolId, Tool> = {
@@ -82,9 +86,22 @@ export const DEV_TOOLS: Record<StudioToolId, Tool> = {
     },
     note: 'Also downloads Oodle and zlib-ng, the decompression libraries it needs (the same ones FModel uses).',
   },
+  assetstudio: {
+    name: 'AssetStudioModCLI',
+    what: 'Turns the models and textures in a Unity game’s asset bundles into files Himo can show.',
+    site: 'https://github.com/aelurum/AssetStudio',
+    version: 'v0.20.0',
+    releases: {
+      // The .NET Framework build: Windows 10 and 11 come with what it runs on.
+      'win32-x64': { file: 'AssetStudioModCLI_net472_win32_64.zip', sha256: '4246505506cfa0fdcbdf9b5fe300ca5177ab180b915079150a1f1e476f57a4ec' },
+    },
+    otherwise: 'AssetStudioModCLI needs Microsoft’s .NET runtime on this computer, so Himo only installs it on Windows for now.',
+    program: 'AssetStudioModCLI',
+    folder: true,
+  },
 }
 
-const exe = (id: StudioToolId): string => (process.platform === 'win32' ? `${id}.exe` : id)
+const exe = (id: StudioToolId): string => { const name = DEV_TOOLS[id].program ?? id; return process.platform === 'win32' ? `${name}.exe` : name }
 const toolDir = (id: StudioToolId): string => join(paths.data, 'tools', id, DEV_TOOLS[id].version)
 const platformKey = (): string => `${process.platform}-${process.platform === 'win32' && process.arch === 'arm64' ? 'x64' : process.arch}`
 
@@ -145,8 +162,14 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
       if (!found) throw new Error(`The ${t.name} download had no ${exe(id)} in it.`)
       const program = join(out, ...found.split('/'))
       rmSync(dir, { recursive: true, force: true })
-      mkdirSync(dir, { recursive: true })
-      renameSync(program, join(dir, exe(id)))
+      if (t.folder) {
+        // The program with everything beside it (its libraries).
+        mkdirSync(dirname(dir), { recursive: true })
+        renameSync(dirname(program), dir)
+      } else {
+        mkdirSync(dir, { recursive: true })
+        renameSync(program, join(dir, exe(id)))
+      }
       if (process.platform !== 'win32') chmodSync(join(dir, exe(id)), 0o755)
       // Its libraries, checked like the tool, in its own temp folder.
       const support = t.support?.[platformKey()] ?? []

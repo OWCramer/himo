@@ -18,7 +18,7 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
 const isArchive = (path: string): boolean => /\.(pak|utoc|rpa)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
-type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset }
+type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset; unity?: boolean }
 
 /**
  * Inspect: what's in an installed mod, without changing it. Its files, with a viewer for
@@ -56,8 +56,8 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
     void change(() => himo.setModFilesOff(gameId, mod.key, [...next]), `${path.split('/').pop()} ${turningOff ? 'is off: it stays in the mod but not in the game' : 'is on again'}.`)
   }
   const actions = (path: string) => <FileActions off={bundle(path).every((p) => off.has(p))} onToggle={() => toggle(path)} onDelete={() => setDeleting(bundle(path))} />
-  const archives = list.filter((f) => isArchive(f.path))
-  const loose = list.filter((f) => !isArchive(f.path) && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter.toLowerCase()))
+  const archives = list.filter((f) => isArchive(f.path) || f.unity)
+  const loose = list.filter((f) => !isArchive(f.path) && !f.unity && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter.toLowerCase()))
   // Nothing open until the user picks something.
   const first = pick
 
@@ -71,7 +71,7 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
             <div className="flex min-h-0 flex-col">
               <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
               <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                {archives.map((a) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} bytes={a.size} filter={filter} open={false} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
+                {archives.map((a) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} unity={!!a.unity} bytes={a.size} filter={filter} open={false} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
                 {loose.length > 0 && (
                   <>
                     {archives.length > 0 && <div className="mt-3 mb-1 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Other files</div>}
@@ -97,7 +97,7 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
             <div className="min-h-0 overflow-y-auto">
               {!first ? <Overview gameId={gameId} mod={mod} />
                 : first.type === 'file' ? <FilePane gameId={gameId} mod={mod} path={first.path} />
-                : <AssetPane key={`${first.archive}|${first.asset.path}`} gameId={gameId} mod={mod} archive={first.archive} asset={first.asset} />}
+                : <AssetPane key={`${first.archive}|${first.asset.path}`} gameId={gameId} mod={mod} archive={first.archive} asset={first.asset} unity={!!first.unity} />}
             </div>
           </div>
         )}
@@ -123,7 +123,7 @@ function FileActions({ off, onToggle, onDelete }: { off: boolean; onToggle: () =
   )
 }
 
-function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick, onPick, off, actions }: { gameId: string; mod: InstalledMod; path: string; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void; off: boolean; actions: React.ReactNode }) {
+function ArchiveGroup({ gameId, mod, path, unity, bytes, filter, open: startOpen, pick, onPick, off, actions }: { gameId: string; mod: InstalledMod; path: string; unity: boolean; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void; off: boolean; actions: React.ReactNode }) {
   const [open, setOpen] = useState(startOpen)
   const tools = useStudioTools()
   const listing = useQuery({ queryKey: ['mod-archive', gameId, mod.key, path, mod.files, tools.data?.map((t) => t.installed).join()], queryFn: () => himo.listModArchive(gameId, mod.key, path), enabled: open, staleTime: Infinity })
@@ -137,7 +137,7 @@ function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick,
           {open ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
           <FileArchive className="size-4 shrink-0 text-accent" />
           <span className="min-w-0 flex-1">
-            <span className={cx('block truncate font-mono text-xs', off && 'line-through')}>{path}</span>
+            <span className={cx('block truncate font-mono text-xs', off && 'line-through')}>{path}{unity && <span className="ml-1.5 font-sans text-[10px] text-faint">Unity bundle</span>}</span>
             <span className="block text-[11px] text-muted">{off ? 'Off: not in the game · ' : ''}{size(bytes)}{assets.length ? ` · ${assetSummary(assets)}` : ''}</span>
           </span>
         </button>
@@ -158,9 +158,9 @@ function ArchiveGroup({ gameId, mod, path, bytes, filter, open: startOpen, pick,
             : shown.slice(0, 2000).map((a) => {
               const on = pick?.type === 'asset' && pick.archive === path && pick.asset.path === a.path
               return (
-                <button key={a.path} onClick={() => onPick({ type: 'asset', archive: path, asset: a })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
+                <button key={a.path} onClick={() => onPick({ type: 'asset', archive: path, asset: a, unity })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
                   <span className="shrink-0 text-muted">{KIND_ICONS[a.kind]}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{a.path.split('/').pop()!.replace(/\.(uasset|umap)$/i, '')}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{a.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span>
                   <span className="shrink-0 truncate text-[10px] text-faint">{a.path.split('/').slice(-2, -1)[0]}</span>
                 </button>
               )
@@ -201,17 +201,19 @@ const ENGINES: Array<[string, string]> = [
   ['GAME_UE4_25', 'Unreal 4.25'], ['GAME_UE4_24', 'Unreal 4.24'], ['GAME_UE4_23', 'Unreal 4.23'], ['GAME_UE4_22', 'Unreal 4.22'], ['GAME_UE4_21', 'Unreal 4.21'], ['GAME_UE4_20', 'Unreal 4.20'],
 ]
 
-function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: InstalledMod; archive: string; asset: PakAsset }) {
+function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod: InstalledMod; archive: string; asset: PakAsset; unity: boolean }) {
   const [one] = KIND_LABELS[asset.kind]
   const settings = useSettings()
   const tools = useStudioTools()
   const options = settings.data?.inspect?.[gameId] ?? {}
   // A Ren'Py archive's files are plain files: shown as they are, at once.
   const rpa = /\.rpa$/i.test(archive)
-  const viewable = rpa || (/\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
-  const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture')
+  // A Unity bundle's assets come out as they are (its models with their textures on).
+  const viewable = rpa || (unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
+  const unreal = !rpa && !unity
+  const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture' || (unity && asset.kind === 'sound'))
   const preview = useQuery({
-    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, tools.data?.find((t) => t.id === 'cue4parse')?.installed],
+    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : 'cue4parse'))?.installed],
     queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path),
     enabled: viewable && asked && !/\.utoc$/i.test(archive),
     staleTime: Infinity,
@@ -221,16 +223,16 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
   const shown = preview.data?.id ? preview.data.files[0] : undefined
   return (
     <div className="flex h-full flex-col gap-3">
-      <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(/\.(uasset|umap)$/i, '')}</span></div>
+      <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span></div>
       {viewable && !/\.utoc$/i.test(archive) && (
         !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
-          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the {rpa ? 'archive' : 'pak'}…</div>
-          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a .pak, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
+          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the {rpa ? 'archive' : unity ? 'bundle' : 'pak'}…</div>
+          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a {unity ? 'Unity bundle' : '.pak'}, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
           : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
           : preview.data?.error ? (
             <>
               <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
-              {!rpa && <MappingsHelp gameId={gameId} chosen={options.mappings} onRetry={() => void preview.refetch()} />}
+              {unreal && <MappingsHelp gameId={gameId} chosen={options.mappings} onRetry={() => void preview.refetch()} />}
             </>
           )
           : shown && preview.data?.id ? (
@@ -242,12 +244,13 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
           ) : null
       )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
-        {!rpa && <><dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd></>}
+        {unity && <><dt className="text-faint">Type</dt><dd>{asset.path.split('/')[0]}</dd></>}
+        {unreal && <><dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd></>}
         <dt className="text-faint">In</dt><dd className="font-mono break-all">{archive}</dd>
         <dt className="text-faint">Path</dt><dd className="font-mono break-all">{asset.path}</dd>
         {asset.parts.length > 1 && <><dt className="text-faint">Files</dt><dd className="font-mono">{asset.parts.map((p) => p.split('/').pop()).join(', ')}</dd></>}
       </dl>
-      {viewable && !rpa && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
+      {viewable && unreal && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
       {/\.utoc$/i.test(archive) && <p className="text-xs text-muted">Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo lists what’s in them but can’t show it.</p>}
     </div>
   )

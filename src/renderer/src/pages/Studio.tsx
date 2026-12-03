@@ -209,7 +209,7 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
 /** Unreal games keep their files in .pak (and UE5's .utoc) archives; the agent needs these to open them. */
 function UnrealTools() {
   const tools = useStudioTools()
-  const list = tools.data ?? []
+  const list = (tools.data ?? []).filter((t) => t.id !== 'assetstudio')
   if (!list.length || list.every((t) => t.installed)) return null
   return (
     <div className="rounded-lg border border-line bg-surface-2/50 p-3">

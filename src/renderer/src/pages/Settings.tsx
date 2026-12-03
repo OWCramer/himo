@@ -233,8 +233,8 @@ function StudioToolsRow() {
   if (!tools.data?.length) return null
   return (
     <div className="flex flex-col gap-1 px-4 py-3.5">
-      <div className="text-sm font-medium">Tools for Unreal Engine games</div>
-      <div className="mb-1 text-xs text-muted">The agent uses these to open and make .pak and .utoc files. Installed from each tool’s own GitHub release, at a version Himo has checked.</div>
+      <div className="text-sm font-medium">Tools for game files</div>
+      <div className="mb-1 text-xs text-muted">For looking inside mods (Unreal’s .pak and .utoc files, Unity’s asset bundles) and for the agent to open and make them. Installed from each tool’s own GitHub release, at a version Himo has checked.</div>
       {tools.data.map((t) => <ToolRow key={t.id} tool={t} />)}
     </div>
   )

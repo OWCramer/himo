@@ -12,6 +12,7 @@ import { walk } from './studio/snapshots'
 import { paths, settings } from './store'
 import { inside } from './studio/studio'
 import { readRpa, readRpaFile } from './rpa'
+import { isUnityBundle, listUnity, previewUnity } from './unity'
 
 /**
  * Looking inside an installed mod without changing it: its files (pictures, models and sounds
@@ -27,7 +28,11 @@ function modRoot(gameId: string, key: string): string {
 
 export function modFiles(gameId: string, key: string): StudioFile[] {
   const root = modRoot(gameId, key)
-  return folderOf(gameId).files(key).slice(0, 20_000).map((path) => ({ path, size: statSync(join(root, ...path.split('/'))).size }))
+  return folderOf(gameId).files(key).slice(0, 20_000).map((path) => {
+    const full = join(root, ...path.split('/'))
+    // A Unity asset bundle is an archive like a .pak, but known by what's in it (it often has no extension).
+    return { path, size: statSync(full).size, ...(isUnityBundle(full, path) ? { unity: true } : {}) }
+  })
 }
 
 /** A file of an installed mod, for the himo-mod:// previews; null if there's no such file. */
@@ -43,8 +48,9 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
   if (/\.rpa$/i.test(file)) {
     try { return { entries: readRpa(file).map((e) => e.path) } } catch (e) { return { entries: [], error: (e as Error).message } }
   }
+  if (isUnityBundle(file)) return listUnity(file, exportsDir())
   const utoc = /\.utoc$/i.test(file)
-  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc and .rpa files list their contents.')
+  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa and Unity bundle files list their contents.')
   try {
     const out = await runDevTool(utoc ? 'retoc' : 'repak', ['list', file], dirname(file), 2 * 60_000)
     return { entries: archiveEntries(out) }
@@ -78,6 +84,7 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   const file = modFilePath(gameId, key, archive)
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
+  if (isUnityBundle(file)) return previewUnity(file, asset, exportsDir())
   if (/\.utoc$/i.test(file)) return { files: [], error: 'Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo can’t show these.' }
   if (!/\.pak$/i.test(file)) throw new Error('Only .pak files.')
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')

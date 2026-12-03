@@ -535,7 +535,7 @@ export interface StudioSuggestedMod {
   installedKey?: string
 }
 
-export type StudioToolId = 'repak' | 'retoc' | 'cue4parse'
+export type StudioToolId = 'repak' | 'retoc' | 'cue4parse' | 'assetstudio'
 
 export interface StudioToolStatus {
   id: StudioToolId
@@ -568,7 +568,12 @@ export interface AssetPreview {
 }
 
 /** A file of a Studio mod, for the Files list. */
-export interface StudioFile { path: string; size: number }
+export interface StudioFile {
+  path: string
+  size: number
+  /** A Unity asset bundle (known by its contents): an archive Look inside opens. */
+  unity?: boolean
+}
 
 export interface StudioProject {
   id: string
