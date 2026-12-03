@@ -48,7 +48,7 @@ function useRenderer(host: React.RefObject<HTMLDivElement | null>, setup: (r: TH
 /** Pictures to put on a model's materials, by material name ('*' for any), as URLs. */
 export type ModelTextures = Record<string, { color?: string; normal?: string }>
 
-export function ModelView({ url, path, className, textures }: { url: string; path: string; className?: string; textures?: ModelTextures }) {
+export function ModelView({ url, path, className, textures, game }: { url: string; path: string; className?: string; textures?: ModelTextures; game?: boolean }) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ error?: string; loading: boolean; stats?: string; animated?: boolean }>({ loading: true })
   const [wire, setWire] = useState(false)
@@ -123,6 +123,9 @@ export function ModelView({ url, path, className, textures }: { url: string; pat
             // glTF's default is fully metallic, which with no reflections to show is black: an
             // exported game mesh that says nothing about it is more likely cloth or skin.
             if (!x.metalnessMap) x.metalness = Math.min(x.metalness, 0.1)
+            // A game's vertex colours are usually data for its shaders (masks, often black), not
+            // colours: drawn as colour they'd darken the whole model.
+            if (game) { x.vertexColors = false; x.needsUpdate = true }
             dress(x)
           }
         }
@@ -178,7 +181,7 @@ export function ModelView({ url, path, className, textures }: { url: string; pat
         for (const x of Array.isArray(m) ? m : m ? [m] : []) { for (const v of Object.values(x)) if (v instanceof THREE.Texture) v.dispose(); x.dispose() }
       })
     }
-  }, [url, path, JSON.stringify(textures ?? {})], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
+  }, [url, path, game, JSON.stringify(textures ?? {})], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
 
   useEffect(() => api.current?.wire(wire), [wire])
   useEffect(() => api.current?.play(playing), [playing])

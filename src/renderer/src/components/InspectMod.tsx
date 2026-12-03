@@ -235,7 +235,8 @@ function AssetPane({ gameId, mod, archive, asset }: { gameId: string; mod: Insta
           )
           : shown && preview.data?.id ? (
             <>
-              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
+              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
+              {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data)}</p>}
               {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
             </>
           ) : null
@@ -367,4 +368,12 @@ function texturesOf(p: AssetPreview): Record<string, { color?: string; normal?: 
   if (!p.id || !p.materials) return undefined
   const url = (f?: string): string | undefined => f && exportUrl(p.id!, f)
   return Object.fromEntries(Object.entries(p.materials).map(([k, v]) => [k, { color: url(v.color), normal: url(v.normal) }]))
+}
+
+/** What went on the model, so a plain one can be told apart from one whose pictures didn't match. */
+function textureNote(p: AssetPreview): string {
+  const m = Object.entries(p.materials ?? {}).filter(([k]) => k !== '*')
+  if (!m.length) return p.files.some((f) => /\.png$/i.test(f)) ? 'Textures: none matched to its materials, so it’s shown plain.' : 'Textures: none came with it, so it’s shown plain.'
+  const name = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
+  return `Textures: ${m.slice(0, 4).map(([k, v]) => `${k} ← ${name(v.color)}${v.normal ? ` + ${name(v.normal)}` : ''}`).join(' · ')}${m.length > 4 ? '…' : ''}`
 }
