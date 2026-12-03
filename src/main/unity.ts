@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview } from '@shared/types'
-import { MissingTool, runDevTool } from './studio/devtools'
+import { MissingTool, runDevTool, ToolBlocked } from './studio/devtools'
 import { walk } from './studio/snapshots'
 
 /**
@@ -108,6 +108,7 @@ export async function listUnity(file: string, scratch: string): Promise<ArchiveL
     return { entries: [...(await assetsOf(file, scratch)).keys()] }
   } catch (e) {
     if (e instanceof MissingTool) return { entries: [], missing: e.tool }
+    if (e instanceof ToolBlocked) return { entries: [], error: e.message }
     return { entries: [], error: `AssetStudio couldn’t read this bundle: ${(e as Error).message.replace(/^AssetStudioModCLI failed: /, '').slice(0, 400)}` }
   }
 }

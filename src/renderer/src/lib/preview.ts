@@ -47,6 +47,11 @@ export function matchPictures(materials: string[], pictures: string[]): Record<s
     }
     if (best) out[m] = best.p
   }
+  // One picture nothing claimed, and parts with none: most likely theirs (a converted model's
+  // second body picture is usually its clothes: cloth, skirt…).
+  const unused = pictures.filter((p) => !Object.values(out).includes(p))
+  const plain = materials.filter((m) => !out[m])
+  if (unused.length === 1 && plain.length && Object.keys(out).length) for (const m of plain) out[m] = unused[0]!
   return out
 }
 

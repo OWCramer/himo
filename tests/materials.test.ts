@@ -49,8 +49,10 @@ describe('matching pictures to materials by name', () => {
     const { matchPictures, isColourPicture } = await import('../src/renderer/src/lib/preview')
     const pics = ['body01', 'body02', 'face_ncl1_1', 'hair_ncl1_1']
     expect(matchPictures(['N00_000_00_Body_00_SKIN', 'N00_000_00_HairBack_00_HAIR', 'N00_000_00_FaceMouth_00_FACE', 'MI_Weapon'], pics)).toEqual({
-      N00_000_00_Body_00_SKIN: 'body01', N00_000_00_HairBack_00_HAIR: 'hair_ncl1_1', N00_000_00_FaceMouth_00_FACE: 'face_ncl1_1',
+      N00_000_00_Body_00_SKIN: 'body01', N00_000_00_HairBack_00_HAIR: 'hair_ncl1_1', N00_000_00_FaceMouth_00_FACE: 'face_ncl1_1', MI_Weapon: 'body02',
     })
+    // Two left over: no guessing.
+    expect(matchPictures(['hair', 'skirt'], ['hair_ncl1_1', 'body01', 'body02'])).toEqual({ hair: 'hair_ncl1_1' })
     expect(matchPictures(['MI_Player_Male_Outfit_Platinum001_v02_M01'], pics)).toEqual({})
     expect(isColourPicture('T_Body_N')).toBe(false)
     expect(isColourPicture('body01')).toBe(true)

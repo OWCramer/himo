@@ -35,3 +35,5 @@ Next:
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.
 - **Windows patch installers on Linux and macOS:** run Shiori’s `.exe` patches in the game’s Proton prefix or Wine bottle.
 - **Retiring Shiori Patches for Windows:** import its `shiori-patches/<appid>/record.json` installs so existing users move over.
+
+- **Himo's own Unity bundle reader**, like its .rpa reader: UnityFS (LZ4, then LZMA), serialized files by their type trees, Texture2D (the BC formats Himo already decodes), Mesh with its submeshes, and the materials' main textures, so bundles preview without AssetStudioModCLI, which Windows 11's Smart App Control blocks (it's unsigned), and on Mac and Linux too.

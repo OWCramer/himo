@@ -96,6 +96,7 @@ export const DEV_TOOLS: Record<StudioToolId, Tool> = {
       'win32-x64': { file: 'AssetStudioModCLI_net472_win32_64.zip', sha256: '4246505506cfa0fdcbdf9b5fe300ca5177ab180b915079150a1f1e476f57a4ec' },
     },
     otherwise: 'AssetStudioModCLI needs Microsoft’s .NET runtime on this computer, so Himo only installs it on Windows for now.',
+    note: 'It isn’t signed, so Windows 11’s Smart App Control may refuse to run it. If it does, Himo says so; there’s no way around that short of turning Smart App Control off.',
     program: 'AssetStudioModCLI',
     folder: true,
   },
@@ -210,11 +211,24 @@ export function runDevToolOutput(id: StudioToolId, args: string[], cwd: string, 
   return new Promise((resolve, reject) => {
     execFile(program, args, { cwd, env, timeout: timeoutMs, maxBuffer: 64 << 20, windowsHide: true }, (err, stdout, stderr) => {
       if (err) {
+        // Windows wouldn't start it: Smart App Control (or another app-control policy) blocks
+        // programs that aren't signed or widely used. Nothing Himo can change for the user.
+        const code = (err as NodeJS.ErrnoException).code
+        if (process.platform === 'win32' && (code === 'UNKNOWN' || code === 'EACCES' || code === 'EPERM' || /application control|4551|blocked/i.test(err.message)) && !stdout && !stderr) {
+          reject(new ToolBlocked(id))
+          return
+        }
         const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
         reject(new Error(`${DEV_TOOLS[id].name} failed: ${(out.length > 6000 ? `…${out.slice(-6000)}` : out) || err.message}`))
       } else resolve({ stdout, stderr })
     })
   })
+}
+
+export class ToolBlocked extends Error {
+  constructor(readonly tool: StudioToolId) {
+    super(`Windows blocked ${DEV_TOOLS[tool].name} from running. Smart App Control (Windows 11) only lets programs run that are signed or widely used, and this one isn’t, so Himo can’t use it on this PC. Turning Smart App Control off isn’t worth it for this.`)
+  }
 }
 
 export class MissingTool extends Error {
