@@ -247,6 +247,40 @@ export interface GameDetail {
   /** Mods that come with look-alike versions of the same thing side by side (white and black
    *  outfits), more than one of them on: the user probably wants to pick one. By key. */
   variants: Record<string, VariantGroup[]>
+  /** A Bethesda game's plugins, load order and setup (Fallout 4, Skyrim, Starfield…). */
+  bethesda?: BethesdaInfo
+}
+
+/** A plugin one of the game's mods brings (.esp, .esm, .esl). */
+export interface BethesdaPlugin {
+  name: string
+  /** The mod it comes from (key), and its name. */
+  mod: string
+  modName: string
+  /** Listed as on in plugins.txt (the game loads it). */
+  on: boolean
+  /** Plugins it needs loaded before it. */
+  masters: string[]
+  /** Those that aren't there, are off, or load after it. */
+  missing: string[]
+  /** A master (ESM, or flagged so): the game loads these before the rest. */
+  master: boolean
+  /** A light plugin (ESL): it doesn't count toward the 254-plugin limit. */
+  light: boolean
+}
+
+export interface BethesdaInfo {
+  game: string
+  /** The mods' plugins, in load order. */
+  plugins: BethesdaPlugin[]
+  /** Where plugins.txt is (null: Himo can't tell, e.g. in a Wine bottle). */
+  pluginsFile: string | null
+  /** plugins.txt marks plugins on with * (newer games); older ones list only those on. */
+  stars: boolean
+  /** Fallout 4 and Starfield: loose files only override the game's archives with two .ini lines. */
+  looseFiles?: { needed: boolean; ready: boolean; ini: string | null }
+  /** The game's script extender (F4SE, SKSE64…): whether a mod needs it and whether it's here. */
+  extender?: { name: string; needed: boolean; installed: boolean; url: string; loader: string }
 }
 
 /** Versions of the same thing in one mod: each option is a set of its files. */
@@ -384,6 +418,12 @@ export interface HimoApi {
   setEnabled(gameId: string, key: string, enabled: boolean): Promise<GameDetail>
   reorder(gameId: string, keys: string[]): Promise<GameDetail>
   uninstall(gameId: string, key: string): Promise<GameDetail>
+  /** A Bethesda game's plugins: a new load order, one turned on or off, or sorted (masters first). */
+  changePlugins(gameId: string, change: { order?: string[]; on?: { name: string; on: boolean }; sort?: boolean }): Promise<GameDetail>
+  /** Adds the lines loose files need to the game's custom .ini (Fallout 4, Starfield). */
+  allowLooseFiles(gameId: string): Promise<GameDetail>
+  /** Starts the game through its script extender's loader (Windows). */
+  playWithExtender(gameId: string): Promise<void>
   deploy(gameId: string): Promise<GameDetail>
   purge(gameId: string): Promise<GameDetail>
   openFolder(gameId: string, which: 'game' | 'staging' | 'mod', key?: string): Promise<void>
@@ -500,7 +540,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan',
-  'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

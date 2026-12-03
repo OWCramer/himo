@@ -9,6 +9,8 @@ import type { GameLinks, Settings } from '@shared/types'
 /** The app's data folder (set from Electron's userData at start). */
 export const paths = {
   data: '',
+  /** The user's Documents folder (set at start), where games keep their settings. */
+  documents: '',
   get settings() { return join(this.data, 'settings.json') },
   get secrets() { return join(this.data, 'secrets.json') },
   get cache() { return join(this.data, 'cache') },

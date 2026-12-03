@@ -7,7 +7,9 @@ import { known } from './catalog'
 import { customArtPath } from './art'
 import { engineOf, ue4ssFolder, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
-import { deploy, deployState, purge } from './mods/deploy'
+import { afterDeploy, deploy, deployState, purge } from './mods/deploy'
+import { bethesdaGame, userFolders, type BethesdaGame } from './bethesda/games'
+import { bethesdaInfo, enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
 import { stagingRoot } from './mods/location'
@@ -169,7 +171,66 @@ export function detail(id: string): GameDetail {
     locations,
     misplaced,
     updates: updatesFor(id, state.mods),
+    bethesda: (() => { const b = bethesdaOf(id); return b ? bethesdaInfo(e.folder, state, b.game, b.file, b.ini) : undefined })(),
   }
+}
+
+/** The game as a Bethesda game (Fallout 4, Skyrim…), with where its plugins.txt and custom .ini are. */
+function bethesdaOf(id: string): { game: BethesdaGame; file: string | null; ini: string | null } | null {
+  const e = entry(id)
+  const game = bethesdaGame(e.game.installPath, e.game.appId)
+  if (!game) return null
+  const folders = userFolders(toGame(id), paths.documents)
+  return {
+    game,
+    file: pluginsFile(game, folders),
+    ini: folders && game.looseIni ? join(folders.documents, 'My Games', game.looseIni.dir, game.looseIni.file) : null,
+  }
+}
+
+// plugins.txt follows every deploy and purge.
+afterDeploy.push((folder, state) => {
+  const e = [...entries.values()].find((x) => x.folder.root === folder.root)
+  const b = e && bethesdaOf(e.game.id)
+  if (b) syncPluginsFile(folder, state, b.game, b.file)
+})
+
+/** Changes the plugins' load order, on/off or sorts them, then writes plugins.txt if deployed. */
+export function changePlugins(id: string, change: { order?: string[]; on?: { name: string; on: boolean }; sort?: boolean }): Promise<GameDetail> {
+  return serial(id, () => {
+    const e = entry(id)
+    const b = bethesdaOf(id)
+    if (!b) throw new Error('This isn’t a game with plugins.')
+    const saved = loadSaved(e.folder)
+    const state = e.folder.load()
+    if (change.order) saved.order = change.order.map((n) => n.toLowerCase())
+    if (change.sort) saved.order = sortPlugins(pluginList(e.folder, state, b.game)).map((p) => p.name.toLowerCase())
+    if (change.on) {
+      const key = change.on.name.toLowerCase()
+      saved.off = change.on.on ? saved.off.filter((n) => n !== key) : [...new Set([...saved.off, key])]
+    }
+    saveSaved(e.folder, saved)
+    syncPluginsFile(e.folder, state, b.game, b.file)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+/** Adds the two lines loose files need to the game's custom .ini (Fallout 4, Starfield). */
+export function allowLooseFiles(id: string): GameDetail {
+  const b = bethesdaOf(id)
+  if (!b?.ini) throw new Error('Himo can’t find this game’s settings folder.')
+  enableLooseFiles(b.ini, entry(id).folder.root)
+  return detail(id)
+}
+
+/** The script extender's loader, to start the game with it. */
+export function extenderLoader(id: string): string {
+  const b = bethesdaOf(id)
+  const ext = b?.game.extender
+  const path = ext && join(entry(id).game.installPath, ext.loader)
+  if (!path || !existsSync(path)) throw new Error(`${ext?.name ?? 'The script extender'} isn’t installed in the game’s folder.`)
+  return path
 }
 
 export function setLinks(id: string, value: GameLinks): Game {

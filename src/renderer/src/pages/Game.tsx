@@ -9,6 +9,7 @@ import { GameArt } from '../components/GameArt'
 import { Backdrop } from '../components/Backdrop'
 import { ModList } from '../components/ModList'
 import { Browse } from '../components/Browse'
+import { Plugins } from '../components/Plugins'
 import { Badge, Button, cx, Dialog, Empty, Segmented, Spinner } from '../components/ui'
 import { FindOnSites, LinkDialog, type Site } from '../components/SitePicker'
 
@@ -99,7 +100,7 @@ export function GamePage() {
         <div className="mt-5 mb-5">
           <Segmented value={tab} onChange={setTab} options={[{ value: 'mods', label: `Installed${data.mods.length ? ` · ${data.mods.length}` : ''}` }, { value: 'browse', label: 'Browse' }]} />
         </div>
-        {tab === 'mods' ? <ModList detail={data} onBrowse={() => setTab('browse')} /> : <Browse game={game} installed={data.mods} view={params} onView={view} />}
+        {tab === 'mods' ? <><ModList detail={data} onBrowse={() => setTab('browse')} />{data.bethesda && <Plugins detail={data} />}</> : <Browse game={game} installed={data.mods} view={params} onView={view} />}
       </div>
       <LinkDialog game={game} open={!!linking} start={linking?.site} onClose={() => setLinking(null)} />
       <ArtworkDialog game={game} open={artwork} onClose={() => setArtwork(false)} />

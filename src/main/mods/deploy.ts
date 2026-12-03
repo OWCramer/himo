@@ -172,6 +172,7 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
   folder.save(current)
   note(folder, { op: 'done' })
   try { unlinkSync(journalOf(folder)) } catch { /* recover() clears it */ }
+  told(folder, current)
   return current
 }
 
@@ -179,6 +180,12 @@ function sameFile(a: string, b: string): boolean {
   const x = stamp(a)
   const y = stamp(b)
   return !!x && !!y && x.ino === y.ino && x.ino !== '0'
+}
+
+/** Told after every deploy and purge (a Bethesda game's plugins.txt follows what's deployed). */
+export const afterDeploy: Array<(folder: GameFolder, state: GameState) => void> = []
+function told(folder: GameFolder, state: GameState): void {
+  for (const f of afterDeploy) { try { f(folder, state) } catch (e) { console.warn('After deploy:', (e as Error).message) } }
 }
 
 /** Takes every deployed file out of the game and puts the game's own files back. Files that
@@ -206,6 +213,7 @@ export function purge(folder: GameFolder, state: GameState): GameState {
   }
   const next = { ...state, deployment: null }
   folder.save(next)
+  told(folder, next)
   return next
 }
 

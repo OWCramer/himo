@@ -32,6 +32,7 @@ import { sevenZip } from './archive'
 runtime.packaged = app.isPackaged
 if (devEnv('HIMO_DATA')) app.setPath('userData', devEnv('HIMO_DATA')!)
 paths.data = app.getPath('userData')
+try { paths.documents = app.getPath('documents') } catch { /* none on this system */ }
 mkdirSync(paths.data, { recursive: true })
 
 function log(error: unknown): void {
@@ -316,6 +317,8 @@ async function screenshots(dir: string): Promise<void> {
   if (needs) pages.push(['needs', `/game/${encodeURIComponent(needs.id)}`])
   // Look inside a mod: the fake Unreal game's .pak mod.
   if (list.some((g) => g.id === '3000001')) pages.push(['inspect', '/game/3000001'])
+  // A Bethesda game's plugins and load order (the fake Skyrim's SkyUI).
+  if (list.some((g) => g.id === '489830')) pages.push(['bethesda', '/game/489830'])
   pages.push(['downloads', '/downloads'], ['settings', '/settings'])
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
@@ -534,6 +537,18 @@ const api: HimoApi = {
   setEnabled: (id, key, enabled) => gamesApi.setEnabled(id, key, enabled),
   reorder: (id, keys) => gamesApi.reorder(id, keys),
   uninstall: (id, key) => gamesApi.uninstall(id, key),
+  changePlugins: (id, change) => gamesApi.changePlugins(id, {
+    order: Array.isArray(change?.order) ? change.order.map(String).slice(0, 5000) : undefined,
+    on: change?.on && typeof change.on.name === 'string' ? { name: change.on.name, on: change.on.on === true } : undefined,
+    sort: change?.sort === true,
+  }),
+  allowLooseFiles: async (id) => gamesApi.allowLooseFiles(id),
+  playWithExtender: async (id) => {
+    if (process.platform !== 'win32') throw new Error('Start it from Steam with the loader set as the launch command (see the script extender’s readme).')
+    const loader = gamesApi.extenderLoader(id)
+    const { spawn } = await import('node:child_process')
+    spawn(loader, [], { cwd: dirname(loader), detached: true, stdio: 'ignore', windowsHide: false }).unref()
+  },
   deploy: (id) => gamesApi.deployGame(id),
   purge: (id) => gamesApi.purgeGame(id),
   forkMod: (id, key) => gamesApi.forkMod(id, key),
