@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
@@ -158,7 +158,37 @@ describe('deploy', () => {
     expect(read(install, 'Data/B.esp')).toBe('b')
   })
 
-  it('leaves a file alone that Steam replaced, and drops its backup', () => {
+  it('puts the game back after a deploy that stopped partway, and never writes over a backup', async () => {
+    const { appendFileSync, linkSync, renameSync } = await import('node:fs')
+    const { install, folder } = makeGame()
+    stageMod(folder, 'a', { 'Data/Textures/sky.dds': 'mod sky', 'Data/New.esp': 'new' })
+    // A deploy killed after moving the game's sky to backup/ and linking both mod files in.
+    mkdirSync(join(folder.backupDir, 'Data/Textures'), { recursive: true })
+    const log = join(folder.root, 'deploying.log')
+    appendFileSync(log, `${JSON.stringify({ op: 'backup', rel: 'Data/Textures/sky.dds' })}\n`)
+    renameSync(join(install, 'Data/Textures/sky.dds'), join(folder.backupDir, 'Data/Textures/sky.dds'))
+    appendFileSync(log, `${JSON.stringify({ op: 'file', rel: 'Data/Textures/sky.dds' })}\n`)
+    linkSync(join(folder.modDir('a'), 'Data/Textures/sky.dds'), join(install, 'Data/Textures/sky.dds'))
+    appendFileSync(log, `${JSON.stringify({ op: 'file', rel: 'Data/New.esp' })}\n`)
+    linkSync(join(folder.modDir('a'), 'Data/New.esp'), join(install, 'Data/New.esp'))
+    // The next deploy puts the game back first, then deploys cleanly: the backup is the real sky.
+    let state = deploy(folder, { mods: [mod('a', 1)], deployment: null })
+    expect(existsSync(log)).toBe(false)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('mod sky')
+    state = purge(folder, state)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('vanilla sky')
+    expect(existsSync(join(install, 'Data/New.esp'))).toBe(false)
+    // A backup left in the way is kept aside, not overwritten.
+    mkdirSync(join(folder.backupDir, 'Data/Textures'), { recursive: true })
+    writeFileSync(join(folder.backupDir, 'Data/Textures/sky.dds'), 'older original')
+    state = deploy(folder, state)
+    purge(folder, state)
+    expect(read(install, 'Data/Textures/sky.dds')).toBe('vanilla sky')
+    const kept = join(folder.root, 'backup-kept', 'Data', 'Textures')
+    expect(readFileSync(join(kept, readdirSync(kept)[0]!), 'utf8')).toBe('older original')
+  })
+
+  it('leaves a file alone that Steam replaced, and keeps the original aside', () => {
     const { install, folder } = makeGame()
     stageMod(folder, 'a', { 'Data/Textures/sky.dds': 'mod sky' })
     let state = deploy(folder, { mods: [mod('a', 1)], deployment: null })

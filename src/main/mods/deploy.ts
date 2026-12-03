@@ -2,7 +2,7 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import { copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, renameSync, rmdirSync, statSync, unlinkSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import type { Conflict, DeployState } from '@shared/types'
 import { resolveCaseInsensitive } from './layout'
@@ -47,11 +47,74 @@ function stillOurs(folder: GameFolder, file: DeployedFile, target: string): bool
 }
 
 /**
+ * A deploy writes down each step before taking it (deploying.log beside state.json): what folder
+ * it made, which of the game's files it moved to backup/, which file it put in. If Himo stops
+ * partway (killed, a crash, the power), the next deploy, purge or check first puts the game back
+ * as it was from that list, so half a deploy is never mistaken for the game's own files.
+ */
+const journalOf = (folder: GameFolder): string => join(folder.root, 'deploying.log')
+type Step = { op: 'dir' | 'backup' | 'file'; rel: string } | { op: 'done' }
+
+function note(folder: GameFolder, step: Step): void {
+  appendFileSync(journalOf(folder), `${JSON.stringify(step)}\n`)
+}
+
+/** Puts the game back from an unfinished deploy's list; true if there was one. */
+export function recover(folder: GameFolder): boolean {
+  const journal = journalOf(folder)
+  if (!existsSync(journal)) return false
+  const steps: Step[] = []
+  for (const line of readFileSync(journal, 'utf8').split('\n')) { try { if (line.trim()) steps.push(JSON.parse(line) as Step) } catch { /* a line cut short */ } }
+  if (!steps.some((s) => s.op === 'done')) {
+    const backedUp = new Set(steps.filter((s) => s.op === 'backup').map((s) => (s as { rel: string }).rel))
+    for (const step of [...steps].reverse()) {
+      if (step.op === 'done') continue
+      const target = join(folder.install, ...step.rel.split('/'))
+      if (step.op === 'file') {
+        // Put there by this deploy: the game's own file (if it had one) is in backup/.
+        if (!backedUp.has(step.rel) || existsSync(join(folder.backupDir, ...step.rel.split('/')))) { try { unlinkSync(target) } catch { /* not there */ } }
+      } else if (step.op === 'backup') {
+        const backup = join(folder.backupDir, ...step.rel.split('/'))
+        if (existsSync(backup) && !existsSync(target)) { mkdirSync(dirname(target), { recursive: true }); moveFile(backup, target) }
+      } else {
+        try { if (readdirSync(target).length === 0) rmdirSync(target) } catch { /* gone */ }
+      }
+    }
+    // The state can't say anything is deployed now.
+    const state = folder.load()
+    if (state.deployment) folder.save({ ...state, deployment: null })
+  }
+  unlinkSync(journal)
+  return true
+}
+
+/** A rename, or a copy and delete where the two places are on different drives. */
+function moveFile(from: string, to: string): void {
+  try {
+    renameSync(from, to)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EXDEV') throw e
+    copyFileSync(from, to)
+    const s = statSync(from)
+    try { utimesSync(to, s.atime, s.mtime) } catch { /* keep going */ }
+    unlinkSync(from)
+  }
+}
+
+/** Where a backup goes when another is in its place: kept, never written over. */
+function setAside(folder: GameFolder, backup: string, rel: string): void {
+  const aside = join(folder.root, 'backup-kept', `${rel}.${Date.now()}`)
+  mkdirSync(dirname(aside), { recursive: true })
+  moveFile(backup, aside)
+}
+
+/**
  * Puts the enabled mods into the game: each file a hardlink to the mod's staged copy (a copy
  * where the drive can't link), the game's own files it replaces moved to backup/ first.
  * Undoes the previous deploy first, so the result is exactly the enabled mods.
  */
 export function deploy(folder: GameFolder, state: GameState): GameState {
+  if (recover(folder)) state = { ...state, deployment: folder.load().deployment }
   let current = state.deployment ? purge(folder, state) : state
   const { winners } = resolveFiles(folder, current)
   const deployment: Deployment = { at: new Date().toISOString(), signature: folder.signature(current), files: [], backups: [], dirs: [] }
@@ -64,6 +127,7 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
       const missing: string[] = []
       for (let parent = dirname(target); parent.length > folder.install.length && !existsSync(parent); parent = dirname(parent)) missing.unshift(parent)
       for (const dir of missing) {
+        note(folder, { op: 'dir', rel: portable(relative(folder.install, dir)) })
         mkdirSync(dir)
         deployment.dirs.push(portable(relative(folder.install, dir)))
         undo.push(() => rmdirSync(dir))
@@ -71,12 +135,22 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
       if (existsSync(target)) {
         // A mod's file where the game has a folder: replacing it would take the whole folder out.
         if (statSync(target).isDirectory()) throw new Error(`${modName(state, mod)} has a file at ${rel}, where the game has a folder.`)
-        const backup = join(folder.backupDir, ...rel.split('/'))
-        mkdirSync(dirname(backup), { recursive: true })
-        renameSync(target, backup) // Replaces a stale backup with the game's file as it is now.
-        deployment.backups.push(rel)
-        undo.push(() => { if (existsSync(backup)) renameSync(backup, target) })
+        if (sameFile(target, source)) {
+          // Already this mod's file (a deploy that didn't finish, from before the list above):
+          // it's Himo's, not the game's, so it isn't backed up as the game's.
+          unlinkSync(target)
+        } else {
+          const backup = join(folder.backupDir, ...rel.split('/'))
+          mkdirSync(dirname(backup), { recursive: true })
+          // A backup already there is never written over: it may be the game's real file.
+          if (existsSync(backup)) setAside(folder, backup, rel)
+          note(folder, { op: 'backup', rel })
+          moveFile(target, backup)
+          deployment.backups.push(rel)
+          undo.push(() => { if (existsSync(backup)) moveFile(backup, target) })
+        }
       }
+      note(folder, { op: 'file', rel })
       let method: DeployedFile['method'] = 'hardlink'
       try {
         linkSync(source, target)
@@ -90,16 +164,27 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
     }
   } catch (e) {
     for (const step of undo.reverse()) { try { step() } catch { /* best effort */ } }
+    // Undone already; what's left of the list is put right by recover() next time if not.
+    recover(folder)
     throw e
   }
   current = { ...current, deployment }
   folder.save(current)
+  note(folder, { op: 'done' })
+  try { unlinkSync(journalOf(folder)) } catch { /* recover() clears it */ }
   return current
+}
+
+function sameFile(a: string, b: string): boolean {
+  const x = stamp(a)
+  const y = stamp(b)
+  return !!x && !!y && x.ino === y.ino && x.ino !== '0'
 }
 
 /** Takes every deployed file out of the game and puts the game's own files back. Files that
  *  aren't Himo's any more (Steam updated or verified the game) are left alone. */
 export function purge(folder: GameFolder, state: GameState): GameState {
+  if (recover(folder)) state = { ...state, deployment: folder.load().deployment }
   const deployment = state.deployment
   if (!deployment) return state
   for (const file of deployment.files) {
@@ -110,8 +195,10 @@ export function purge(folder: GameFolder, state: GameState): GameState {
     const backup = join(folder.backupDir, ...rel.split('/'))
     const target = join(folder.install, ...rel.split('/'))
     if (!existsSync(backup)) continue
-    if (existsSync(target)) unlinkSync(backup) // Steam already put its own file back.
-    else { mkdirSync(dirname(target), { recursive: true }); renameSync(backup, target) }
+    // Something is there that isn't Himo's: Steam put its own file back, or the game rewrote the
+    // mod's. Which, Himo can't tell, so the original is kept aside rather than deleted.
+    if (existsSync(target)) setAside(folder, backup, rel)
+    else { mkdirSync(dirname(target), { recursive: true }); moveFile(backup, target) }
   }
   for (const rel of [...deployment.dirs].sort((a, b) => b.split('/').length - a.split('/').length)) {
     const dir = join(folder.install, ...rel.split('/'))
@@ -123,6 +210,7 @@ export function purge(folder: GameFolder, state: GameState): GameState {
 }
 
 export function deployState(folder: GameFolder, state: GameState): DeployState {
+  if (recover(folder)) state = { ...state, deployment: folder.load().deployment }
   const { conflicts } = resolveFiles(folder, state)
   const d = state.deployment
   const enabled = folder.enabledInOrder(state)
