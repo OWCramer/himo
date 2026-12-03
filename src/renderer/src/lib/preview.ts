@@ -24,3 +24,31 @@ export function modUrl(gameId: string, key: string, path: string): string {
 export function exportUrl(id: string, path: string): string {
   return `himo-mod://x/${id}/${path.split('/').map(encodeURIComponent).join('/')}`
 }
+
+/** Words that say nothing about which part of a model a material or picture is for. */
+const GENERIC = new Set(['mi', 'm', 'mat', 'material', 'mtl', 'sk', 'sm', 't', 'tex', 'texture', 'player', 'male', 'female', 'outfit', 'npc', 'base', 'png', 'd', 'b', 'bc', 'c', 'col', 'color', 'diffuse', 'albedo', 'basecolor', 'inst', 'instance', 'mesh', 'n', 'ncl'])
+const words = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+|(?<=[a-z])(?=\d)|(?<=\d)(?=[a-z])/).filter((w) => w && !/^\d+$/.test(w) && !/^v\d+$/.test(w) && !GENERIC.has(w))
+
+/**
+ * For a model whose materials didn't say which picture is theirs: each material's colour picture,
+ * by the words their names share ("Hair" ↔ hair_ncl1_1.png). Only real matches; a material with
+ * none stays plain. `pictures` are names without their extension.
+ */
+export function matchPictures(materials: string[], pictures: string[]): Record<string, string> {
+  const out: Record<string, string> = {}
+  const pw = pictures.map((p) => ({ p, w: words(p) }))
+  for (const m of materials) {
+    const mw = words(m)
+    if (!mw.length) continue
+    let best: { p: string; score: number } | undefined
+    for (const { p, w } of pw) {
+      const score = mw.filter((x) => w.some((y) => y === x || (x.length >= 4 && y.startsWith(x)) || (y.length >= 4 && x.startsWith(y)))).length
+      if (score > 0 && (!best || score > best.score)) best = { p, score }
+    }
+    if (best) out[m] = best.p
+  }
+  return out
+}
+
+/** Pictures that are a colour, not a normal map or a mask, by their names. */
+export const isColourPicture = (name: string): boolean => !/_(n|nm|nrm|normal|m|mask|orm|rma|mra|s|spec|e|emissive|ao|r|rough(ness)?|h|height|id)$/i.test(name)

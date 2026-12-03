@@ -43,3 +43,16 @@ describe('mesh materials without readable material files', () => {
     expect(m).toEqual({ '*': { color: 'Pal/Model/t00.png' } })
   })
 })
+
+describe('matching pictures to materials by name', () => {
+  it('pairs materials and pictures that share a word', async () => {
+    const { matchPictures, isColourPicture } = await import('../src/renderer/src/lib/preview')
+    const pics = ['body01', 'body02', 'face_ncl1_1', 'hair_ncl1_1']
+    expect(matchPictures(['N00_000_00_Body_00_SKIN', 'N00_000_00_HairBack_00_HAIR', 'N00_000_00_FaceMouth_00_FACE', 'MI_Weapon'], pics)).toEqual({
+      N00_000_00_Body_00_SKIN: 'body01', N00_000_00_HairBack_00_HAIR: 'hair_ncl1_1', N00_000_00_FaceMouth_00_FACE: 'face_ncl1_1',
+    })
+    expect(matchPictures(['MI_Player_Male_Outfit_Platinum001_v02_M01'], pics)).toEqual({})
+    expect(isColourPicture('T_Body_N')).toBe(false)
+    expect(isColourPicture('body01')).toBe(true)
+  })
+})

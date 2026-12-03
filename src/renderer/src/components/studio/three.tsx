@@ -11,6 +11,7 @@ import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js'
 import { Box, Grid3x3, Pause, Play, RotateCcw } from 'lucide-react'
 import { cx } from '../ui'
 import { parseDds } from '../../lib/dds'
+import { matchPictures } from '../../lib/preview'
 
 /**
  * AI Studio's viewers that need WebGL: 3D models (turn them with the mouse) and game textures
@@ -48,7 +49,11 @@ function useRenderer(host: React.RefObject<HTMLDivElement | null>, setup: (r: TH
 /** Pictures to put on a model's materials, by material name ('*' for any), as URLs. */
 export type ModelTextures = Record<string, { color?: string; normal?: string }>
 
-export function ModelView({ url, path, className, textures, game }: { url: string; path: string; className?: string; textures?: ModelTextures; game?: boolean }) {
+/**
+ * `pictures`: colour pictures to match to materials by name when `textures` doesn't place them
+ * (name without extension → URL). `onDressed` hears which picture went on which material.
+ */
+export function ModelView({ url, path, className, textures, game, pictures, onDressed }: { url: string; path: string; className?: string; textures?: ModelTextures; game?: boolean; pictures?: Record<string, string>; onDressed?: (pairs: Array<[string, string]>) => void }) {
   const host = useRef<HTMLDivElement>(null)
   const [state, setState] = useState<{ error?: string; loading: boolean; stats?: string; animated?: boolean }>({ loading: true })
   const [wire, setWire] = useState(false)
@@ -100,9 +105,10 @@ export function ModelView({ url, path, className, textures, game }: { url: strin
       if (color) t.colorSpace = THREE.SRGBColorSpace
       return t
     }
+    const unplaced: THREE.MeshStandardMaterial[] = []
     const dress = (m: THREE.MeshStandardMaterial): void => {
       const tex = byName.get(m.name.toLowerCase()) ?? byName.get('*')
-      if (!tex) return
+      if (!tex) { unplaced.push(m); return }
       if (tex.color) { m.map = picture(tex.color, true); m.color.set(0xffffff) }
       if (tex.normal) m.normalMap = picture(tex.normal, false)
       m.needsUpdate = true
@@ -135,6 +141,14 @@ export function ModelView({ url, path, className, textures, game }: { url: strin
         tris += (g.index ? g.index.count : g.attributes.position.count) / 3
       })
       if (clips.length) { mixer = new THREE.AnimationMixer(obj); mixer.clipAction(clips[0]!).play() }
+      // Materials nothing placed a picture on: one whose name shares words with theirs.
+      if (pictures && unplaced.length) {
+        const names = [...new Set(unplaced.map((m) => m.name))]
+        const found = matchPictures(names, Object.keys(pictures))
+        for (const m of unplaced) if (found[m.name]) { m.map = picture(pictures[found[m.name]!]!, true); m.color.set(0xffffff); m.needsUpdate = true }
+        // Every material named, matched or not ('' for none): what the user sees, and can report.
+        onDressed?.(names.map((n) => [n, found[n] ?? '']))
+      }
       setState({ loading: false, stats: `${Math.round(verts).toLocaleString()} vertices · ${Math.round(tris).toLocaleString()} triangles${clips.length ? ` · ${clips.length} animation${clips.length === 1 ? '' : 's'}` : ''}`, animated: clips.length > 0 })
     }
     const failed = (e: unknown): void => setState({ loading: false, error: `Couldn’t open this model: ${(e as Error)?.message ?? e}` })
@@ -181,7 +195,7 @@ export function ModelView({ url, path, className, textures, game }: { url: strin
         for (const x of Array.isArray(m) ? m : m ? [m] : []) { for (const v of Object.values(x)) if (v instanceof THREE.Texture) v.dispose(); x.dispose() }
       })
     }
-  }, [url, path, game, JSON.stringify(textures ?? {})], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
+  }, [url, path, game, JSON.stringify(textures ?? {}), JSON.stringify(pictures ?? {})], () => setState({ loading: false, error: 'This computer’s graphics can’t show 3D here (WebGL isn’t available).' }))
 
   useEffect(() => api.current?.wire(wire), [wire])
   useEffect(() => api.current?.play(playing), [playing])

@@ -5,7 +5,7 @@ import type { AssetPreview, GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
 import { assetSummary, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
-import { exportUrl, modUrl, previewKind } from '../lib/preview'
+import { exportUrl, isColourPicture, modUrl, previewKind } from '../lib/preview'
 import { FileView } from './studio/Preview'
 import { ToolRow, useStudioTools } from './studio/Tools'
 import { Button, cx, Dialog, Input, Spinner } from './ui'
@@ -221,6 +221,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   })
   const missing = tools.data?.find((t) => t.id === preview.data?.missing)
   const shown = preview.data?.id ? preview.data.files[0] : undefined
+  const [dressed, setDressed] = useState<Array<[string, string]> | null>(null)
   return (
     <div className="flex h-full flex-col gap-3">
       <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span></div>
@@ -237,8 +238,8 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
           )
           : shown && preview.data?.id ? (
             <>
-              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
-              {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data)}</p>}
+              {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game pictures={picturesOf(preview.data)} onDressed={setDressed} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
+              {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data, dressed)}</p>}
               {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
             </>
           ) : null
@@ -374,7 +375,10 @@ function texturesOf(p: AssetPreview): Record<string, { color?: string; normal?: 
 }
 
 /** What went on the model, so a plain one can be told apart from one whose pictures didn't match. */
-function textureNote(p: AssetPreview): string {
+function textureNote(p: AssetPreview, dressed: Array<[string, string]> | null): string {
+  const hits = (dressed ?? []).filter(([, f]) => f)
+  if (hits.length) return `Textures, matched by name: ${hits.slice(0, 4).map(([m, f]) => `${m} ← ${f}`).join(' · ')}${hits.length > 4 ? '…' : ''}${hits.length < dressed!.length ? ` (plain: ${dressed!.filter(([, f]) => !f).map(([m]) => m).slice(0, 3).join(', ')})` : ''}`
+  if (dressed?.length) return `Textures: none of its pictures’ names match its materials (${dressed.map(([m]) => m).slice(0, 4).join(', ')}), so it’s shown plain.`
   const m = Object.entries(p.materials ?? {}).filter(([k]) => k !== '*')
   const any = p.materials?.['*']
   const name0 = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
@@ -382,4 +386,15 @@ function textureNote(p: AssetPreview): string {
   if (!m.length) return p.files.some((f) => /\.png$/i.test(f)) ? 'Textures: none matched to its materials, so it’s shown plain.' : 'Textures: none came with it, so it’s shown plain.'
   const name = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
   return `Textures: ${m.slice(0, 4).map(([k, v]) => `${k} ← ${name(v.color)}${v.normal ? ` + ${name(v.normal)}` : ''}`).join(' · ')}${m.length > 4 ? '…' : ''}`
+}
+
+/** When nothing said where a mesh's pictures go: its colour pictures, for the viewer to match by name. */
+function picturesOf(p: AssetPreview): Record<string, string> | undefined {
+  if (!p.id || (p.materials && Object.keys(p.materials).length)) return undefined
+  const out: Record<string, string> = {}
+  for (const f of p.files) {
+    const name = f.split('/').pop()!.replace(/\.png$/i, '')
+    if (/\.png$/i.test(f) && isColourPicture(name)) out[name] = exportUrl(p.id, f)
+  }
+  return Object.keys(out).length ? out : undefined
 }
