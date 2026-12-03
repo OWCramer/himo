@@ -8,6 +8,7 @@ import { getJson } from './sources/http'
 import { nexusModVersions } from './sources/nexus'
 import { shioriFileId } from './sources/shiori'
 import { partKey } from './sources/types'
+import { sourceOn } from './store'
 
 /**
  * Newer versions of installed mods. Nexus and GameBanana answer for many mods in one request;
@@ -56,7 +57,8 @@ export function updatesFor(gameId: string, mods: InstalledMod[]): Record<string,
 
 /** Looks for updates to the mods of the given games (all modded games by default). Returns how many it found. */
 export async function checkUpdates(gameIds?: string[]): Promise<number> {
-  const targets = (gameIds ?? games().filter((g) => g.mods > 0).map((g) => g.id)).map((gid) => ({ gid, mods: folderOf(gid).load().mods }))
+  // Mods from a site the user turned off aren't asked about.
+  const targets = (gameIds ?? games().filter((g) => g.mods > 0).map((g) => g.id)).map((gid) => ({ gid, mods: folderOf(gid).load().mods.filter((m) => m.source === 'local' || m.source === 'fork' || m.source === 'link' || sourceOn(m.source)) }))
   for (const { gid, mods } of targets) for (const m of mods) found.delete(`${gid}|${m.key}`)
   const mark = (gid: string, m: InstalledMod, update: ModUpdate): void => { found.set(`${gid}|${m.key}`, { from: m.fileId ?? m.version, update }) }
   await Promise.all([nexusPass(targets, mark), gamebananaPass(targets, mark), onePass(targets, mark)])

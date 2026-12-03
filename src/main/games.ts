@@ -20,7 +20,7 @@ import { otherLaunchers } from './launchers/others'
 import { steamAppIdFor } from './launchers/steamMatch'
 import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
 import type { FoundGame, LocalGame } from './launchers/types'
-import { devEnv, readJson, paths, setGameLinks, settings, updateSettings, writeJson } from './store'
+import { devEnv, readJson, paths, setGameLinks, settings, sourceOn, updateSettings, writeJson } from './store'
 import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
@@ -181,7 +181,9 @@ export function setLinks(id: string, value: GameLinks): Game {
 
 /** Finds Nexus, GameBanana and Thunderstore pages for games Himo doesn't know, by name. Each game is
  *  asked about once (the answer, found or not, is kept), a few at a time. */
-async function matchMissing(): Promise<void> {
+export async function matchMissing(): Promise<void> {
+  // Nothing is asked of a site before the user chose which they use.
+  if (!settings().onboarded) return
   const tried = readJson<Record<string, number>>(join(paths.cache, 'matched-v3.json'), {})
   for (const [id, e] of entries) {
     if (tried[id] && Date.now() - tried[id]! < 30 * 86_400_000) continue
@@ -189,7 +191,7 @@ async function matchMissing(): Promise<void> {
     const found: Partial<GameLinks> = {}
     for (const source of [nexus, gamebanana, thunderstore]) {
       const key = source.id as 'nexus' | 'gamebanana' | 'thunderstore'
-      if (current[key] !== undefined) continue
+      if (current[key] !== undefined || !sourceOn(key)) continue
       try { Object.assign(found, await source.match!({ appId: e.game.appId, name: e.game.name })) } catch { /* try again next time */ }
     }
     tried[id] = Date.now()

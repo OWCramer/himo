@@ -296,8 +296,14 @@ export interface Settings {
   showAdult: boolean
   /** Deploy as soon as a mod is installed, enabled or reordered. */
   autoDeploy: boolean
-  /** Himo opens Nexus Mods' "Mod Manager Download" links (nxm://), instead of Vortex or MO2. */
+  /** Himo opens Nexus Mods' "Mod Manager Download" links (nxm://), instead of Vortex or MO2.
+   *  Only while Nexus Mods is on in `sources`. */
   handleNxm: boolean
+  /** The mod sites the user uses (chosen when Himo first starts). One that's off isn't shown or
+   *  contacted, and nothing installs from it. */
+  sources: Record<RemoteSource, boolean>
+  /** The first-start questions (which mod sites) are answered. Until then, no site is contacted. */
+  onboarded: boolean
   /** Which builds Himo updates to: GitHub releases, or a build of every change to main. */
   updateChannel: 'release' | 'dev'
   /** AI Studio: new chats ask before each change (otherwise Claude Code edits the mod's files without asking). Each chat can change its own. */
@@ -393,6 +399,8 @@ export interface HimoApi {
   signIn(provider: SignInProvider): Promise<void>
   signOut(): Promise<AccountState>
   syncNow(): Promise<AccountState>
+  /** Deletes what's synced for the account, then signs out. */
+  deleteSyncedData(): Promise<AccountState>
   restorePlan(): Promise<RestorePlan[]>
   restore(appIds: number[]): Promise<number>
   forkMod(gameId: string, key: string): Promise<GameDetail>
@@ -481,7 +489,7 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'restorePlan',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan',
   'restore', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'mappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 

@@ -129,7 +129,12 @@ function setupOf(gameId: string): SyncedSetup {
     appId: game.appId,
     name: game.name,
     links: { nexus: game.links.nexus, gamebanana: game.links.gamebanana, thunderstore: game.links.thunderstore },
-    mods: mods.map(({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency }) => ({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency })),
+    mods: mods.map(({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency }) =>
+      // A pasted link can carry a key (MEGA's #…, a signed share link's ?…): it stays on this PC,
+      // and the mod is listed by name only, like a mod from a file.
+      source === 'link' && /[#?]/.test(sourceId)
+        ? { source: 'local' as const, sourceId: '', name, version, enabled, priority, dependency }
+        : { source, sourceId, fileId, part, name, version, enabled, priority, url: source === 'link' && url && /[#?]/.test(url) ? undefined : url, dependency }),
     profiles: profiles && {
       active: profiles.active,
       list: profiles.list.map((p) => ({ id: p.id, name: p.name, mods: p.mods.filter((m) => index.has(m.key)).map((m) => ({ i: index.get(m.key)!, enabled: m.enabled, priority: m.priority })) })),
@@ -177,8 +182,9 @@ export async function syncNow(): Promise<AccountState> {
       const { error } = await client.from('game_setups').upsert(rows, { onConflict: 'user_id,app_id' })
       if (error) throw error
     }
-    const { links, ...rest } = settings()
-    const { error } = await client.from('user_settings').upsert({ user_id: session.user.id, data: { ...rest, links }, updated_at: new Date().toISOString() })
+    // Only these: nothing that names a folder on this PC (custom games, mod folders, mappings files).
+    const { theme, showAdult, autoDeploy, links, sources } = settings()
+    const { error } = await client.from('user_settings').upsert({ user_id: session.user.id, data: { theme, showAdult, autoDeploy, links, sources }, updated_at: new Date().toISOString() })
     if (error) throw error
     state.lastSync = new Date().toISOString()
     state.error = undefined
@@ -189,6 +195,19 @@ export async function syncNow(): Promise<AccountState> {
     publish(accountState())
   }
   return accountState()
+}
+
+/** Deletes everything synced for this account (its games' setups and settings) and signs out,
+ *  so nothing is uploaded again until the user signs back in. */
+export async function deleteSyncedData(): Promise<AccountState> {
+  if (!client || !session) throw new Error('Sign in first.')
+  const user = session.user.id
+  const setups = await client.from('game_setups').delete().eq('user_id', user)
+  if (setups.error) throw setups.error
+  const kept = await client.from('user_settings').upsert({ user_id: user, data: {}, updated_at: new Date().toISOString() })
+  if (kept.error) throw kept.error
+  if (pending) { clearTimeout(pending); pending = null }
+  return signOut()
 }
 
 let pending: NodeJS.Timeout | null = null

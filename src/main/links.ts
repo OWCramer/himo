@@ -4,6 +4,7 @@
 
 import type { Game, ModTarget, RemoteSource } from '@shared/types'
 import { getJson } from './sources/http'
+import { sourceOn } from './store'
 
 /**
  * Links to mods, opened inside Himo instead of the browser when Himo can show the mod: the link
@@ -18,8 +19,9 @@ export async function resolveModLink(url: string, games: Game[], prefer?: string
     const all = games.filter(match)
     return all.find((g) => g.id === prefer) ?? all.find((g) => !g.bottle) ?? all[0]
   }
+  // A site the user turned off: its links open in the browser, not in Himo.
   const target = (game: Game | undefined, source: RemoteSource, modId: string): ModTarget | null =>
-    game ? { gameId: game.id, source, modId } : null
+    game && sourceOn(source) ? { gameId: game.id, source, modId } : null
 
   try {
     if (host === 'nexusmods.com' || host === 'next.nexusmods.com') {

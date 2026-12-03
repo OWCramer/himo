@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, CloudUpload, History, LogOut } from 'lucide-react'
+import { Check, CloudUpload, History, LogOut, Trash2 } from 'lucide-react'
 import type { SignInProvider } from '@shared/types'
 import { errorText, himo, useAccount } from '../lib/api'
 import { ago, plural } from '../lib/format'
-import { Button, Card, cx, Empty, Spinner } from '../components/ui'
+import { Button, Card, cx, Dialog, Empty, Spinner } from '../components/ui'
 import { toast } from '../App'
 import { KeyringWarning } from './Settings'
 
@@ -12,6 +12,7 @@ export function AccountPage() {
   const { data: account } = useAccount()
   const client = useQueryClient()
   const [busy, setBusy] = useState<string | null>(null)
+  const [deleting, setDeleting] = useState(false)
 
   if (!account) return <div className="flex justify-center py-24"><Spinner /></div>
   if (!account.configured) {
@@ -49,8 +50,25 @@ export function AccountPage() {
             <Button variant="ghost" icon={<LogOut className="size-4" />} onClick={async () => client.setQueryData(['account'], await himo.signOut())}>Sign Out</Button>
           </Card>
           <Restore lastSync={account.lastSync} />
+          <div className="flex items-center justify-between gap-4 px-1 text-xs text-muted">
+            <span>Synced: each game’s mod list and order, and your theme, 18+, auto-deploy, sites and game links. Never mod files, keys or folders on this PC.</span>
+            <Button size="sm" variant="ghost" icon={<Trash2 className="size-3.5" />} onClick={() => setDeleting(true)}>Delete Synced Data</Button>
+          </div>
         </div>
       )}
+      <Dialog
+        open={deleting}
+        onClose={() => setDeleting(false)}
+        title="Delete your synced data?"
+        footer={<><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="danger" busy={busy === 'delete'} onClick={async () => {
+          setBusy('delete')
+          try { client.setQueryData(['account'], await himo.deleteSyncedData()); toast('success', 'Your synced data is deleted, and you’re signed out.'); setDeleting(false) }
+          catch (e) { toast('error', errorText(e)) }
+          finally { setBusy(null) }
+        }}>Delete and Sign Out</Button></>}
+      >
+        <p className="text-sm text-muted">The mod lists and settings stored with your account go, for every PC. Mods installed on this PC stay as they are. Signing in again starts syncing again.</p>
+      </Dialog>
     </div>
   )
 }

@@ -8,7 +8,7 @@ import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSy
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
-import { API_METHODS, type HimoApi, type HimoEvents } from '@shared/types'
+import { API_METHODS, SOURCE_NAMES, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
@@ -18,7 +18,7 @@ import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { parseGameBananaLink } from './sources/gamebanana'
-import { devEnv, paths, runtime, settings, updateSettings, useCipher } from './store'
+import { devEnv, paths, runtime, settings, sourceOn, updateSettings, useCipher } from './store'
 import * as updates from './updates'
 import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
@@ -84,8 +84,18 @@ function registerProtocols(): void {
     else app.setAsDefaultProtocolClient(scheme)
   }
   register('himo')
-  // Nexus sends its "Mod Manager Download" links to one app; the user can hand them back.
-  if (settings().handleNxm !== false) register('nxm')
+  // Nexus sends its "Mod Manager Download" links to one app. Himo takes them only once the user
+  // turned Nexus Mods on (when Himo first starts, or in Settings), and can hand them back.
+  if (wantsNxm()) register('nxm')
+}
+
+function wantsNxm(): boolean {
+  return sourceOn('nexus') && settings().handleNxm !== false
+}
+
+/** A mod site the user turned off: not shown, not asked, nothing installed from it. */
+function siteOn(source: string): void {
+  if (!sourceOn(source)) throw new Error(`${SOURCE_NAMES[source as keyof typeof SOURCE_NAMES] ?? source} is turned off. Turn it on in Settings → Mod sites to use it.`)
 }
 
 async function handleLink(url: string): Promise<void> {
@@ -286,6 +296,11 @@ async function screenshots(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true })
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
   await wait(3000)
+  // The first-start question, answered with what it offers.
+  const { writeFileSync: write } = await import('node:fs')
+  write(join(dir, 'onboarding.png'), (await capture()).toPNG())
+  await window!.webContents.executeJavaScript(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Start Using Himo')?.click()`)
+  await wait(1500)
   const list = gamesApi.games()
   const modded = list.find((g) => g.mods > 0) ?? list[0]
   const browse = list.find((g) => g.links.thunderstore) ?? list[0]
@@ -468,9 +483,10 @@ const api: HimoApi = {
   listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
   getGame: async (id) => { void gamesApi.checkPickOne(id).catch(() => {}); return gamesApi.detail(id) },
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
-  findSiteGames: async (id, source, query) => SOURCES[source].findGames!(gamesApi.toGame(id).name, query),
-  browse: async (id, source, query) => SOURCES[source].browse(gamesApi.toGame(id), query),
+  findSiteGames: async (id, source, query) => { siteOn(source); return SOURCES[source].findGames!(gamesApi.toGame(id).name, query) },
+  browse: async (id, source, query) => { siteOn(source); return SOURCES[source].browse(gamesApi.toGame(id), query) },
   modDetail: async (id, source, modId) => {
+    siteOn(source)
     const detail = await SOURCES[source].detail(gamesApi.toGame(id), modId)
     const here = gamesApi.detail(id)
     // A loader named as a plain requirement ("BepInEx", from another site) becomes one Himo
@@ -625,10 +641,13 @@ const api: HimoApi = {
     const next = updateSettings(patch)
     if ('theme' in patch) nativeTheme.themeSource = next.theme
     if ('updateChannel' in patch) void updates.changeChannel()
-    if ('handleNxm' in patch) {
-      if (next.handleNxm) registerProtocols()
+    if ('handleNxm' in patch || 'sources' in patch || 'onboarded' in patch) {
+      if (wantsNxm()) registerProtocols()
       else app.removeAsDefaultProtocolClient('nxm')
+      if (process.platform === 'linux' && process.env.APPIMAGE) registerAppImage(process.env.APPIMAGE, wantsNxm())
     }
+    // Just answered, or a site turned on: find the games' pages on the sites now on.
+    if ('onboarded' in patch || 'sources' in patch) void gamesApi.matchMissing()
     account.scheduleSync()
     return next
   },
@@ -645,6 +664,7 @@ const api: HimoApi = {
   signIn: (provider) => account.signIn(provider),
   signOut: () => account.signOut(),
   syncNow: () => account.syncNow(),
+  deleteSyncedData: () => account.deleteSyncedData(),
   restorePlan: () => account.restorePlan(),
   restore: (appIds) => account.restore(appIds),
   version: async () => app.getVersion(),
@@ -697,7 +717,7 @@ void app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
   registerProtocols()
-  if (process.platform === 'linux' && process.env.APPIMAGE) registerAppImage(process.env.APPIMAGE, settings().handleNxm !== false)
+  if (process.platform === 'linux' && process.env.APPIMAGE) registerAppImage(process.env.APPIMAGE, wantsNxm())
   onJobs((list) => send('jobs', list), openUrl)
   gamesApi.onGamesChanged((event, id) => {
     if (event === 'game-changed' && id) { send('game-changed', id); account.scheduleSync() }

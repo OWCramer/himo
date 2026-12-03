@@ -5,8 +5,9 @@
 import { randomUUID } from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { LOADER_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
+import { LOADER_NAMES, SOURCE_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
 import { LOADER_RELEASES, ue4ssFolder } from './loaders'
+import { sourceOn } from './store'
 import { friendlyError } from './errors'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
@@ -107,6 +108,7 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
   seen.add(`${source}|${modId.toLowerCase()}`)
   const game = toGame(gameId)
   const adapter = SOURCES[source]
+  if (!sourceOn(source)) throw new Error(`${SOURCE_NAMES[source]} is turned off. Turn it on in Settings → Mod sites to install from it.`)
   let resolved: ResolvedInstall
   try {
     resolved = await adapter.resolve(game, modId, fileId, extra)

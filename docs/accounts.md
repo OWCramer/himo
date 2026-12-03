@@ -38,7 +38,7 @@ Never put the service role key in the app or the repository.
 
 ## What’s stored
 
-`game_setups`: per user and Steam app id, the game’s links and its mods (source, id, file, name, version, on/off, order). `user_settings`: theme, adult-content setting, auto-deploy, and the sites each game is linked to. Not stored: mod files, API keys, paths, or anything from the PC beyond that.
+`game_setups`: per user and Steam app id, the game’s links and its mods (source, id, file, name, version, on/off, order). A mod installed from a pasted link whose address carries a key (MEGA’s `#…`, a signed `?…` share link) is stored by name only. `user_settings`: theme, adult-content setting, auto-deploy, which mod sites are on, and the sites each game is linked to; nothing else from Settings. Not stored: mod files, API keys, folder paths (custom games, mod folders, mappings files), or anything from the PC beyond that. Account → Delete Synced Data removes it all and signs out.
 
 ## Security
 

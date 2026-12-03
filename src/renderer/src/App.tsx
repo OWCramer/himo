@@ -13,6 +13,7 @@ import { StudioHome, StudioProjectPage } from './pages/Studio'
 import { AccountPage } from './pages/Account'
 import { SettingsPage } from './pages/Settings'
 import { ModDrawer } from './components/ModDrawer'
+import { Onboarding } from './components/Sources'
 
 const mac = himo.platform === 'darwin'
 
@@ -45,6 +46,7 @@ export function App() {
       </main>
       <ModDrawer />
       <ConfirmInstall />
+      <Onboarding />
       <Toasts />
     </div>
   )

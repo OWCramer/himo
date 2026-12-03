@@ -6,6 +6,7 @@ import { errorText, himo, useHimoEvent, useSettings } from '../lib/api'
 import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/ui'
 import { toast } from '../App'
 import { ToolRow, useStudioTools } from '../components/studio/Tools'
+import { SiteSwitches } from '../components/Sources'
 
 export function SettingsPage() {
   const { data: settings } = useSettings()
@@ -16,6 +17,8 @@ export function SettingsPage() {
     client.setQueryData(['settings'], await himo.setSettings(patch))
     // What each site lists depends on the 18+ setting.
     if ('showAdult' in patch) void client.invalidateQueries({ queryKey: ['browse'] })
+    // Turning a site on or off changes what each game shows.
+    if ('sources' in patch) { void client.invalidateQueries({ queryKey: ['browse'] }); void client.invalidateQueries({ queryKey: ['games'] }) }
   }
 
   return (
@@ -35,16 +38,19 @@ export function SettingsPage() {
           </Row>
         </Section>
 
-        <NexusSection />
+        <section>
+          <h2 className="mb-2 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Mod sites</h2>
+          <Card><SiteSwitches sources={settings.sources} handleNxm={settings.handleNxm} onChange={(p) => void set(p)} /></Card>
+          <p className="mt-1.5 px-1 text-[11px] text-faint">Himo only talks to the sites that are on: finding your games there, showing their mods, checking for updates. Mods already installed from a site you turn off stay installed.</p>
+        </section>
+
+        {settings.sources.nexus !== false && <NexusSection />}
 
         <ArtworkSection />
 
         <Section title="Mods">
           <Row label="Deploy automatically" detail="Apply changes to the game right away.">
             <Switch label="Deploy automatically" checked={settings.autoDeploy} onChange={(autoDeploy) => void set({ autoDeploy })} />
-          </Row>
-          <Row label="Open Nexus Mods downloads" detail="Open Nexus “Mod Manager Download” links in Himo instead of Vortex or Mod Organizer.">
-            <Switch label="Open Nexus Mods downloads" checked={settings.handleNxm} onChange={(handleNxm) => void set({ handleNxm })} />
           </Row>
         </Section>
 

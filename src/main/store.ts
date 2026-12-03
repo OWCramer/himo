@@ -27,6 +27,13 @@ export function devEnv(name: string): string | undefined {
   return runtime.packaged ? undefined : process.env[name]
 }
 
+/** Whether Himo may use this mod site: the user answered the first-start question and left it on. */
+export function sourceOn(source: string): boolean {
+  const s = settings()
+  if (!s.onboarded) return false
+  return (s.sources as Record<string, boolean | undefined>)[source] !== false
+}
+
 export function readJson<T>(file: string, fallback: T): T {
   try { return JSON.parse(readFileSync(file, 'utf8')) as T } catch { return fallback }
 }
@@ -38,7 +45,7 @@ export function writeJson(file: string, value: unknown): void {
   renameSync(file + '.tmp', file)
 }
 
-const DEFAULTS: Settings = { theme: 'system', showAdult: false, autoDeploy: true, handleNxm: true, updateChannel: 'release', studioAsk: true, links: {}, modRoots: {}, customGames: [] }
+const DEFAULTS: Settings = { theme: 'system', showAdult: false, autoDeploy: true, handleNxm: true, updateChannel: 'release', studioAsk: true, links: {}, modRoots: {}, customGames: [], sources: { nexus: true, thunderstore: true, gamebanana: true, shiori: true }, onboarded: false }
 
 let current: Settings | null = null
 

@@ -2,20 +2,23 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useInfiniteQuery } from '@tanstack/react-query'
 import { Download, Heart, Search, SearchX } from 'lucide-react'
 import { SOURCE_NAMES, type BrowseQuery, type Game, type InstalledMod, type ModSummary, type RemoteSource } from '@shared/types'
-import { errorText, himo } from '../lib/api'
+import { errorText, himo, useSettings } from '../lib/api'
 import { ago, count } from '../lib/format'
 import { Badge, Empty, Input, Segmented, Spinner, cx } from './ui'
 import { viewer } from '../lib/viewer'
 
 export function Browse({ game, installed }: { game: Game; installed: InstalledMod[] }) {
+  const settings = useSettings()
+  const on = settings.data?.sources
   const sources = useMemo(() => {
     const all: RemoteSource[] = []
     if (game.links.shiori) all.push('shiori')
     if (game.links.thunderstore) all.push('thunderstore')
     if (game.links.nexus) all.push('nexus')
     if (game.links.gamebanana) all.push('gamebanana')
-    return all
-  }, [game.links])
+    // Only the sites the user uses.
+    return all.filter((s) => on?.[s] !== false)
+  }, [game.links, on])
   const [source, setSource] = useState<RemoteSource | undefined>(sources[0])
   const [query, setQuery] = useState('')
   const [debounced, setDebounced] = useState('')
