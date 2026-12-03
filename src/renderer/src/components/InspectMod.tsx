@@ -212,10 +212,14 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   const viewable = rpa || (unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
   const unreal = !rpa && !unity
   const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture' || (unity && asset.kind === 'sound'))
+  // IoStore mods (.utoc) are read along with the game's own files; a .pak mod's mesh can be too,
+  // for the game's textures it uses.
+  const ioStore = /\.utoc$/i.test(archive)
+  const [withGame, setWithGame] = useState(false)
   const preview = useQuery({
-    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : 'cue4parse'))?.installed],
-    queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path),
-    enabled: viewable && asked && !/\.utoc$/i.test(archive),
+    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, options.aes, withGame, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : 'cue4parse'))?.installed],
+    queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path, withGame || ioStore),
+    enabled: viewable && asked,
     staleTime: Infinity,
     retry: false,
   })
@@ -225,9 +229,9 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   return (
     <div className="flex h-full flex-col gap-3">
       <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span></div>
-      {viewable && !/\.utoc$/i.test(archive) && (
+      {viewable && (
         !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
-          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />Reading it out of the {rpa ? 'archive' : unity ? 'bundle' : 'pak'}…</div>
+          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />{withGame || ioStore ? 'Reading it along with the game’s files (this takes a while)…' : `Reading it out of the ${rpa ? 'archive' : unity ? 'bundle' : 'pak'}…`}</div>
           : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a {unity ? 'Unity bundle' : '.pak'}, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
           : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
           : preview.data?.error ? (
@@ -240,6 +244,12 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
             <>
               {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game pictures={picturesOf(preview.data)} onDressed={setDressed} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
               {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data, dressed)}</p>}
+              {/\.(glb|gltf)$/i.test(shown) && !preview.data.withGame && unreal && plain(preview.data, dressed) && (
+                <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-xs">
+                  <span className="min-w-0 flex-1 text-muted">Its textures may be the game’s own. Himo can read the game’s files along with the mod to find them (slower; the mod has to be turned on).</span>
+                  <Button size="sm" onClick={() => { setDressed(null); setWithGame(true) }}>Load the Game’s Textures</Button>
+                </div>
+              )}
               {preview.data.files.length > 1 && <p className="text-[11px] text-faint">Also made: {preview.data.files.slice(1, 6).map((f) => f.split('/').pop()).join(', ')}{preview.data.files.length > 6 ? '…' : ''}</p>}
             </>
           ) : null
@@ -251,8 +261,8 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
         <dt className="text-faint">Path</dt><dd className="font-mono break-all">{asset.path}</dd>
         {asset.parts.length > 1 && <><dt className="text-faint">Files</dt><dd className="font-mono">{asset.parts.map((p) => p.split('/').pop()).join(', ')}</dd></>}
       </dl>
-      {viewable && unreal && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} />}
-      {/\.utoc$/i.test(archive) && <p className="text-xs text-muted">Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo lists what’s in them but can’t show it.</p>}
+      {viewable && unreal && <ReadOptions gameId={gameId} engine={options.engine} mappings={options.mappings} aes={options.aes} />}
+      {ioStore && <p className="text-[11px] text-faint">IoStore mods (.utoc) are read along with the game’s own files (the mod has to be turned on), so showing one takes a while. Only the mod’s own files are listed.</p>}
     </div>
   )
 }
@@ -339,12 +349,13 @@ function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: st
 }
 
 /** How a game's mods are read: its Unreal version, and its mappings file if it needs one. */
-function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: string; mappings?: string }) {
+function ReadOptions({ gameId, engine, mappings, aes }: { gameId: string; engine?: string; mappings?: string; aes?: string }) {
   const client = useQueryClient()
   const [open, setOpen] = useState(false)
   const found = useQuery({ queryKey: ['found-mappings', gameId], queryFn: () => himo.foundMappings(gameId), staleTime: 60_000 })
-  async function save(next: { engine?: string; mappings?: string }) {
-    try { client.setQueryData(['settings'], await himo.setInspectOptions(gameId, { engine, mappings, ...next })) } catch (e) { toast('error', errorText(e)) }
+  const [key, setKey] = useState(aes ?? '')
+  async function save(next: { engine?: string; mappings?: string; aes?: string }) {
+    try { client.setQueryData(['settings'], await himo.setInspectOptions(gameId, { engine, mappings, aes, ...next })) } catch (e) { toast('error', errorText(e)) }
   }
   return (
     <div className="rounded-lg border border-line">
@@ -365,6 +376,11 @@ function ReadOptions({ gameId, engine, mappings }: { gameId: string; engine?: st
             <span className="min-w-0 flex-1 truncate font-mono text-[11px]" title={mappings ?? found.data ?? undefined}>{mappings ? mappings.split(/[\\/]/).pop() : found.data ? `${found.data.split(/[\\/]/).pop()} (found in the game’s folder)` : 'None'}</span>
             <Button size="sm" onClick={() => void himo.pickMappings().then((m) => { if (m) void save({ mappings: m }) })}>Choose…</Button>
             {mappings && <Button size="sm" variant="ghost" onClick={() => void save({ mappings: '' })}>Clear</Button>}
+          </div>
+          <div className="flex items-center gap-3">
+            <span className="w-28 shrink-0 text-muted">AES key</span>
+            <Input value={key} onChange={(e) => setKey(e.target.value)} placeholder="0x… (only for games with encrypted files)" className="h-8 flex-1 font-mono text-[11px]" />
+            <Button size="sm" disabled={key.trim() === (aes ?? '') || (key.trim() !== '' && !/^(0x)?[0-9a-f]{64}$/i.test(key.trim()))} onClick={() => void save({ aes: key.trim() })}>Save</Button>
           </div>
           <p className="text-faint">If a mesh won’t show, the version may be wrong. Many Unreal 5 games also need a mappings file (.usmap): modding communities often share one for a game, or make your own with UE4SS (install it from Himo and start the game, or press its “Generate .usmap” key, Ctrl+Numpad 6 by default). It writes a .usmap into its folder in the game, where Himo finds it by itself.</p>
         </div>
@@ -408,4 +424,9 @@ function picturesOf(p: AssetPreview): Record<string, string> | undefined {
     if (/\.png$/i.test(f) && isColourPicture(name)) out[name] = exportUrl(p.id, f)
   }
   return Object.keys(out).length ? out : undefined
+}
+
+/** A mesh shown without pictures: nothing placed one, and nothing matched by name. */
+function plain(p: AssetPreview, dressed: Array<[string, string]> | null): boolean {
+  return !(p.materials && Object.keys(p.materials).length) && !(dressed ?? []).some(([, f]) => f)
 }

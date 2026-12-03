@@ -13,6 +13,7 @@ import { paths, settings } from './store'
 import { inside } from './studio/studio'
 import { readRpa, readRpaFile } from './rpa'
 import { isUnityBundle, listUnity, previewUnity } from './unity'
+import { unrealProject } from './mods/layout'
 
 /**
  * Looking inside an installed mod without changing it: its files (pictures, models and sounds
@@ -92,12 +93,12 @@ const previewing = new Map<string, Promise<AssetPreview>>()
  * One asset as something to show. Asked twice at once (the window asks again when what it knows
  * changes), the second waits for the first: two exports into one folder would clear each other's.
  */
-export function previewAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
+export function previewAsset(gameId: string, key: string, archive: string, asset: string, withGame = false): Promise<AssetPreview> {
   const opts = settings().inspect?.[gameId] ?? {}
-  const id = [gameId, key, archive, asset, opts.engine ?? '', opts.mappings ?? ''].join('|')
+  const id = [gameId, key, archive, asset, opts.engine ?? '', opts.mappings ?? '', opts.aes ?? '', withGame].join('|')
   const running = previewing.get(id)
   if (running) return running
-  const work = previewOnce(gameId, key, archive, asset).finally(() => previewing.delete(id))
+  const work = (withGame || /\.utoc$/i.test(archive) ? previewWithGame(gameId, key, archive, asset) : previewOnce(gameId, key, archive, asset)).finally(() => previewing.delete(id))
   previewing.set(id, work)
   return work
 }
@@ -107,7 +108,6 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
   if (isUnityBundle(file)) return previewUnity(file, asset, exportsDir())
-  if (/\.utoc$/i.test(file)) return { files: [], error: 'Unreal 5 IoStore mods (.utoc) can only be read with the game’s own files, so Himo can’t show these.' }
   if (!/\.pak$/i.test(file)) throw new Error('Only .pak files.')
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')
   const opts = settings().inspect?.[gameId] ?? {}
@@ -278,6 +278,68 @@ async function unpacked(file: string): Promise<{ dir: string } | { error: string
   writeFileSync(done, '')
   return { dir: root() }
 }
+
+/**
+ * An asset read along with the game's own files: CUE4Parse opens the game's Paks folder (the mod
+ * deployed in it, so the mod's version wins) and exports just this asset. What IoStore mods
+ * (.utoc) need, as their assets point into the game's; and what gives a mod's meshes the game's
+ * textures they use. Slower: the game's whole index is read each time. Only the mod's assets are
+ * shown; the game's are only read.
+ */
+async function previewWithGame(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview> {
+  const file = modFilePath(gameId, key, archive)
+  if (!file) throw new Error('No such file.')
+  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak and .utoc files.')
+  if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the mod.')
+  const install = localGame(gameId).installPath
+  const project = unrealProject(install)
+  const paks = project ? join(install, ...project.split('/'), 'Content', 'Paks') : null
+  if (!paks || !existsSync(paks)) return { files: [], error: 'Himo couldn’t find this game’s Paks folder, which it reads along with the mod.' }
+  // Read from the game, so the mod has to be there: deployed, turned on.
+  if (!existsSync(join(install, ...archive.split('/')))) return { files: [], error: 'Turn this mod on (and deploy it) to look inside: Himo reads it from the game’s folder, along with the game’s own files.' }
+  const opts = settings().inspect?.[gameId] ?? {}
+  const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
+  const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
+  const aes = opts.aes && AES.test(opts.aes) ? opts.aes : undefined
+  const st = statSync(file)
+  const id = createHash('sha256').update(['game1', file, st.size, st.mtimeMs, asset, engine, mappings ?? '', aes ?? ''].join('|')).digest('hex').slice(0, 24)
+  const out = join(exportsDir(), id)
+  const shown = (): string[] => walk(out).filter((f) => /\.(glb|gltf|png)$/i.test(f)).sort((a, b) => rank(a) - rank(b))
+  if (existsSync(out) && shown().length) return { id, files: shown(), materials: savedMaterials(out) }
+  rmSync(out, { recursive: true, force: true })
+  mkdirSync(out, { recursive: true })
+  const read = ['-i', paks, '-g', engine, ...(mappings ? ['-m', mappings] : []), ...(aes ? ['-k', aes] : [])]
+  try {
+    // The asset by the name CUE4Parse gives it: only names like this one, not the whole game's list.
+    const base = asset.split('/').pop()!.replace(/\.(uasset|umap|uexp|ubulk)$/i, '')
+    const { stdout, stderr } = await runDevToolOutput('cue4parse', [...read, '-p', `*${base}*`, '-l', '-v'], dirname(file), 10 * 60_000)
+    const known = stdout.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[^[\s][^\s]*\/[^\s]+\.[a-z0-9]+$/i.test(l))
+    const match = matchAsset(asset, known)
+    if (!match) {
+      rmSync(out, { recursive: true, force: true })
+      const all = `${stderr}\n${stdout}`
+      const locked = /encrypt|aes|key/i.test(all) && !aes
+      return { files: [], error: locked
+        ? 'This game’s files are encrypted, so CUE4Parse needs the game’s AES key to read them. Modding communities usually share it: add it under Options below.'
+        : `CUE4Parse didn’t find ${base} among the game’s files.${aes ? ' Check the AES key under Options.' : ''} Try another Unreal version under Options.` }
+    }
+    const log = await runDevTool('cue4parse', [...read, '-p', match, '-o', out, '--mesh-format', 'Gltf2', '--texture-format', 'Png', '-y'], dirname(file), 10 * 60_000)
+    if (!shown().length) {
+      rmSync(out, { recursive: true, force: true })
+      const why = log.split(/\r?\n/).filter((l) => /error|exception|fail|unsupported|mapping/i.test(l) && !/culture/i.test(l)).slice(-3).join(' ')
+      return { files: [], error: why ? `Couldn’t turn it into something to show: ${why.slice(0, 400)}` : 'There was nothing in it to show (it may not be a mesh or a texture).' }
+    }
+    const materials = shown().some((f) => /\.(glb|gltf)$/i.test(f)) ? await meshMaterials(out, read, match, file) : undefined
+    return { id, files: shown(), materials, withGame: true }
+  } catch (e) {
+    rmSync(out, { recursive: true, force: true })
+    if (e instanceof MissingTool) return { files: [], missing: e.tool }
+    return { files: [], error: (e as Error).message.slice(0, 500) }
+  }
+}
+
+/** An AES key as CUE4Parse takes it: 64 hex digits, with or without 0x. */
+export const AES = /^(0x)?[0-9a-f]{64}$/i
 
 const names = new Map<string, string[]>()
 /** The assets in a pak as CUE4Parse names them (its list mode), kept per pak and settings. */

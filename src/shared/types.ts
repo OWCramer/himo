@@ -312,7 +312,7 @@ export interface Settings {
   studioAsk: boolean
   /** Looking inside Unreal mods (Inspect), by game id: its engine version for CUE4Parse (e.g.
    *  GAME_UE4_27) and a mappings file (.usmap), which games with unversioned assets need. */
-  inspect?: Record<string, { engine?: string; mappings?: string }>
+  inspect?: Record<string, { engine?: string; mappings?: string; /** The game's AES key, for reading its encrypted files along with a mod. */ aes?: string }>
   /** Folders added as games (Add a game…). */
   customGames: Array<{ id: string; name: string; path: string }>
   /** Folders (under the game's) the user chose for a game's new mods, by game id. */
@@ -464,9 +464,11 @@ export interface HimoApi {
   /** Deletes files from a mod's folder (they come back if the mod is reinstalled or updated). */
   deleteModFiles(gameId: string, key: string, paths: string[]): Promise<GameDetail>
   /** One asset of a mod's .pak as a model or picture (CUE4Parse); kept, so a second look is quick. */
-  previewModAsset(gameId: string, key: string, archive: string, asset: string): Promise<AssetPreview>
+  /** `withGame`: read along with the game's own files (IoStore mods always are; a .pak mod's mesh
+   *  for the game's textures it uses). */
+  previewModAsset(gameId: string, key: string, archive: string, asset: string, withGame?: boolean): Promise<AssetPreview>
   /** The Unreal version and mappings file Inspect reads a game's mods with. */
-  setInspectOptions(gameId: string, options: { engine?: string; mappings?: string }): Promise<Settings>
+  setInspectOptions(gameId: string, options: { engine?: string; mappings?: string; aes?: string }): Promise<Settings>
   /** Picks a .usmap mappings file. */
   pickMappings(): Promise<string | null>
   /** A mappings file found in the game's folder (UE4SS writes one there), used when none is picked. */
@@ -582,6 +584,8 @@ export interface AssetPreview {
   /** For a mesh: the exported pictures (paths among `files`) to put on each of its materials, by
    *  the material's name in the model ('*' for any). */
   materials?: Record<string, { color?: string; normal?: string }>
+  /** Read along with the game's own files. */
+  withGame?: boolean
 }
 
 /** A file of a Studio mod, for the Files list. */

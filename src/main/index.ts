@@ -25,7 +25,7 @@ import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
 import { devTools, installDevTool } from './studio/devtools'
-import { ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
+import { AES, ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
 import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
@@ -583,14 +583,15 @@ const api: HimoApi = {
   studioInstallTool: (id) => installDevTool(id),
   modFiles: async (gameId, key) => modFiles(gameId, key),
   listModArchive: (gameId, key, path) => listArchive(gameId, key, path),
-  previewModAsset: (gameId, key, archive, asset) => previewAsset(gameId, key, archive, asset),
+  previewModAsset: (gameId, key, archive, asset, withGame) => previewAsset(gameId, key, archive, asset, withGame === true),
   setModFilesOff: (gameId, key, off, allVariants) => gamesApi.setFilesOff(gameId, key, Array.isArray(off) ? off.map(String) : [], typeof allVariants === 'boolean' ? allVariants : undefined),
   deleteModFiles: (gameId, key, paths) => gamesApi.deleteFiles(gameId, key, Array.isArray(paths) ? paths.map(String) : []),
   setInspectOptions: async (gameId, options) => {
     gamesApi.localGame(gameId)
     const engine = options.engine && ENGINES.test(options.engine) ? options.engine : undefined
     const mappings = options.mappings && /\.usmap$/i.test(options.mappings) && existsSync(options.mappings) ? options.mappings : undefined
-    return updateSettings({ inspect: { ...settings().inspect, [gameId]: { engine, mappings } } })
+    const aes = typeof options.aes === 'string' && AES.test(options.aes.trim()) ? options.aes.trim() : undefined
+    return updateSettings({ inspect: { ...settings().inspect, [gameId]: { engine, mappings, aes } } })
   },
   foundMappings: async (gameId) => gameMappings(gameId) ?? null,
   mappingsDump: (gameId) => mappingsDump(gameId),
