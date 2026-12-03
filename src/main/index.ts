@@ -395,7 +395,8 @@ async function screenshots(dir: string): Promise<void> {
   if (!app.isPackaged && existsSync(fake) && list.some((g) => g.id === '489830')) await studioSmoke(dir, fake, wait)
   // The whole screen too (not on macOS, which asks permission first): the window buttons drawn
   // over the page aren't part of the page's own picture.
-  if (process.platform !== 'darwin' && modded) {
+  // The whole screen (the window's own edges), from a development build only.
+  if (process.platform !== 'darwin' && modded && !runtime.packaged) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify(`#/game/${encodeURIComponent(modded.id)}`)}`)
     await wait(2500)
     const { screen } = await import('electron')

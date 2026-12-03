@@ -25,12 +25,14 @@ export function windowsProgram(name: string): string {
 export const runtime = { packaged: false }
 
 /**
- * Switches for tests and development (a stand-in Steam, a data folder, screenshots, a stand-in
- * agent, a dev server's page): ignored by an installed Himo, where they'd be a way to change
- * what it loads or does from outside.
+ * Switches for tests and development: a stand-in Steam, a data folder, screenshots and a stand-in
+ * agent (the packaged app's smoke test uses these), and a dev server's page. The last is ignored
+ * by an installed Himo: it would load any page with Himo's API. The others only point Himo at
+ * other files or programs, which whoever can set them could run anyway.
  */
+const DEV_ONLY = new Set(['ELECTRON_RENDERER_URL'])
 export function devEnv(name: string): string | undefined {
-  return runtime.packaged ? undefined : process.env[name]
+  return runtime.packaged && DEV_ONLY.has(name) ? undefined : process.env[name]
 }
 
 /** Whether adult mods may show in this listing: allowed in Settings, and not switched off in Browse. */
