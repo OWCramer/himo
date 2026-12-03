@@ -85,7 +85,7 @@ export async function previewAsset(gameId: string, key: string, archive: string,
   const engine = opts.engine && ENGINES.test(opts.engine) ? opts.engine : 'GAME_UE5_LATEST'
   const mappings = (opts.mappings && /\.usmap$/i.test(opts.mappings) && existsSync(opts.mappings) ? opts.mappings : undefined) ?? gameMappings(gameId)
   const st = statSync(file)
-  const id = createHash('sha256').update(['2', file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
+  const id = createHash('sha256').update(['3', file, st.size, st.mtimeMs, asset, engine, mappings ?? ''].join('|')).digest('hex').slice(0, 24)
   const out = join(exportsDir(), id)
   const shown = (): string[] => walk(out).filter((f) => /\.(glb|gltf|png)$/i.test(f)).sort((a, b) => rank(a) - rank(b))
   if (existsSync(out) && shown().length) return { id, files: shown(), materials: savedMaterials(out) }
@@ -182,8 +182,18 @@ export async function meshMaterials(out: string, read: string[], key: string, fi
       ?? pick((t) => !NORMAL_NAME.test(t.name) && !OTHER_NAME.test(t.name) && !NORMAL_PARAM.test(t.param))
     if (color || normal) byMaterial.set(f.split('/').pop()!.replace(/\.json$/i, '').toLowerCase(), { color, normal })
   }
-  if (!byMaterial.size) return undefined
   const result: Materials = {}
+  if (!byMaterial.size) {
+    // CUE4Parse couldn't read the materials (they build on the game's own, which isn't loaded, so
+    // their files come out empty) but still wrote the pictures they use. One colour picture among
+    // them is, all but surely, the model's: a converter's atlas, say. Normal maps stay off: with
+    // nothing saying which is which, they may be another model's.
+    const colours = [...pictures.entries()].filter(([name]) => !NORMAL_NAME.test(name) && !OTHER_NAME.test(name))
+    if (colours.length !== 1) return undefined
+    result['*'] = { color: colours[0]![1] }
+    writeFileSync(join(out, MATERIALS_FILE), JSON.stringify(result))
+    return result
+  }
   // The mesh's slots: its slot names are what its glTF calls the materials.
   try {
     await runDevTool('cue4parse', [...read, '-p', key, '-o', join(out, '_props'), '-f', 'json', '-y'], dirname(file), 2 * 60_000)

@@ -30,3 +30,16 @@ describe('mesh materials', () => {
     expect(m?.['*']).toEqual(m?.Body)
   })
 })
+
+describe('mesh materials without readable material files', () => {
+  it('puts the one colour picture on the whole model, and no normal maps', async () => {
+    const { meshMaterials } = await import('../src/main/inspect')
+    const out = mkdtempSync(join(tmpdir(), 'himo-mat-'))
+    const dir = join(out, 'Pal', 'Model')
+    mkdirSync(dir, { recursive: true })
+    for (const t of ['t00', 'T_Other_M02_M', 'T_Other_M02_N']) writeFileSync(join(dir, `${t}.png`), '')
+    writeFileSync(join(dir, 'MI_Outfit_M01.json'), '{}')
+    const m = await meshMaterials(out, ['-i', 'x'], 'Pal/SK_Outfit.uasset', join(out, 'x.pak'))
+    expect(m).toEqual({ '*': { color: 'Pal/Model/t00.png' } })
+  })
+})

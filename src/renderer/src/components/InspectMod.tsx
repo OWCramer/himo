@@ -373,6 +373,9 @@ function texturesOf(p: AssetPreview): Record<string, { color?: string; normal?: 
 /** What went on the model, so a plain one can be told apart from one whose pictures didn't match. */
 function textureNote(p: AssetPreview): string {
   const m = Object.entries(p.materials ?? {}).filter(([k]) => k !== '*')
+  const any = p.materials?.['*']
+  const name0 = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
+  if (!m.length && any?.color) return `Textures: ${name0(any.color)} on the whole model (the only picture that came with it; its materials didn’t say where pictures go).`
   if (!m.length) return p.files.some((f) => /\.png$/i.test(f)) ? 'Textures: none matched to its materials, so it’s shown plain.' : 'Textures: none came with it, so it’s shown plain.'
   const name = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
   return `Textures: ${m.slice(0, 4).map(([k, v]) => `${k} ← ${name(v.color)}${v.normal ? ` + ${name(v.normal)}` : ''}`).join(' · ')}${m.length > 4 ? '…' : ''}`
