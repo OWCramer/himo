@@ -281,8 +281,17 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
   const r = start(gameId, `Installing ${LOADER_NAMES[loader]}`)
   const done = (async () => {
     try {
-      const { url, prefer } = LOADER_RELEASES[loader]
-      let resolved = { ...(await resolveLink(url, prefer)), name: LOADER_NAMES[loader] }
+      const rel = LOADER_RELEASES[loader]
+      let resolved: ResolvedInstall = {
+        // The release itself, so update checks (which follow a repository's newest release) leave it be.
+        sourceId: `${rel.url}/releases/tag/${rel.tag}`,
+        name: LOADER_NAMES[loader],
+        version: rel.tag.replace(/^v(?=\d)/, ''),
+        author: rel.repo.split('/')[0],
+        url: rel.url,
+        downloads: [{ host: 'direct', url: `${rel.url}/releases/download/${rel.tag}/${rel.asset}`, name: rel.asset, sha256: rel.sha256 }],
+        hints: { packageName: rel.repo.split('/')[1] },
+      }
       if (loader === 'ue4ss') {
         // UE4SS goes beside the game's real .exe, not in the game's top folder.
         const into = ue4ssFolder(localGame(gameId).installPath)

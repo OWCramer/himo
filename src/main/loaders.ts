@@ -15,14 +15,22 @@ import { words } from './match'
  * folder, and each mod's (BepInEx/… means BepInEx; Mods/*.dll in a Unity game, MelonLoader).
  */
 
-/** Where Himo gets each loader: the project's own GitHub releases, the Windows x64 build. */
-export const LOADER_RELEASES: Record<Loader, { url: string; prefer: RegExp }> = {
-  bepinex5: { url: 'https://github.com/BepInEx/BepInEx', prefer: /BepInEx_win_x64/i },
+/**
+ * Where Himo gets each loader: the project's own GitHub release, the Windows x64 build, at a
+ * version Himo pins and checks by hash (these load into games, so a changed file is refused).
+ * A newer loader comes with a newer Himo.
+ */
+export const LOADER_RELEASES: Record<Loader, { repo: string; tag: string; asset: string; sha256: string; url: string }> = {
+  bepinex5: release('BepInEx/BepInEx', 'v5.4.23.6', 'BepInEx_win_x64_5.4.23.6.zip', '6c57a714a892efb4e9e1fef63d608a3391f30ec984031c465404e4ee381a0755'),
   // BepInEx 6 is still a pre-release, but it's the BepInEx that loads IL2CPP games.
-  bepinex6: { url: 'https://github.com/BepInEx/BepInEx/releases/tag/v6.0.0-pre.2', prefer: /Unity\.IL2CPP-win-x64/i },
-  melonloader: { url: 'https://github.com/LavaGang/MelonLoader', prefer: /^MelonLoader\.x64\.zip$/i },
+  bepinex6: release('BepInEx/BepInEx', 'v6.0.0-pre.2', 'BepInEx-Unity.IL2CPP-win-x64-6.0.0-pre.2.zip', '616ec7eb06cf11b2a0000e8fcef04d1b12bb58e84a2e0bdac9523234fc193ceb'),
+  melonloader: release('LavaGang/MelonLoader', 'v0.7.3', 'MelonLoader.x64.zip', '5b2b2f3d1cd42b59ec886c5bdc2663edae87a0097a4f4a8f58c0965a99dda416'),
   // Unreal's script loader (Lua and C++ mods, Palworld's and many others'); not the zDEV build.
-  ue4ss: { url: 'https://github.com/UE4SS-RE/RE-UE4SS', prefer: /^UE4SS_v[\d.]+\.zip$/i },
+  ue4ss: release('UE4SS-RE/RE-UE4SS', 'v4.0.0', 'UE4SS_v4.0.0.zip', '251ad0d1381a241750e036f5918cbf2b5d7ec58ebc608cb2dd09d459d0c81e45'),
+}
+
+function release(repo: string, tag: string, asset: string, sha256: string) {
+  return { repo, tag, asset, sha256, url: `https://github.com/${repo}` }
 }
 
 /** Where UE4SS goes: beside the game's real .exe, <Project>/Binaries/Win64 (WinGDK for Game Pass). */
