@@ -556,7 +556,7 @@ export interface StudioSuggestedMod {
   installedKey?: string
 }
 
-export type StudioToolId = 'repak' | 'retoc' | 'cue4parse' | 'assetstudio'
+export type StudioToolId = 'repak' | 'retoc' | 'cue4parse' | 'assetstudio' | 'wolvenkit'
 
 export interface StudioToolStatus {
   id: StudioToolId

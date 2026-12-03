@@ -19,12 +19,14 @@ export function assetKind(path: string): AssetKind {
   const dirs = `/${path.toLowerCase()}`
   if (/\.(wem|bnk|wav|ogg|mp3|flac)$/i.test(path)) return 'sound'
   if (/\.(ini|json|txt|csv|xml|locres|uplugin|rpy|rpym|yaml|yml)$/i.test(path)) return 'data'
-  if (/\.(webp|gif)$/i.test(path)) return 'texture'
+  if (/\.(webp|gif|xbm)$/i.test(path)) return 'texture'
   if (/\.(png|jpe?g|tga|dds|bmp)$/i.test(path)) return 'texture'
   if (/\.(fbx|obj|gltf|glb|mesh|model)$/i.test(path)) return 'mesh'
   // A Unity bundle's assets, as Himo names them in its list.
-  if (/\.mat$/i.test(path)) return 'material'
-  if (/\.anim$/i.test(path)) return 'animation'
+  if (/\.(mat|mi|mt|remt)$/i.test(path)) return 'material'
+  // Cyberpunk's: entities and appearances (what makes up a character or item).
+  if (/\.(ent|app)$/i.test(path)) return 'blueprint'
+  if (/\.(anim|anims)$/i.test(path)) return 'animation'
   if (!PARTS.test(path)) return 'other'
   if (/^(SKM?|SM|SK_?Mesh|Mesh)_/i.test(name)) return 'mesh'
   if (/^(T|TX|Tex)_/i.test(name) || /_(D|N|ORM|BC|Normal|Albedo|Diffuse|Mask|Emissive|Roughness)$/i.test(name)) return 'texture'

@@ -40,6 +40,9 @@ interface Tool {
   program?: string
   /** Made of many files (libraries beside the program): the whole folder is kept. */
   folder?: boolean
+  /** Microsoft's .NET runtime it runs on, by platform: downloaded with it (Microsoft's own build,
+   *  pinned by hash) into its folder, so nothing needs installing system-wide. */
+  dotnet?: Record<string, Release & { url: string }>
 }
 
 export const DEV_TOOLS: Record<StudioToolId, Tool> = {
@@ -100,6 +103,24 @@ export const DEV_TOOLS: Record<StudioToolId, Tool> = {
     program: 'AssetStudioModCLI',
     folder: true,
   },
+  wolvenkit: {
+    name: 'WolvenKit',
+    what: 'Turns the meshes and textures in Cyberpunk 2077 mods’ .archive files into models and pictures Himo can show.',
+    site: 'https://github.com/WolvenKit/WolvenKit',
+    version: '9.1.1',
+    releases: {
+      'win32-x64': { file: 'WolvenKit.Console-9.1.1.zip', sha256: 'a14eae46931251635256e7b209cd4aa998ae5039a5fbd506fefaab671bf7f451' },
+      'linux-x64': { file: 'WolvenKit.ConsoleLinux-9.1.1.zip', sha256: 'e6b7bcd109318e6762294bbf859bae31ab907c344815afe007b61a0abb80c2cc' },
+    },
+    otherwise: 'WolvenKit has command-line builds for Windows and Linux (x64) only.',
+    program: 'WolvenKit.CLI',
+    folder: true,
+    dotnet: {
+      'win32-x64': { file: 'dotnet-runtime-10.0.15-win-x64.zip', url: 'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-win-x64.zip', sha256: 'c9f219ad2ec570478f4b1950ae56f88a48e76cabba75e7f54764a1d8a9009e87' },
+      'linux-x64': { file: 'dotnet-runtime-10.0.15-linux-x64.tar.gz', url: 'https://builds.dotnet.microsoft.com/dotnet/Runtime/10.0.15/dotnet-runtime-10.0.15-linux-x64.tar.gz', sha256: '6fd6f9029008e0985271f3bd285de9efe249e38438cd2ea431e3f8a5b2420815' },
+    },
+    note: 'Also downloads Microsoft’s .NET 10 runtime (about 30 MB), which WolvenKit runs on, into its own folder. WolvenKit isn’t signed, so Windows 11’s Smart App Control may refuse to run it.',
+  },
 }
 
 const exe = (id: StudioToolId): string => { const name = DEV_TOOLS[id].program ?? id; return process.platform === 'win32' ? `${name}.exe` : name }
@@ -114,6 +135,10 @@ export function devToolPath(id: StudioToolId): string | undefined {
 }
 
 const tempOf = (id: StudioToolId): string => join(toolDir(id), 'tmp')
+const dotnetOf = (id: StudioToolId): string => join(toolDir(id), 'dotnet')
+function dotnetReady(id: StudioToolId): boolean {
+  return !DEV_TOOLS[id].dotnet?.[platformKey()] || existsSync(join(dotnetOf(id), process.platform === 'win32' ? 'dotnet.exe' : 'dotnet'))
+}
 function supportReady(id: StudioToolId): boolean {
   return (DEV_TOOLS[id].support?.[platformKey()] ?? []).every((f) => existsSync(join(tempOf(id), f.name)))
 }
@@ -131,7 +156,7 @@ export function devTools(): StudioToolStatus[] {
     const t = DEV_TOOLS[id]
     const path = devToolPath(id)
     // A tool with support files counts as installed only when Himo set it up (they live beside it).
-    const ready = !!path && (!t.support || (path.startsWith(join(paths.data, 'tools')) && supportReady(id)))
+    const ready = !!path && (!t.support || (path.startsWith(join(paths.data, 'tools')) && supportReady(id))) && dotnetReady(id)
     return { id, name: t.name, what: t.what, site: t.site, installed: ready, own: !!path && path.startsWith(join(paths.data, 'tools')), canInstall: !!t.releases[platformKey()], otherwise: t.otherwise, note: t.note }
   })
 }
@@ -172,6 +197,19 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
         renameSync(program, join(dir, exe(id)))
       }
       if (process.platform !== 'win32') chmodSync(join(dir, exe(id)), 0o755)
+      // The .NET runtime it runs on, Microsoft's build, in its folder.
+      const runtime = t.dotnet?.[platformKey()]
+      if (runtime) {
+        const got = join(tmp, runtime.file)
+        await download(runtime.url, got, runtime.sha256, '.NET runtime')
+        let files = await extract(got, join(tmp, 'dotnet-x'))
+        let root = join(tmp, 'dotnet-x')
+        const tarball = files.find((f) => f.endsWith('.tar'))
+        if (tarball) { root = join(tmp, 'dotnet-y'); files = await extract(join(tmp, 'dotnet-x', tarball), root) }
+        if (!files.some((f) => /^dotnet(\.exe)?$/.test(f))) throw new Error('The .NET runtime download had no dotnet in it.')
+        renameSync(root, dotnetOf(id))
+        if (process.platform !== 'win32') chmodSync(join(dotnetOf(id), 'dotnet'), 0o755)
+      }
       // Its libraries, checked like the tool, in its own temp folder.
       const support = t.support?.[platformKey()] ?? []
       if (support.length) mkdirSync(tempOf(id), { recursive: true })
@@ -205,9 +243,11 @@ export async function runDevTool(id: StudioToolId, args: string[], cwd: string, 
 /** Like runDevTool, with what it printed and what it complained about kept apart (whole). */
 export function runDevToolOutput(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<{ stdout: string; stderr: string }> {
   const program = devToolPath(id)
-  if (!program || (DEV_TOOLS[id].support && !supportReady(id))) return Promise.reject(new MissingTool(id))
+  if (!program || (DEV_TOOLS[id].support && !supportReady(id)) || !dotnetReady(id)) return Promise.reject(new MissingTool(id))
   // A tool with support files gets its own temp folder: they're there, and nothing else can put a library there for it to load.
-  const env = DEV_TOOLS[id].support ? { ...process.env, TMP: tempOf(id), TEMP: tempOf(id), TMPDIR: tempOf(id) } : process.env
+  let env: NodeJS.ProcessEnv = DEV_TOOLS[id].support ? { ...process.env, TMP: tempOf(id), TEMP: tempOf(id), TMPDIR: tempOf(id) } : process.env
+  // On its own .NET runtime, never one found elsewhere on the computer.
+  if (DEV_TOOLS[id].dotnet?.[platformKey()]) env = { ...env, DOTNET_ROOT: dotnetOf(id), DOTNET_ROOT_X64: dotnetOf(id), DOTNET_MULTILEVEL_LOOKUP: '0', DOTNET_CLI_TELEMETRY_OPTOUT: '1', DOTNET_NOLOGO: '1' }
   // Run from an empty folder of Himo's, never the mod's: Windows looks for a program's libraries
   // in its current folder too, and a mod could bring one. Every path given to a tool is absolute.
   void cwd

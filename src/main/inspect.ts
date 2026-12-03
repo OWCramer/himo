@@ -13,6 +13,7 @@ import { paths, settings } from './store'
 import { inside } from './studio/studio'
 import { readRpa, readRpaFile } from './rpa'
 import { isUnityBundle, listUnity, previewUnity } from './unity'
+import { cyberpunkRoot, isRedArchive, listRed, previewRed } from './redengine'
 import { unrealProject } from './mods/layout'
 
 /**
@@ -50,8 +51,9 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
     try { return { entries: readRpa(file).map((e) => e.path) } } catch (e) { return { entries: [], error: (e as Error).message } }
   }
   if (isUnityBundle(file)) return listUnity(file, exportsDir())
+  if (isRedArchive(file)) return listRed(file)
   const utoc = /\.utoc$/i.test(file)
-  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa and Unity bundle files list their contents.')
+  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .archive and Unity bundle files list their contents.')
   try {
     // retoc lists chunks (container, id, type), with each one's file path only when asked.
     const out = await runDevTool(utoc ? 'retoc' : 'repak', utoc ? ['list', '--path', file] : ['list', file], dirname(file), 2 * 60_000)
@@ -108,6 +110,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
   if (isUnityBundle(file)) return previewUnity(file, asset, exportsDir())
+  if (isRedArchive(file)) return previewRed(file, asset, cyberpunkRoot(localGame(gameId).installPath), exportsDir())
   if (!/\.pak$/i.test(file)) throw new Error('Only .pak files.')
   if (!/^[^\0\r\n]{1,400}$/.test(asset) || asset.includes('..')) throw new Error('That isn’t an asset in the pak.')
   const opts = settings().inspect?.[gameId] ?? {}

@@ -15,7 +15,7 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   sound: <Music className="size-3.5" />, blueprint: <Puzzle className="size-3.5" />, data: <Table className="size-3.5" />, other: <Shapes className="size-3.5" />,
 }
 
-const isArchive = (path: string): boolean => /\.(pak|utoc|rpa)$/i.test(path)
+const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|archive)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset; unity?: boolean }
@@ -209,15 +209,17 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   // A Ren'Py archive's files are plain files: shown as they are, at once.
   const rpa = /\.rpa$/i.test(archive)
   // A Unity bundle's assets come out as they are (its models with their textures on).
-  const viewable = rpa || (unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
-  const unreal = !rpa && !unity
+  // Cyberpunk's .archive: its meshes and textures (WolvenKit).
+  const red = /\.archive$/i.test(archive)
+  const viewable = rpa || (red ? /\.(mesh|xbm)$/i.test(asset.path) : unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
+  const unreal = !rpa && !unity && !red
   const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture' || (unity && asset.kind === 'sound'))
   // IoStore mods (.utoc) are read along with the game's own files; a .pak mod's mesh can be too,
   // for the game's textures it uses.
   const ioStore = /\.utoc$/i.test(archive)
   const [withGame, setWithGame] = useState(false)
   const preview = useQuery({
-    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, options.aes, withGame, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : 'cue4parse'))?.installed],
+    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, options.aes, withGame, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : red ? 'wolvenkit' : 'cue4parse'))?.installed],
     queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path, withGame || ioStore),
     enabled: viewable && asked,
     staleTime: Infinity,
@@ -231,8 +233,8 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
       <div className="flex items-center gap-2 text-sm font-medium"><span className="text-accent">{KIND_ICONS[asset.kind]}</span><span className="truncate">{asset.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span></div>
       {viewable && (
         !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
-          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />{withGame || ioStore ? 'Reading it along with the game’s files (this takes a while)…' : `Reading it out of the ${rpa ? 'archive' : unity ? 'bundle' : 'pak'}…`}</div>
-          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a {unity ? 'Unity bundle' : '.pak'}, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
+          : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />{withGame || ioStore ? 'Reading it along with the game’s files (this takes a while)…' : red ? 'Reading it out of the archive (with the game’s own textures, which takes a moment)…' : `Reading it out of the ${rpa ? 'archive' : unity ? 'bundle' : 'pak'}…`}</div>
+          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a {unity ? 'Unity bundle' : red ? 'Cyberpunk .archive' : '.pak'}, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
           : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
           : preview.data?.error ? (
             <>
@@ -257,6 +259,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
       )}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
         {unity && <><dt className="text-faint">Type</dt><dd>{asset.path.split('/')[0]}</dd></>}
+        {red && /^\d+$/.test(asset.path) && <><dt className="text-faint">Name</dt><dd className="text-muted">Not known: the archive keeps only a number for it (a file new in this mod, most likely).</dd></>}
         {unreal && <><dt className="text-faint">Probably</dt><dd>{asset.kind === 'other' ? 'an Unreal asset' : `a ${one}`} <span className="text-faint">(from its name and folder)</span></dd></>}
         <dt className="text-faint">In</dt><dd className="font-mono break-all">{archive}</dd>
         <dt className="text-faint">Path</dt><dd className="font-mono break-all">{asset.path}</dd>

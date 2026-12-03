@@ -127,3 +127,11 @@ describe('Unreal version from a game executable', () => {
     expect(engineIn(join(dir, 'd.exe'))).toBeNull()
   })
 })
+
+describe('Cyberpunk .archive listings', () => {
+  it('takes WolvenKit’s paths and unnamed hashes, not its log lines', async () => {
+    const { redEntries } = await import('../src/main/redengine')
+    const out = '[12:00:01 INF] Loading hashes...\nbase\\characters\\garment\\player_equipment\\torso\\t1_001_shirt.mesh\nbase\\characters\\garment\\textures\\shirt_d01.xbm\n1234567890123456789\n\nFinished in 0.4s\n'
+    expect(redEntries(out)).toEqual(['base/characters/garment/player_equipment/torso/t1_001_shirt.mesh', 'base/characters/garment/textures/shirt_d01.xbm', '1234567890123456789'])
+  })
+})
