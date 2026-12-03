@@ -12,7 +12,7 @@ import { API_METHODS, SOURCE_NAMES, type HimoApi, type HimoEvents } from '@share
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
-import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, jobs, mappingsDump, onJobs, retryMappingsDump, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
+import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, enableMappingsDump, jobs, mappingsDump, onJobs, retryMappingsDump, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
 import { checkUpdates } from './modUpdates'
 import { loaderNamed, loaderRequirement, withStatus } from './loaders'
 import { resolveModLink } from './links'
@@ -592,6 +592,7 @@ const api: HimoApi = {
   },
   foundMappings: async (gameId) => gameMappings(gameId) ?? null,
   mappingsDump: (gameId) => mappingsDump(gameId),
+  enableMappingsDump: (gameId) => enableMappingsDump(gameId),
   retryMappingsDump: async (gameId) => retryMappingsDump(gameId),
   pickMappings: async () => {
     const r = await dialog.showOpenDialog(window!, { title: 'Pick the game’s mappings file', properties: ['openFile'], filters: [{ name: 'Mappings', extensions: ['usmap'] }] })

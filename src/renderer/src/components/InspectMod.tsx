@@ -295,6 +295,11 @@ function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: st
     const now = await himo.foundMappings(gameId)
     if (now) { toast('success', `Found ${now.split(/[\\/]/).pop()}.`); onRetry() } else toast('error', 'No mappings file in the game’s folder yet.')
   }
+  async function enable() {
+    setBusy(true)
+    try { await himo.enableMappingsDump(gameId); await client.invalidateQueries({ queryKey: ['mappings-dump', gameId] }); toast('success', 'Added. Start the game once and wait at its menu.') }
+    catch (e) { toast('error', errorText(e)) } finally { setBusy(false) }
+  }
   async function retry() {
     try { await himo.retryMappingsDump(gameId); await client.invalidateQueries({ queryKey: ['mappings-dump', gameId] }) } catch (e) { toast('error', errorText(e)) }
   }
@@ -319,7 +324,13 @@ function MappingsHelp({ gameId, chosen, onRetry }: { gameId: string; chosen?: st
       <p className="mb-2 text-muted">Many Unreal 5 games can’t be read without one: it describes the game’s own code, so it’s made from the game while it runs.</p>
       <ol className="mb-3 list-decimal space-y-1 pl-4 text-muted">
         {!ue4ss && <li>Install UE4SS, the Unreal mod loader many mods need anyway. {!himoUe4ss && <Button size="sm" className="ml-1" busy={busy} onClick={() => void install()}>Install UE4SS</Button>}</li>}
-        <li>Start {d.game.name} and wait at its menu for about 20 seconds{himoUe4ss ? '' : ' (or press Ctrl+Numpad 6)'}. {d.game.launch && <Button size="sm" className="ml-1" icon={<Play className="size-3.5" />} onClick={() => void himo.openUrl(d.game.launch!)}>Play</Button>}</li>
+        {himoUe4ss && dump.data === 'off' && (
+          <li>
+            Let Himo add a small UE4SS script that makes the file by itself, once, about 15 seconds after the game starts (UE4SS’s key for it, Ctrl+Numpad 6, isn’t on every keyboard). It only asks UE4SS for the file; delete it from the UE4SS mod to take it away.
+            <Button size="sm" className="ml-1" busy={busy} onClick={() => void enable()}>Make It Automatically</Button>
+          </li>
+        )}
+        <li>Start {d.game.name} and wait at its menu for about 20 seconds{dump.data === 'waiting' ? '' : ' (or press Ctrl+Numpad 6 there)'}. {d.game.launch && <Button size="sm" className="ml-1" icon={<Play className="size-3.5" />} onClick={() => void himo.openUrl(d.game.launch!)}>Play</Button>}</li>
         <li>Close it and check here. <Button size="sm" className="ml-1" onClick={() => void check()}>Check Again</Button></li>
       </ol>
       <p className="text-faint">Or choose a .usmap someone shared for this game under Options below.</p>

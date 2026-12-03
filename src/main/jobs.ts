@@ -291,7 +291,6 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
       }
       const existing = folderOf(gameId).load().mods.find((m) => m.loader === loader)
       await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined, undefined, loader)
-      if (loader === 'ue4ss') await addMappingsScript(gameId)
       finish(r, { status: 'done' })
       return true
     } catch (e) {
@@ -311,12 +310,17 @@ export function trackedLoader(gameId: string, loader: Loader): { id: string; don
  *  so the script tries once: it leaves tried.txt beside itself first, and does nothing while
  *  that's there. Himo shows what happened and can clear it to try again.
  *
- *  Written into a Lua file: escapes meant for Lua are doubled here (\\n), or the file would get
- *  a real line break inside a Lua string. Kept in the UE4SS mod Himo installed, so it goes with it. */
+ *  Only added when the user asks for it (Look inside's "Make It Automatically"), and never put
+ *  back once they delete it. The marker sits beside the script, found from where UE4SS loaded it.
+ *
+ *  Written into a Lua file: escapes meant for Lua are doubled here (\\n, \\\\), or the file would
+ *  get a real line break inside a Lua string. Kept in the UE4SS mod Himo installed, so it goes with it. */
 export const MAPPINGS_SCRIPT = `-- Himo: writes this game's mappings file (.usmap) once, so Himo can show its mods' meshes and
 -- textures. Tries once: delete tried.txt in this folder to try again, or the whole folder
 -- to stop it.
-local marker = "ue4ss/Mods/HimoMappings/tried.txt"
+local source = (debug and debug.getinfo and debug.getinfo(1, "S").source) or ""
+local here = source:match("^@(.*)[\\\\/][Ss]cripts[\\\\/]main%.lua$") or "ue4ss/Mods/HimoMappings"
+local marker = here .. "/tried.txt"
 local function exists(path)
   local f = io.open(path, "rb")
   if f then f:close() return true end
@@ -354,19 +358,30 @@ async function addMappingsScript(gameId: string): Promise<void> {
 }
 
 /**
- * How Himo's mappings script is doing in this game: 'none' (Himo's UE4SS isn't installed),
- * 'waiting' (it will try next time the game runs) or 'tried' (it tried; with no .usmap to show for
- * it, UE4SS's dumper most likely crashed the game). An older, broken copy of the script is
- * replaced on the way.
+ * How Himo's mappings script is doing in this game: 'none' (Himo's UE4SS isn't installed), 'off'
+ * (the script isn't there: never asked for, or deleted), 'waiting' (it will try next time the game
+ * runs) or 'tried' (it tried; with no .usmap to show for it, UE4SS's dumper most likely crashed the
+ * game). An older copy of the script is brought up to date; a deleted one stays deleted.
  */
-export async function mappingsDump(gameId: string): Promise<'none' | 'waiting' | 'tried'> {
+export async function mappingsDump(gameId: string): Promise<'none' | 'off' | 'waiting' | 'tried'> {
   const at = mappingsPaths(gameId)
   if (!at || !at.mod.enabled) return 'none'
   const main = join(at.script, 'Scripts', 'main.lua')
-  let current = ''
-  try { current = readFileSync(main, 'utf8') } catch { /* not there */ }
-  if (current !== MAPPINGS_SCRIPT) await addMappingsScript(gameId)
+  if (!existsSync(main)) return 'off'
+  if (readFileSync(main, 'utf8') !== MAPPINGS_SCRIPT) await addMappingsScript(gameId)
   return existsSync(at.marker) ? 'tried' : 'waiting'
+}
+
+/** The user asked Himo to make the mappings file: the script goes into its UE4SS. */
+export async function enableMappingsDump(gameId: string): Promise<void> {
+  if (!mappingsPaths(gameId)) throw new Error('Install UE4SS from Himo first.')
+  await addMappingsScript(gameId)
+}
+
+/** What the script leaves in the game (its marker), taken away with UE4SS. */
+export function clearMappingsMarker(gameId: string): void {
+  const at = mappingsPaths(gameId)
+  if (at) rmSync(at.marker, { force: true })
 }
 
 /** Lets the script try again the next time the game runs. */

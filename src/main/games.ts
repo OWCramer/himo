@@ -5,7 +5,7 @@
 import type { Game, GameDetail, GameLinks, InstalledMod, ModFolder, Requirement, VariantGroup } from '@shared/types'
 import { known } from './catalog'
 import { customArtPath } from './art'
-import { engineOf, unmetRequirements } from './loaders'
+import { engineOf, ue4ssFolder, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { deploy, deployState, purge } from './mods/deploy'
 import { GameFolder, newKey, type GameState } from './mods/staging'
@@ -240,11 +240,18 @@ export function reorder(id: string, keys: string[]): Promise<GameDetail> {
 export function uninstall(id: string, key: string): Promise<GameDetail> {
   return serial(id, () => {
     const folder = folderOf(id)
-    let state = purge(folder, folder.load())
+    const before = folder.load()
+    // Put back into the game only what was there before (or with auto-deploy on): removing one
+    // mod mustn't deploy the rest when the user hadn't.
+    const redeploy = !!before.deployment || settings().autoDeploy
+    let state = purge(folder, before)
     state = { ...state, mods: state.mods.filter((m) => m.key !== key) }
     folder.save(state)
+    // UE4SS goes with what Himo's mappings script left beside it.
+    const ue4ss = before.mods.find((m) => m.key === key)?.loader === 'ue4ss' ? ue4ssFolder(localGame(id).installPath) : null
+    if (ue4ss) rmSync(join(folder.install, ...ue4ss.split('/'), 'ue4ss', 'Mods', 'HimoMappings'), { recursive: true, force: true })
     folder.removeMod(key)
-    if (state.mods.some((m) => m.enabled)) state = deploy(folder, state)
+    if (redeploy && state.mods.some((m) => m.enabled)) state = deploy(folder, state)
     notify('game-changed', id)
     return detail(id)
   })
