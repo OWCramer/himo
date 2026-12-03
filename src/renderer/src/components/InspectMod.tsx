@@ -15,10 +15,13 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   sound: <Music className="size-3.5" />, blueprint: <Puzzle className="size-3.5" />, data: <Table className="size-3.5" />, other: <Shapes className="size-3.5" />,
 }
 
-const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|archive)$/i.test(path)
+const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|archive|ba2|bsa)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset; unity?: boolean }
+
+/** A loose file picked: a Bethesda mesh (.nif) is read like an archive's, everything else shown as it is. */
+const pickOf = (path: string): Pick => (/\.nif$/i.test(path) ? { type: 'asset', archive: path, asset: { path, kind: 'mesh', parts: [path] } } : { type: 'file', path })
 
 /**
  * Inspect: what's in an installed mod, without changing it. Its files, with a viewer for
@@ -77,10 +80,10 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
                     {archives.length > 0 && <div className="mt-3 mb-1 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Other files</div>}
                     {loose.slice(0, 1000).map((f) => {
                       const kind = previewKind(f.path)
-                      const on = first?.type === 'file' && first.path === f.path
+                      const on = (first?.type === 'file' && first.path === f.path) || (first?.type === 'asset' && first.archive === f.path)
                       return (
-                        <div key={f.path} onClick={() => setPick({ type: 'file', path: f.path })} className={cx('group/row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
-                          <button onClick={(e) => { e.stopPropagation(); setPick({ type: 'file', path: f.path }) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
+                        <div key={f.path} onClick={() => setPick(pickOf(f.path))} className={cx('group/row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
+                          <button onClick={(e) => { e.stopPropagation(); setPick(pickOf(f.path)) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
                             {kind === 'image' || kind === 'texture' ? <Image className="size-3.5 shrink-0 text-accent" /> : kind === 'model' ? <Box className="size-3.5 shrink-0 text-accent" /> : kind === 'audio' ? <Music className="size-3.5 shrink-0 text-accent" /> : <FileText className="size-3.5 shrink-0 text-faint" />}
                             <span className={cx('min-w-0 flex-1 truncate font-mono', off.has(f.path) && 'line-through')}>{f.path}</span>
                             {off.has(f.path) && <span className="shrink-0 text-[10px] font-medium text-faint uppercase">off</span>}
@@ -211,8 +214,10 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   // A Unity bundle's assets come out as they are (its models with their textures on).
   // Cyberpunk's .archive: its meshes and textures (WolvenKit).
   const red = /\.archive$/i.test(archive)
-  const viewable = rpa || (red ? /\.(mesh|xbm)$/i.test(asset.path) : unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
-  const unreal = !rpa && !unity && !red
+  // Bethesda's (.ba2, .bsa, or a loose .nif): meshes and textures, read by Himo itself.
+  const beth = /\.(ba2|bsa|nif)$/i.test(archive)
+  const viewable = rpa || (beth ? /\.(nif|dds)$/i.test(asset.path) : red ? /\.(mesh|xbm)$/i.test(asset.path) : unity ? !/\.(mat|anim|shader)$/i.test(asset.path) : /\.uasset$/i.test(asset.path) && (asset.kind === 'mesh' || asset.kind === 'texture' || asset.kind === 'other'))
+  const unreal = !rpa && !unity && !red && !beth
   const [asked, setAsked] = useState(rpa || asset.kind === 'mesh' || asset.kind === 'texture' || (unity && asset.kind === 'sound'))
   // IoStore mods (.utoc) are read along with the game's own files; a .pak mod's mesh can be too,
   // for the game's textures it uses.

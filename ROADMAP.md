@@ -5,7 +5,7 @@
 **Shipped:** an *AI Studio* page: pick a game, start from a copy of a mod or a new one, and describe the change. It runs the user's own `claude` or `codex` in the mod's folder. `@` points the agent at other installed mods (read through Himo's MCP server, which only reads). Claude Code's requests to change files come to the chat as Allow/Don't Allow. Each change is snapshotted, with a diff and Undo, and *Try in Game* deploys it. The agent can search Nexus, GameBanana and Thunderstore, and suggest mods (requirements or helpers) that the user installs from a card in the chat. It can show pictures, textures (DDS incl. BC7, TGA), 3D models and sounds, which have viewers in the chat and in the Files panel, with before and after. For Unreal games it uses repak and retoc (installed on a click from their pinned releases) to unpack and repack .pak and .utoc files in a work folder. Export saves the mod as a zip.
 
 Next:
-- **More format tools** on the same install-on-a-click footing: `texconv` (DDS) and ImageMagick for textures, and Spriggit or xEdit scripts for Bethesda plugins. (Done: CUE4Parse for Unreal meshes and textures, AssetStudioModCLI for Unity asset bundles on Windows, WolvenKit for Cyberpunk 2077's .archive files, and Himo's own .rpa reader for Ren'Py.)
+- **More format tools** on the same install-on-a-click footing: `texconv` (DDS) and ImageMagick for textures, and Spriggit or xEdit scripts for Bethesda plugins. (Done: CUE4Parse for Unreal meshes and textures, AssetStudioModCLI for Unity asset bundles on Windows, WolvenKit for Cyberpunk 2077's .archive files, and Himo's own readers for Ren'Py's .rpa, Bethesda's .ba2 and .bsa, and Fallout 4 and Skyrim SE .nif meshes.)
 - **Mashups:** start from two mods at once; the agent resolves where they overlap.
 - **Sharing:** with the export, a readme listing the changes and crediting the original authors. Uploading stays with the user, following each site's rules on derivatives.
 - **Pictures in the chat:** drop a screenshot or reference image into a message.
@@ -29,7 +29,8 @@ Next:
 
 ## Next
 
-- **Bethesda load order:** manage `plugins.txt` and `loadorder.txt`, sort with LOOT’s masterlist, and show missing masters.
+- **Bethesda load order, further:** sorting with LOOT’s masterlist (Himo sorts masters first and each plugin after what it needs), `loadorder.txt` and file times for the older games' order, and Morrowind. (Done: plugins.txt, missing masters, the loose-files .ini lines, script extender detection.)
+- **Bethesda meshes, further:** older games' `NiTriShape` meshes (Oblivion, Fallout 3/New Vegas, Skyrim LE), Starfield's external `.mesh` files, and normal maps.
 - **Sharing profiles:** a link to a profile that someone else can open to install the same mods (a small public read through the account backend).
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.

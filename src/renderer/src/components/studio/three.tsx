@@ -102,7 +102,23 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     // The game's pictures on the materials (glTF's way up: not flipped).
     const loader = new THREE.TextureLoader(manager)
     const byName = new Map(Object.entries(textures ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
+    // Which materials wear a picture still loading (a DDS swaps in when it's decoded).
+    const usedBy = new Map<THREE.Texture, THREE.MeshStandardMaterial[]>()
     const picture = (src: string, color: boolean): THREE.Texture => {
+      // A DDS (a Bethesda mesh's): decoded here, compressed as it is for the GPU.
+      if (/\.dds$/i.test(src)) {
+        const t = new THREE.CompressedTexture([], 1, 1)
+        void fetch(src).then((r) => r.arrayBuffer()).then((buf) => {
+          const d = parseDds(buf)
+          const next = d.block ? new THREE.CompressedTexture([{ data: d.data, width: d.width, height: d.height }], d.width, d.height, d.format as THREE.CompressedPixelFormat) : new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat)
+          next.wrapS = next.wrapT = THREE.RepeatWrapping
+          next.flipY = false
+          if (color) next.colorSpace = THREE.SRGBColorSpace
+          next.needsUpdate = true
+          for (const m of usedBy.get(t) ?? []) { if (m.map === t) m.map = next; if (m.normalMap === t) m.normalMap = next; m.needsUpdate = true }
+        }).catch(() => {})
+        return t
+      }
       const t = loader.load(src)
       t.flipY = false
       t.wrapS = t.wrapT = THREE.RepeatWrapping
@@ -113,8 +129,8 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     const dress = (m: THREE.MeshStandardMaterial): void => {
       const tex = byName.get(m.name.toLowerCase()) ?? byName.get('*')
       if (!tex) { unplaced.push(m); return }
-      if (tex.color) { m.map = picture(tex.color, true); m.color.set(0xffffff) }
-      if (tex.normal) m.normalMap = picture(tex.normal, false)
+      if (tex.color) { m.map = picture(tex.color, true); m.color.set(0xffffff); usedBy.set(m.map, [...(usedBy.get(m.map) ?? []), m]) }
+      if (tex.normal && !/\.dds$/i.test(tex.normal)) m.normalMap = picture(tex.normal, false)
       m.needsUpdate = true
     }
 
