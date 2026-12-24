@@ -730,7 +730,10 @@ for (const method of API_METHODS) {
 void app.whenReady().then(async () => {
   // A second Himo only hands over its link (above); it starts nothing of its own.
   if (!primary) return
-  useCipher({
+  // The smoke test on a Mac stays out of the Keychain: macOS asks before a second build of Himo may
+  // use the first one's key, and nobody is there to answer. Its keys are made up, in its own folder.
+  if (process.platform === 'darwin' && devEnv('HIMO_DATA') && devEnv('HIMO_SCREENSHOTS')) useCipher({ available: () => true, encrypt: (text) => Buffer.from(text).toString('base64'), decrypt: (data) => Buffer.from(data, 'base64').toString() })
+  else useCipher({
     available: keyringAvailable,
     encrypt: (text) => safeStorage.encryptString(text).toString('base64'),
     decrypt: (data) => safeStorage.decryptString(Buffer.from(data, 'base64')),
