@@ -47,6 +47,13 @@ function isDir(path: string): boolean {
 const PAK = /\.(pak|utoc|ucas|sig)$/i
 const DOCS = /\.(txt|md|pdf|png|jpe?g|webp|url|html?)$/i
 
+/** A .pak mod's readme and pictures, which only say something to people: Unreal reads nothing but paks there.
+ *  None when the mod has anything else (it might read a .txt itself). */
+export function pakDocs(files: string[]): string[] {
+  if (!files.length || !files.every((f) => /(^|\/)content\/paks\//i.test(f) && (PAK.test(f) || DOCS.test(f))) || !files.some((f) => PAK.test(f))) return []
+  return files.filter((f) => DOCS.test(f))
+}
+
 /** An Unreal Engine game's project folder: the one with Content/Paks (not Engine/). */
 export function unrealProject(install: string): string | undefined {
   return children(install).find((n) => n.toLowerCase() !== 'engine' && isDir(join(install, n, 'Content', 'Paks')))

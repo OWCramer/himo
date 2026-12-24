@@ -15,15 +15,19 @@ Then ask it something like “find an ultrawide fix for FF7 Remake and install i
 | Tool | |
 |---|---|
 | `list_games` | The games on this computer, and which mod sites each is on |
-| `list_installed_mods` | A game's mods: on or off, updates, what they're missing |
-| `search_mods` | Searches Nexus Mods, GameBanana, Thunderstore and Shiori |
-| `get_mod` | A mod's page: description, files, requirements |
-| `install_mod` | Installs a mod and the requirements that are missing |
+| `list_installed_mods` | A game's mods: which file of each page, on or off, updates, what they're missing, clashes |
+| `search_mods` | Searches Nexus Mods, GameBanana, Thunderstore and Shiori. On Nexus also by category, and what's trending |
+| `get_mod` | A mod's page: description, files (which are installed, and what installing one would replace), changes, requirements |
+| `install_mod` | Installs a mod, or several files of one, and the requirements that are missing |
 | `install_from_link` | Installs from a download outside the mod sites (GitHub, Google Drive, a file's link) |
 | `set_mod_enabled` | Turns a mod on or off |
 | `update_mods` | Updates a game's mods |
+| `choose_version` | For a mod that comes in versions to pick from (colours, sizes): which one is in the game |
+| `list_mod_files` | The files each mod puts in the game, and where two mods clash |
 | `remove_mod` | Uninstalls a mod |
-| `request_status` | How an install, update or removal is going |
+| `request_status` | How installs, updates and removals are going, with progress and speed; it can wait for them to finish |
+
+A mod page often has several files. Each one installed is a mod of its own, with its own key, so it can be turned off, updated and removed by itself. Installing a file only replaces another when it's a newer version of it, or when the agent names the one to `replace`, and the answer says what was replaced.
 
 Patches with their own installer have to be installed by you, in Himo.
 

@@ -3,18 +3,21 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { InstalledMod, ModUpdate } from '@shared/types'
-import { folderOf, games, toGame } from './games'
+import { folderOf, games, nameMods, toGame } from './games'
+import { othersOf } from './mods/same'
+import { newestOf, type PageFile } from './sources/files'
+import { gbFile } from './sources/gamebanana'
 import { getJson } from './sources/http'
-import { nexusModVersions } from './sources/nexus'
+import { nexusPages } from './sources/nexus'
 import { shioriFileId } from './sources/shiori'
-import { partKey } from './sources/types'
 import { sourceOn } from './store'
 
 /**
  * Newer versions of installed mods. Nexus and GameBanana answer for many mods in one request;
  * Thunderstore and GitHub one at a time. A mod counts as updated when:
- *   Nexus          the mod's version is newer than the installed file's
- *   GameBanana     its newest file isn't the installed one
+ *   Nexus          the author uploaded a newer version of the installed file (another file on the
+ *                  same page isn't one, nor is a new version number for the page as a whole)
+ *   GameBanana     the same: a newer upload of the installed file
  *   Thunderstore   its latest version isn't the installed one
  *   Shiori         the patch's files changed
  *   GitHub link    the latest release is newer than the installed one
@@ -68,39 +71,53 @@ export async function checkUpdates(gameIds?: string[]): Promise<number> {
 type Target = { gid: string; mods: InstalledMod[] }
 type Mark = (gid: string, m: InstalledMod, update: ModUpdate) => void
 
+/** Marks each file of the pages that has a newer version, and keeps the names the site has for them. */
+function check(targets: Array<{ gid: string; m: InstalledMod }>, pageOf: (gid: string, m: InstalledMod) => { name?: string; files: Array<PageFile & { version?: string }> } | undefined, mark: Mark): void {
+  const names = new Map<string, Map<string, { modName?: string; fileName?: string }>>()
+  for (const { gid, m } of targets) {
+    const page = pageOf(gid, m)
+    if (!page) continue
+    const fileName = page.files.find((f) => f.id === m.fileId)?.name
+    if ((page.name && !m.modName) || (fileName && !m.fileName)) names.set(gid, (names.get(gid) ?? new Map()).set(m.key, { modName: page.name, fileName }))
+    // The newest of the file the user has, never another file of the same mod.
+    const newest = newestOf(page.files, { ...m, from: m.fileId, others: othersOf(targets.filter((t) => t.gid === gid).map((t) => t.m), m) })
+    if (newest && newest.id !== m.fileId) mark(gid, m, { version: newest.version || undefined, fileId: newest.id })
+  }
+  for (const [gid, of] of names) void nameMods(gid, of).catch(() => {})
+}
+
 async function nexusPass(targets: Target[], mark: Mark): Promise<void> {
-  const wanted = targets.flatMap(({ gid, mods }) => {
+  for (const { gid, mods } of targets) {
     const domain = toGame(gid).links.nexus
-    return domain ? mods.filter((m) => m.source === 'nexus' && m.version).map((m) => ({ gid, m, domain })) : []
-  })
-  for (let i = 0; i < wanted.length; i += 50) {
-    const chunk = wanted.slice(i, i + 50)
-    const versions = await nexusModVersions(chunk.map((w) => ({ domain: w.domain, modId: w.m.sourceId }))).catch(() => new Map<string, string>())
-    for (const w of chunk) {
-      const latest = versions.get(`${w.domain}:${w.m.sourceId}`)
-      if (latest && isNewer(latest, w.m.version)) mark(w.gid, w.m, { version: latest })
+    const mine = mods.filter((m) => m.source === 'nexus' && m.fileId)
+    const ids = [...new Set(mine.map((m) => m.sourceId))]
+    if (!domain) continue
+    for (let i = 0; i < ids.length; i += 15) {
+      const chunk = ids.slice(i, i + 15)
+      // One Nexus can't answer for mustn't hide the rest: then each is asked about by itself.
+      const pages = await nexusPages(domain, chunk).catch(async () => {
+        const each = new Map<string, Page>()
+        for (const id of chunk) for (const [k, v] of await nexusPages(domain, [id]).catch(() => new Map<string, Page>())) each.set(k, v)
+        return each
+      })
+      check(mine.filter((m) => chunk.includes(m.sourceId)).map((m) => ({ gid, m })), (_g, m) => { const p = pages.get(m.sourceId); return p?.files.length ? p : undefined }, mark)
     }
   }
 }
+type Page = { name?: string; files: Array<PageFile & { version?: string }> }
 
-interface GbMulti { _idRow: number; _sVersion?: string; _aFiles?: Array<{ _idRow: number; _sFile?: string; _tsDateAdded?: number }> }
+interface GbMulti { _idRow: number; _sName?: string; _sVersion?: string; _aFiles?: Array<{ _idRow: number; _sFile?: string; _tsDateAdded?: number }> }
 
 async function gamebananaPass(targets: Target[], mark: Mark): Promise<void> {
   const wanted = targets.flatMap(({ gid, mods }) => mods.filter((m) => m.source === 'gamebanana' && m.fileId).map((m) => ({ gid, m })))
   for (let i = 0; i < wanted.length; i += 50) {
     const chunk = wanted.slice(i, i + 50)
     const ids = [...new Set(chunk.map((w) => w.m.sourceId))].join(',')
-    const rows = await getJson<GbMulti[]>(`https://gamebanana.com/apiv11/Mod/Multi?_csvRowIds=${ids}&_csvProperties=_idRow,_sVersion,_aFiles`).catch(() => [])
-    for (const w of chunk) {
-      const row = rows.find((r) => String(r._idRow) === w.m.sourceId)
-      // The newest copy of the file the user has, not a newer file beside it.
-      const all = row?._aFiles ?? []
-      const own = all.find((f) => String(f._idRow) === w.m.fileId)?._sFile
-      const key = w.m.part ?? w.m.file ?? (own && partKey(own))
-      const files = key ? all.filter((f) => partKey(f._sFile ?? '') === key) : all.slice(0, 1)
-      const newest = [...files].sort((a, b) => (b._tsDateAdded ?? 0) - (a._tsDateAdded ?? 0))[0]
-      if (newest && String(newest._idRow) !== w.m.fileId) mark(w.gid, w.m, { version: row?._sVersion || undefined })
-    }
+    const rows = await getJson<GbMulti[]>(`https://gamebanana.com/apiv11/Mod/Multi?_csvRowIds=${ids}&_csvProperties=_idRow,_sName,_sVersion,_aFiles`).catch(() => [])
+    check(chunk, (_g, m) => {
+      const row = rows.find((r) => String(r._idRow) === m.sourceId)
+      return row?._aFiles?.length ? { name: row._sName, files: row._aFiles.map((f) => ({ ...gbFile(f), version: row._sVersion })) } : undefined
+    }, mark)
   }
 }
 

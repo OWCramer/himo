@@ -99,6 +99,10 @@ export interface ModFile {
   category?: string
   description?: string
   uploaded?: string
+  /** Ids of the files this one is a newer version of, as the site says: installing it replaces those. */
+  older?: string[]
+  /** What's new in it, when its author wrote that down. */
+  changes?: string[]
 }
 
 /** A mod loader Himo can install from its project's own releases. */
@@ -158,6 +162,8 @@ export interface ModDetail extends ModSummary {
   files: ModFile[]
   /** What it needs, from the site's own list (and, for Unity games, the loader its page names). */
   requirements: Requirement[]
+  /** What changed in each version, newest first, when the site has it. */
+  changelog?: Array<{ version?: string; date?: string; changes: string[] }>
   /** A program installing it runs (a patch's own installer): "Setup.exe, from drive.google.com".
    *  The user says yes to it first. */
   runs?: string
@@ -177,6 +183,9 @@ export interface InstalledMod {
    *  updates stay with that one. */
   file?: string
   name: string
+  /** The mod's name on its page, and its file's, as the site has them (`name` may be either). */
+  modName?: string
+  fileName?: string
   version?: string
   author?: string
   url?: string
@@ -294,6 +303,8 @@ export interface VariantGroup { folder: string; options: Array<{ label: string; 
 /** A newer version of an installed mod. */
 export interface ModUpdate {
   version?: string
+  /** The file it updates to, where a mod has several. */
+  fileId?: string
 }
 
 /** A folder offered when moving a mod. */
@@ -311,6 +322,11 @@ export interface Job {
   status: JobStatus
   written: number
   total: number
+  /** Bytes a second, while downloading. */
+  speed?: number
+  /** Once it's installed: its key, and what it took the place of. */
+  modKey?: string
+  replaced?: { key: string; name: string; fileId?: string; fileName?: string; version?: string }
   /** What the user has to do for a waiting job (click "Slow download" on Nexus). */
   message?: string
   error?: string
@@ -319,7 +335,11 @@ export interface Job {
 
 export interface BrowseQuery {
   query?: string
-  sort?: 'popular' | 'updated' | 'new'
+  /** trending: the most downloaded of those published in the last `days` (Nexus Mods). */
+  sort?: 'popular' | 'updated' | 'new' | 'trending'
+  days?: number
+  /** One of the site's categories, by name (Nexus Mods). */
+  category?: string
   page?: number
   /** Browse's own 18+ switch: false hides adult mods here even when Settings allows them. */
   adult?: boolean
@@ -330,6 +350,8 @@ export interface BrowseResult {
   hasMore: boolean
   /** Why this source can't list mods here (the game isn't linked, no key…). */
   unavailable?: string
+  /** Something about the results: a sort this site doesn't have, 18+ mods left out. */
+  note?: string
 }
 
 export interface Settings {
@@ -420,7 +442,7 @@ export interface SyncedSetup {
   appId: number
   name: string
   links: GameLinks
-  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'part' | 'name' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
+  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'part' | 'file' | 'name' | 'modName' | 'fileName' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
   /** The game's profiles, when it has more than one; mods by their place in `mods`. */
   profiles?: { active: string; list: Array<{ id: string; name: string; mods: Array<{ i: number; enabled: boolean; priority: number }> }> }
   updatedAt: string

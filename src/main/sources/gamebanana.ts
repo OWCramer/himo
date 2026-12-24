@@ -7,7 +7,7 @@ import { AUTO_LINK, pick, searchTerms } from '../match'
 import { requirementFromLink } from './requirements'
 import { adultOk, settings } from '../store'
 import { getJson, SourceError } from './http'
-import { chosenFile, pickFile } from './files'
+import { chosenFile, olderThan, pickFile, type PageFile } from './files'
 import { partKey, type ModSource, type ResolvedInstall } from './types'
 
 /** GameBanana's public API (apiv11): no key, files checked against their MD5. */
@@ -65,6 +65,9 @@ function summary(r: GbRecord): ModSummary {
   }
 }
 
+/** GameBanana doesn't link a file's versions: the name and the upload date tell. */
+export const gbFile = (f: { _idRow: number; _sFile?: string; _tsDateAdded?: number }): PageFile => ({ id: String(f._idRow), name: f._sFile ?? '', at: f._tsDateAdded })
+
 async function profile(modId: string): Promise<GbRecord> {
   if (!/^\d+$/.test(modId)) throw new SourceError('Not a GameBanana mod id.')
   return getJson<GbRecord>(`${API}/Mod/${modId}/ProfilePage`)
@@ -105,6 +108,7 @@ export const gamebanana: ModSource = {
 
   async detail(_game: Game, modId: string): Promise<ModDetail> {
     const r = await profile(modId)
+    const page = (r._aFiles ?? []).map(gbFile)
     return {
       ...summary(r),
       description: r._sText ?? '',
@@ -117,6 +121,7 @@ export const gamebanana: ModSource = {
         size: f._nFilesize,
         description: f._sDescription || undefined,
         uploaded: f._tsDateAdded ? new Date(f._tsDateAdded * 1000).toISOString() : undefined,
+        older: olderThan(page, gbFile(f), true),
       })),
       requirements: (r._aRequirements ?? []).map(([name, url]) => requirementFromLink(name, url)),
     }
@@ -125,17 +130,22 @@ export const gamebanana: ModSource = {
   async resolve(_game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const r = await profile(modId)
     const files = r._aFiles ?? []
-    const named = files.map((f) => ({ id: String(f._idRow), name: f._sFile }))
+    const named = files.map(gbFile)
     const wanted = fileId ?? pickFile(named, extra)?.id
     const file = files.find((f) => String(f._idRow) === wanted)
     const part = extra.separate || extra.part ? partKey(file?._sFile ?? '') : undefined
-    if (!file) throw new SourceError('This mod has no files to download.')
+    if (!file) throw new SourceError(fileId ? 'That file isn’t on the mod’s page any more. Open the page and pick another.' : 'This mod has no files to download.')
+    const chosen = chosenFile(named, gbFile(file))
     return {
       sourceId: modId,
       fileId: String(file._idRow),
-      name: part ? `${r._sName} — ${file._sFile.replace(/\.(zip|7z|rar)$/i, '')}` : r._sName,
+      older: olderThan(named, gbFile(file), true),
+      modName: r._sName,
+      fileName: file._sFile,
+      // Its other files are mods of their own, told apart by the file's name.
+      name: part || chosen ? `${r._sName} — ${file._sFile.replace(/\.(zip|7z|rar)$/i, '')}` : r._sName,
       part,
-      file: chosenFile(named, { id: String(file._idRow), name: file._sFile }),
+      file: chosen,
       version: r._sVersion || undefined,
       author: r._aSubmitter?._sName,
       url: r._sProfileUrl,

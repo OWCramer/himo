@@ -5,6 +5,7 @@
 import { existsSync } from 'node:fs'
 import { LOADER_NAMES, type GameEngine, type InstalledMod, type Loader, type Requirement } from '@shared/types'
 import { resolveCaseInsensitive, unrealProject } from './mods/layout'
+import { ofPage } from './mods/same'
 import type { GameFolder } from './mods/staging'
 import { words } from './match'
 
@@ -91,6 +92,9 @@ function loaderPresent(loader: Loader, engine: GameEngine, mods: InstalledMod[])
   return inFolder ? 'installed' : 'missing'
 }
 
+/** Of a mod's files, one that's on: with several installed, one being off doesn't mean the mod is. */
+const onFirst = (mods: InstalledMod[]): InstalledMod | undefined => mods.find((m) => m.enabled) ?? mods[0]
+
 /** Marks each requirement installed, turned off, or missing, for a game's mods. */
 export function withStatus(requirements: Requirement[], mods: InstalledMod[], engine: GameEngine): Requirement[] {
   return requirements.map((r) => {
@@ -98,10 +102,10 @@ export function withStatus(requirements: Requirement[], mods: InstalledMod[], en
     if (!r.source || !r.modId) {
       // Something Himo can't install: installed by hand (or from a file) if a mod has its name.
       const name = words(r.name)
-      const found = name.length >= 3 ? mods.find((m) => words(m.name) === name || words(m.name).startsWith(`${name} `)) : undefined
+      const found = name.length >= 3 ? onFirst(mods.filter((m) => [m.name, m.modName ?? ''].some((n) => words(n) === name || words(n).startsWith(`${name} `)))) : undefined
       return { ...r, status: found ? (found.enabled ? 'installed' : 'disabled') : 'manual' }
     }
-    const found = mods.find((m) => m.source === r.source && m.sourceId.toLowerCase() === r.modId!.toLowerCase())
+    const found = onFirst(ofPage(mods, r.source, r.modId))
     return { ...r, status: found ? (found.enabled ? 'installed' : 'disabled') : 'missing' }
   })
 }

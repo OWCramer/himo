@@ -12,6 +12,13 @@ import { InspectMod } from './InspectMod'
 import { PickVariant } from './PickVariant'
 import { ProfileBar } from './Profiles'
 
+/** The file's own name, where it says more than the mod's: a page can have several installed side by side. */
+function fileOf(m: InstalledMod): string | undefined {
+  const file = (m.fileName ?? (m.modName ? m.name : undefined))?.replace(/\.(zip|7z|rar)$/i, '')
+  return file && file !== (m.modName ?? m.name) ? file : undefined
+}
+const titleOf = (m: InstalledMod): string => `${m.modName ?? m.name}${fileOf(m) ? ` (${fileOf(m)})` : ''}`
+
 export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: () => void }) {
   const { game, mods, deploy } = detail
   const client = useQueryClient()
@@ -88,7 +95,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   async function update(m: InstalledMod) {
     try {
       await himo.updateMod(game.id, m.key)
-      toast('info', `Updating ${m.name}.`)
+      toast('info', `Updating ${titleOf(m)}.`)
     } catch (e) { toast('error', errorText(e)) }
   }
 
@@ -137,7 +144,8 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
             <Switch checked={m.enabled} label={m.enabled ? 'Turn off' : 'Turn on'} disabled={!!busy} onChange={(v) => run(m.key, () => himo.setEnabled(game.id, m.key, v))} />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
-                <span className="truncate font-medium">{m.name}</span>
+                <span className="truncate font-medium">{m.modName ?? m.name}</span>
+                {fileOf(m) && <span className="max-w-[45%] shrink-0 truncate text-xs text-muted" title={fileOf(m)}>{fileOf(m)}</span>}
                 {m.version && <span className="text-xs text-faint">{m.version}</span>}
                 <Badge tone={m.source === 'fork' ? 'accent' : 'neutral'}>{SOURCE_NAMES[m.source]}</Badge>
                 {m.dependency && <Badge>Dependency</Badge>}
@@ -194,10 +202,10 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
       {inspecting && <InspectMod gameId={game.id} mod={inspecting} onClose={() => setInspecting(null)} />}
       {moving && <MoveDialog gameId={game.id} mod={moving} current={detail.locations[moving.key] ?? ''} onClose={() => setMoving(null)} onMoved={(d) => client.setQueryData(['game', game.id], d)} />}
 
-      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Uninstall ${removing?.name ?? ''}?`} footer={
+      <Dialog open={!!removing} onClose={() => setRemoving(null)} title={`Uninstall ${removing ? titleOf(removing) : ''}?`} footer={
         <>
           <Button onClick={() => setRemoving(null)}>Cancel</Button>
-          <Button variant="primary" className="!bg-danger" busy={busy === 'remove'} onClick={async () => { const m = removing!; setRemoving(null); await run('remove', () => himo.uninstall(game.id, m.key), `Uninstalled ${m.name}.`) }}>Uninstall</Button>
+          <Button variant="primary" className="!bg-danger" busy={busy === 'remove'} onClick={async () => { const m = removing!; setRemoving(null); await run('remove', () => himo.uninstall(game.id, m.key), `Uninstalled ${titleOf(m)}.`) }}>Uninstall</Button>
         </>
       }>
         <p className="text-sm text-muted">Its files are removed and any game files it replaced are restored.{removing?.source === 'fork' ? ' Your edits to this fork will be lost.' : ''}</p>

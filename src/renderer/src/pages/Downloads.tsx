@@ -41,7 +41,7 @@ export function DownloadsPage() {
                     <div className="text-xs text-muted">
                       {game && <Link to={`/game/${encodeURIComponent(game.id)}`} className="hover:text-accent">{game.name}</Link>}
                       {' · '}{job.message ?? STATUS[job.status]}
-                      {job.status === 'downloading' && job.total > 0 && ` · ${bytes(job.written)} of ${bytes(job.total)}`}
+                      {job.status === 'downloading' && job.total > 0 && ` · ${bytes(job.written)} of ${bytes(job.total)}${job.speed ? ` · ${bytes(job.speed)}/s` : ''}`}
                     </div>
                     {job.error && <div className="selectable mt-1.5 text-sm text-danger">{job.error}</div>}
                     {!finished && job.status !== 'waiting' && <Progress className="mt-2.5" value={job.status === 'downloading' || job.status === 'extracting' ? fraction : undefined} />}

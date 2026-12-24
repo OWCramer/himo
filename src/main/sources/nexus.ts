@@ -6,7 +6,7 @@ import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, N
 import { AUTO_LINK, pick } from '../match'
 import { adultOk, secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
-import { chosenFile, pickFile } from './files'
+import { chosenFile, olderThan, pickFile, type PageFile } from './files'
 import { NeedsBrowser, partKey, type ModSource, type ResolvedInstall } from './types'
 
 /**
@@ -163,12 +163,22 @@ interface V3Mod {
 
 /** A mod's page: GET /v3/games/{domain}/mods/{id}. */
 async function v3Mod(domain: string, modId: string): Promise<V3Mod> {
+  const ask = async (headers: Record<string, string>): Promise<V3Mod> =>
+    (await getJson<{ data: V3Mod }>(`${V3}/games/${encodeURIComponent(domain)}/mods/${encodeURIComponent(modId)}`, { headers })).data
   try {
-    const r = await getJson<{ data: V3Mod }>(`${V3}/games/${encodeURIComponent(domain)}/mods/${encodeURIComponent(modId)}`, { headers: appHeaders() })
-    return r.data
+    return await ask(appHeaders()).catch((e: unknown) => {
+      // Some adult mods are only for signed-in, age-verified accounts: asked again as the user's.
+      const key = nexusKey.get()
+      if (key && e instanceof SourceError && (e.status === 451 || (e.status === 403 && !/hidden/i.test(e.detail ?? '')))) return ask(restHeaders(key))
+      throw e
+    })
   } catch (e) {
-    if (e instanceof SourceError && e.status === 404) throw new SourceError('This mod is hidden or was removed.')
-    if (e instanceof SourceError && (e.status === 451 || e.status === 403)) throw new SourceError('Nexus Mods only shows this adult mod to signed-in, age-verified accounts.')
+    if (!(e instanceof SourceError)) throw e
+    if (e.status === 404) throw new SourceError('This mod is hidden or was removed.')
+    // Also a mod whose author hid it for now, adult or not: Nexus says which.
+    if (e.status === 403 && /hidden/i.test(e.detail ?? '')) throw new SourceError('The author has hidden this mod on Nexus Mods, so nobody can open or download it for now.')
+    if (e.status === 451) throw new SourceError('Nexus Mods only shows this adult mod to accounts whose age it has checked. Verify your age in your account’s settings on nexusmods.com, and connect that account in Himo’s Settings.')
+    if (e.status === 403) throw new SourceError(`Nexus Mods won’t show this mod to your account${e.detail ? ` (it says: ${e.detail.slice(0, 200)})` : ''}. If it’s an adult mod, check that adult content is on in your account’s content settings on nexusmods.com.`)
     throw e
   }
 }
@@ -184,23 +194,26 @@ async function allGames(): Promise<Array<{ id: number; name: string; domain_name
 
 interface GqlRequirement { modId: string; modName: string; gameId: string; url?: string; notes?: string; externalRequirement?: boolean }
 
-/** What a Nexus mod lists under Requirements: mods for the same game Himo can install; the rest are links. */
-async function nexusRequirements(domain: string, modId: string): Promise<Requirement[]> {
+/** A mod's name and summary (the page's API leaves the summary out), and what it lists under Requirements:
+ *  mods for the same game Himo can install; the rest are links. */
+async function modInfo(domain: string, modId: string): Promise<{ name?: string; summary?: string; requirements: Requirement[] }> {
   try {
-    const data = await gql<{ legacyModsByDomain: { nodes: Array<{ modRequirements?: { nexusRequirements?: { nodes: GqlRequirement[] } } }> } }>(
-      'query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { modRequirements { nexusRequirements { nodes { modId modName gameId url notes externalRequirement } } } } } }',
+    const data = await gql<{ legacyModsByDomain: { nodes: Array<{ name?: string; summary?: string; modRequirements?: { nexusRequirements?: { nodes: GqlRequirement[] } } }> } }>(
+      'query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { name summary modRequirements { nexusRequirements { nodes { modId modName gameId url notes externalRequirement } } } } } }',
       { ids: [{ gameDomain: domain, modId: Number(modId) }] },
     )
-    const nodes = data.legacyModsByDomain.nodes[0]?.modRequirements?.nexusRequirements?.nodes ?? []
-    const thisGame = await gameNumber(domain)
-    const games = await allGames()
-    return nodes.map((r): Requirement => {
+    const mod = data.legacyModsByDomain.nodes[0]
+    const nodes = mod?.modRequirements?.nexusRequirements?.nodes ?? []
+    const thisGame = await gameNumber(domain).catch(() => undefined)
+    const games = await allGames().catch(() => []) // only names the game of a mod for another one
+    const requirements = nodes.map((r): Requirement => {
       if (r.externalRequirement) return { name: r.modName, url: r.url || undefined, notes: r.notes || undefined }
       if (Number(r.gameId) === thisGame) return { name: r.modName, source: 'nexus', modId: String(r.modId), url: `https://www.nexusmods.com/${domain}/mods/${r.modId}`, notes: r.notes || undefined }
       const other = games.find((g) => g.id === Number(r.gameId))?.domain_name
       return { name: r.modName, url: other ? `https://www.nexusmods.com/${other}/mods/${r.modId}` : r.url || undefined, notes: r.notes || undefined }
     })
-  } catch { return [] }
+    return { name: mod?.name, summary: mod?.summary, requirements }
+  } catch { return { requirements: [] } }
 }
 
 async function gameNumber(domain: string): Promise<number> {
@@ -236,10 +249,13 @@ export const nexus: ModSource = {
     const page = query.page ?? 0
     // Page numbers stop at 100 (2,400 mods), which is as far as anyone scrolls.
     if (page >= 100) return { items: [], hasMore: false }
+    // Published in the last so many days, the most downloaded first.
+    const since = query.sort === 'trending' ? new Date(Date.now() - Math.min(Math.max(query.days ?? 90, 1), 3650) * 86_400_000) : undefined
+    if (query.category?.trim()) return byCategory(domain, query.category.trim(), text, query, page, since)
     const body = {
       ...(text.replace(/\s/g, '').length >= 2 ? { query: text.slice(0, 100) } : {}),
-      filters: { games: [domain], adult: adultOk(query) ? 'include' : 'exclude' },
-      sort: { field: query.sort === 'updated' ? 'updated' : query.sort === 'new' ? 'new' : text ? 'endorsements' : 'downloads', direction: 'desc' },
+      filters: { games: [domain], adult: adultOk(query) ? 'include' : 'exclude', ...(since ? { created_at: { gte: since.toISOString() } } : {}) },
+      sort: { field: query.sort === 'updated' ? 'updated' : query.sort === 'new' ? 'new' : text && !since ? 'endorsements' : 'downloads', direction: 'desc' },
       pagination: { type: 'page', page: page + 1, page_size: PAGE },
     }
     const r = await getJson<{ data: { mods: V3Summary[] }; meta: { total_count?: number } }>(`${V3}/mods/search`, {
@@ -253,14 +269,14 @@ export const nexus: ModSource = {
 
   async detail(game: Game, modId: string): Promise<ModDetail> {
     const domain = domainOf(game)
-    const [mod, files, requirements] = await Promise.all([v3Mod(domain, modId), modFiles(domain, modId), nexusRequirements(domain, modId)])
+    const [mod, all, info] = await Promise.all([v3Mod(domain, modId), modFiles(domain, modId), modInfo(domain, modId)])
     const images = [...new Set([mod.primary_image?.url, ...(mod.gallery_images ?? []).map((g) => g.url)].filter((u): u is string => !!u?.startsWith('https://')))]
     return {
       source: 'nexus',
       id: modId,
       name: mod.name,
       author: mod.author || mod.uploader?.name || '',
-      summary: mod.summary ?? '',
+      summary: mod.summary || info.summary || '',
       thumbnail: mod.primary_image?.thumbnail_url,
       downloads: mod.stats?.downloads,
       likes: mod.stats?.endorsements,
@@ -271,16 +287,19 @@ export const nexus: ModSource = {
       description: mod.description ?? '',
       descriptionFormat: 'bbcode',
       images,
-      files,
-      requirements,
+      files: all.filter((f) => !f.gone).map((f): ModFile => ({ id: f.id, name: f.name, version: f.version, size: f.size, category: f.category, description: f.description, uploaded: f.uploaded, older: olderThan(all, f), changes: f.changes })),
+      requirements: info.requirements,
+      changelog: changelogOf(all),
     }
   },
 
+  contents: async (game, modId) => modContents(await gameNumber(domainOf(game)), modId),
+
   async resolve(game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const domain = domainOf(game)
-    const files = await modFiles(domain, modId)
-    const file = fileId ? files.find((f) => f.id === fileId) : pickFile(files.map((f) => ({ ...f, old: /^old/i.test(f.category ?? '') })), extra)
-    if (!file) throw new SourceError('This mod has no files to download.')
+    const [files, info] = await Promise.all([modFiles(domain, modId), modInfo(domain, modId)])
+    const file = fileId ? files.find((f) => f.id === fileId) : pickFile(files, extra)
+    if (!file) throw new SourceError(fileId ? 'That file isn’t on the mod’s page any more. Open the page and pick another.' : 'This mod has no files to download.')
     const key = nexusKey.get()
     if (!key) throw new SourceError('Connect Nexus Mods in Settings to download.')
     const query = extra.key && extra.expires ? `?key=${encodeURIComponent(extra.key)}&expires=${encodeURIComponent(extra.expires)}` : ''
@@ -303,14 +322,17 @@ export const nexus: ModSource = {
     return {
       sourceId: modId,
       fileId: file.id,
+      older: olderThan(files, file),
       name: file.name,
+      modName: info.name,
+      fileName: file.name,
       version: file.version,
       part: extra.separate || extra.part ? partKey(file.name) : undefined,
       file: chosenFile(files, file),
       url: `https://www.nexusmods.com/${domain}/mods/${modId}`,
       downloads: [{ host: 'direct', url: first.URI, size: file.size }],
       hints: {},
-      requirements: await nexusRequirements(domain, modId),
+      requirements: info.requirements,
     }
   },
 }
@@ -320,7 +342,12 @@ interface GqlFile {
   name: string
   version?: string
   category?: string
+  /** In KB. Newer uploads only have this one right (their sizeInBytes is 0). */
+  size?: number
   sizeInBytes?: string
+  /** Shared by the files the author linked as versions of one another. */
+  groupId?: number
+  changelogText?: string[]
   description?: string
   date?: number
   primary?: number
@@ -328,33 +355,116 @@ interface GqlFile {
 
 const CATEGORY_ORDER = ['MAIN', 'UPDATE', 'OPTIONAL', 'MISCELLANEOUS', 'OLD_VERSION', 'ARCHIVED', 'DELETED']
 
-async function modFiles(domain: string, modId: string): Promise<ModFile[]> {
-  const gameId = await gameNumber(domain)
-  const data = await gql<{ modFiles: GqlFile[] }>(
-    'query($m: ID!, $g: ID!){ modFiles(modId: $m, gameId: $g){ fileId name version category sizeInBytes description date primary } }',
-    { m: modId, g: String(gameId) },
-  )
-  return data.modFiles
-    .filter((f) => f.category !== 'ARCHIVED' && f.category !== 'DELETED')
-    .sort((a, b) => (b.primary ?? 0) - (a.primary ?? 0) || CATEGORY_ORDER.indexOf(a.category ?? '') - CATEGORY_ORDER.indexOf(b.category ?? '') || (b.date ?? 0) - (a.date ?? 0))
+const FILE_FIELDS = 'fileId name version category size sizeInBytes description date primary groupId changelogText'
+
+/** A file of a mod as Himo uses it: old and archived ones too, to know which came before which. */
+interface NexusFile extends PageFile, Omit<ModFile, 'older'> {
+  /** Taken down by its author: not offered, but it may be the one the user has. */
+  gone?: boolean
+}
+
+function toFiles(files: GqlFile[]): NexusFile[] {
+  const gone = (f: GqlFile): boolean => f.category === 'ARCHIVED' || f.category === 'DELETED'
+  return files
+    .sort((a, b) => Number(gone(a)) - Number(gone(b)) || (b.primary ?? 0) - (a.primary ?? 0) || CATEGORY_ORDER.indexOf(a.category ?? '') - CATEGORY_ORDER.indexOf(b.category ?? '') || (b.date ?? 0) - (a.date ?? 0))
     .map((f) => ({
       id: String(f.fileId),
       name: f.name,
       version: f.version,
-      size: f.sizeInBytes ? Number(f.sizeInBytes) : undefined,
+      size: Number(f.sizeInBytes) || (f.size ? f.size * 1024 : undefined),
       category: f.category ? f.category[0] + f.category.slice(1).toLowerCase().replace('_', ' ') : undefined,
       description: f.description,
       uploaded: f.date ? new Date(f.date * 1000).toISOString() : undefined,
+      at: f.date,
+      group: f.groupId ? String(f.groupId) : undefined,
+      old: gone(f) || f.category === 'OLD_VERSION',
+      gone: gone(f),
+      changes: f.changelogText?.length ? f.changelogText : undefined,
     }))
 }
 
-/** The current version of each mod, asked for in one request ("<domain>:<mod id>" → version). */
-export async function nexusModVersions(mods: Array<{ domain: string; modId: string }>): Promise<Map<string, string>> {
-  const data = await gql<{ legacyModsByDomain: { nodes: Array<{ modId: number; version?: string; game?: { domainName: string } }> } }>(
-    'query($ids: [CompositeDomainWithIdInput!]!){ legacyModsByDomain(ids: $ids){ nodes { modId version game { domainName } } } }',
-    { ids: mods.map((m) => ({ gameDomain: m.domain, modId: Number(m.modId) })) },
+async function modFiles(domain: string, modId: string): Promise<NexusFile[]> {
+  const gameId = await gameNumber(domain)
+  const data = await gql<{ modFiles: GqlFile[] }>(`query($m: ID!, $g: ID!){ modFiles(modId: $m, gameId: $g){ ${FILE_FIELDS} } }`, { m: modId, g: String(gameId) })
+  return toFiles(data.modFiles)
+}
+
+/** What the authors wrote with each file, by version, newest first. */
+function changelogOf(files: NexusFile[]): ModDetail['changelog'] {
+  const seen = new Set<string>()
+  const out = [...files].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)).flatMap((f) => {
+    const id = `${f.version}|${f.changes?.join()}`
+    if (!f.changes || seen.has(id)) return []
+    seen.add(id)
+    return [{ version: f.version, date: f.uploaded, changes: f.changes }]
+  })
+  return out.length ? out : undefined
+}
+
+/** The names and files of several mods of a game, asked for together. A mod Nexus can't show is left out. */
+export async function nexusPages(domain: string, modIds: string[]): Promise<Map<string, { name?: string; files: Array<PageFile & { version?: string }> }>> {
+  const ids = [...new Set(modIds)].filter((id) => /^\d+$/.test(id))
+  const gameId = await gameNumber(domain)
+  const data = await gql<Record<string, GqlFile[]> & { names?: { nodes: Array<{ modId: number; name?: string }> } }>(
+    `query($ids: [CompositeDomainWithIdInput!]!){ names: legacyModsByDomain(ids: $ids){ nodes { modId name } } ${ids.map((id) => `m${id}: modFiles(modId: ${id}, gameId: ${gameId}){ ${FILE_FIELDS} }`).join(' ')} }`,
+    { ids: ids.map((id) => ({ gameDomain: domain, modId: Number(id) })) },
   )
-  return new Map(data.legacyModsByDomain.nodes.filter((n) => n.version).map((n) => [`${n.game?.domainName}:${n.modId}`, n.version!]))
+  return new Map(ids.map((id) => [id, { name: data.names?.nodes.find((n) => String(n.modId) === id)?.name, files: toFiles((data[`m${id}`] as GqlFile[] | undefined) ?? []) }]))
+}
+
+/** The paths inside each of a mod's files, as Nexus lists them (none for a mod with very many). */
+async function modContents(gameId: number, modId: string): Promise<Record<string, string[]>> {
+  const most = 500
+  const data = await gql<{ modFileContents: { totalCount: number; nodes: Array<{ fileId: number; filePath: string }> } }>(
+    'query($f: ModFileContentSearchFilter, $n: Int){ modFileContents(filter: $f, count: $n){ totalCount nodes { fileId filePath } } }',
+    { f: { modId: [{ value: Number(modId), op: 'EQUALS' }], gameId: [{ value: gameId, op: 'EQUALS' }] }, n: most },
+  )
+  const out: Record<string, string[]> = {}
+  if (data.modFileContents.totalCount > most) return out
+  for (const n of data.modFileContents.nodes) (out[String(n.fileId)] ??= []).push(n.filePath.replaceAll('\\', '/'))
+  return out
+}
+
+/** A game's categories and how many mods each has. */
+async function categories(domain: string): Promise<string[]> {
+  return cached(`nexus-categories-${domain}`, 86_400_000, async () => {
+    const data = await gql<{ mods: { facetsData: { categoryName?: Record<string, number> } } }>(
+      'query($f: ModsFilter, $c: ModsFacet){ mods(filter: $f, facets: $c, count: 1){ facetsData } }',
+      { f: { gameDomainName: [{ value: domain, op: 'EQUALS' }] }, c: { categoryName: [] } },
+    )
+    return Object.keys(data.mods.facetsData.categoryName ?? {})
+  })
+}
+
+interface GqlMod { modId: number; name: string; summary?: string; downloads?: number; endorsements?: number; updatedAt?: string; version?: string; author?: string; adultContent?: boolean; thumbnailUrl?: string }
+
+/** One category's mods. The documented search (v3) can't filter by category, so this asks GraphQL. */
+async function byCategory(domain: string, wanted: string, text: string, query: BrowseQuery, page: number, since?: Date): Promise<BrowseResult> {
+  const all = await categories(domain)
+  const category = all.find((c) => c.toLowerCase() === wanted.toLowerCase())
+  if (!category) throw new SourceError(`Nexus Mods has no category “${wanted.slice(0, 60)}” for this game. It has: ${all.join(', ')}.`)
+  // Each word somewhere in the name, as the ordinary search does; only what a name is made of.
+  const words = text.replace(/[^\p{L}\p{N}'’ -]+/gu, ' ').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).slice(0, 10)
+  const filter = {
+    op: 'AND',
+    gameDomainName: [{ value: domain, op: 'EQUALS' }],
+    categoryName: [{ value: category, op: 'EQUALS' }],
+    ...(adultOk(query) ? {} : { adultContent: [{ value: false, op: 'EQUALS' }] }),
+    ...(since ? { createdAt: [{ value: String(Math.floor(since.getTime() / 1000)), op: 'GT' }] } : {}),
+    ...(words.length ? { filter: words.map((w) => ({ name: [{ value: w, op: 'WILDCARD' }] })) } : {}),
+  }
+  const by = query.sort === 'updated' ? 'updatedAt' : query.sort === 'new' ? 'createdAt' : text && !since ? 'endorsements' : 'downloads'
+  const data = await gql<{ mods: { totalCount: number; nodes: GqlMod[] } }>(
+    'query($f: ModsFilter, $s: [ModsSort!], $o: Int, $n: Int){ mods(filter: $f, sort: $s, offset: $o, count: $n){ totalCount nodes { modId name summary downloads endorsements updatedAt version author adultContent thumbnailUrl } } }',
+    { f: filter, s: [{ [by]: { direction: 'DESC' } }], o: page * PAGE, n: PAGE },
+  )
+  return {
+    items: data.mods.nodes.map((m) => ({
+      source: 'nexus', id: String(m.modId), name: m.name, author: m.author ?? '', summary: m.summary ?? '', thumbnail: m.thumbnailUrl, downloads: m.downloads, likes: m.endorsements,
+      updated: m.updatedAt, version: m.version, url: `https://www.nexusmods.com/${domain}/mods/${m.modId}`, adult: m.adultContent,
+    })),
+    hasMore: (page + 1) * PAGE < data.mods.totalCount && page + 1 < 100,
+  }
 }
 
 /** nxm://<domain>/mods/<mod>/files/<file>?key=…&expires=…&user_id=… */

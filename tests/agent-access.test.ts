@@ -99,7 +99,7 @@ describe('finding mods', () => {
   it('lists the tools', async () => {
     const start = await rpc('initialize', { protocolVersion: '2025-06-18', clientInfo: { name: 'x' } })
     expect(start.body.result!.instructions).toMatch(/mod manager/)
-    expect((await rpc('tools/list')).body.result!.tools!.map((t) => t.name)).toEqual(['list_games', 'list_installed_mods', 'search_mods', 'get_mod', 'install_mod', 'install_from_link', 'set_mod_enabled', 'update_mods', 'remove_mod', 'request_status'])
+    expect((await rpc('tools/list')).body.result!.tools!.map((t) => t.name)).toEqual(['list_games', 'list_installed_mods', 'search_mods', 'get_mod', 'install_mod', 'install_from_link', 'set_mod_enabled', 'update_mods', 'remove_mod', 'choose_version', 'list_mod_files', 'request_status'])
   })
   it('finds a game by id, name or part of one', () => {
     const all = games.games()

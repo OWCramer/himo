@@ -102,7 +102,15 @@ export function ModDrawer() {
   const head = d ?? current?.summary
   const html = useMemo(() => (d ? descriptionHtml(d.description, d.descriptionFormat) : ''), [d])
   const chosen = picked ?? (d?.files[0] ? [d.files[0].id] : [])
-  const installed = !!current && !!game.data?.mods.some((m) => m.source === current.source && m.sourceId === current.modId)
+  const here = current ? (game.data?.mods ?? []).filter((m) => m.source === current.source && m.sourceId.toLowerCase() === current.modId.toLowerCase()) : []
+  const installed = here.length > 0
+  // On a page with several files, each is a mod of its own: what's said is about the chosen ones.
+  const perFile = current?.source === 'nexus' || current?.source === 'gamebanana'
+  const picks = (d?.files ?? []).filter((f) => chosen.includes(f.id))
+  const has = (id: string) => here.some((m) => m.fileId === id)
+  const older = (f: { id: string; older?: string[] }) => (perFile && !has(f.id) ? here.find((m) => m.fileId && f.older?.includes(m.fileId)) : undefined)
+  const again = perFile && picks.length ? picks.every((f) => has(f.id)) : installed
+  const updating = picks.length > 0 && picks.every((f) => older(f))
   const missing = (d?.requirements ?? []).filter((r) => r.status === 'missing' && installable(r))
   const withIt = missing.filter((r) => !skip.has(key(r)) && !r.optional)
   const toggleFile = (id: string, on: boolean) => setPicked(on ? [...chosen.filter((f) => f !== id), id] : chosen.filter((f) => f !== id))
@@ -254,6 +262,8 @@ export function ModDrawer() {
                               <div className="flex items-center gap-2">
                                 <span className="truncate font-medium">{f.name}</span>
                                 {f.category && <Badge>{f.category}</Badge>}
+                                {perFile && has(f.id) && <Badge tone="ok"><CheckCircle2 className="size-3" />Installed</Badge>}
+                                {older(f) && <Badge tone="warn">Replaces your {older(f)!.version ? `v${older(f)!.version!.replace(/^v(?=\d)/i, '')}` : 'older one'}</Badge>}
                               </div>
                               <div className="text-xs text-muted">{[f.version && `v${f.version}`, bytes(f.size), f.uploaded && ago(f.uploaded)].filter(Boolean).join(' · ')}</div>
                               {f.description && <div className="mt-0.5 line-clamp-2 text-xs text-faint">{f.description.replace(/\[[^\]]+\]/g, '')}</div>}
@@ -275,7 +285,7 @@ export function ModDrawer() {
               {!installed && withIt.length > 0 && <span className="mr-auto text-sm text-muted">Also installs {withIt.map((r) => r.name).join(', ')}</span>}
               <Button onClick={() => viewer.close()}>Close</Button>
               <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId || (!!d.files.length && chosen.length === 0)} onClick={askInstall}>
-                {chosen.length > 1 ? `Install ${chosen.length} files` : installed ? 'Reinstall' : 'Install'}
+                {chosen.length > 1 ? `Install ${chosen.length} files` : updating ? 'Update' : again ? 'Reinstall' : 'Install'}
               </Button>
             </div>
           </>

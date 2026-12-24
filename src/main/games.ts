@@ -12,6 +12,7 @@ import { bethesdaGame, userFolders, type BethesdaGame } from './bethesda/games'
 import { bethesdaInfo, enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
+import { ofPage, onePackage, replacedBy } from './mods/same'
 import { besideExe, unrealExeFolder } from './mods/layout'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
@@ -463,28 +464,31 @@ export function addRequirement(id: string, key: string, requirement: Requirement
 
 /** Mods with several paks side by side whose names don't say they're versions of one thing:
  *  asks each one's page, once, whether it says to use only one ("Select one to install"). */
-const askingPages = new Set<string>()
+const askingPages = new Map<string, Promise<void>>()
+/** Waits for the one going, then looks again (a mod may have been installed since it began). */
 export async function checkPickOne(id: string): Promise<void> {
-  if (askingPages.has(id)) return
-  askingPages.add(id)
-  try {
-    const folder = folderOf(id)
-    const pages = { nexus, gamebanana, thunderstore } as const
-    const candidates = folder.load().mods.filter((m) => !m.pickOneChecked && !m.loader && m.source in pages && couldBeVariants(folder.files(m.key)))
-    for (const m of candidates) {
-      let says: boolean
-      try {
-        const d = await pages[m.source as keyof typeof pages].detail(toGame(id), m.sourceId)
-        says = PICK_ONE.test(`${d.summary ?? ''} ${d.description.replace(/<[^>]+>|\[[^\]]*\]/g, ' ')}`)
-      } catch { continue } // offline: try again next time
-      await serial(id, () => {
-        const s = folder.load()
-        folder.save({ ...s, mods: s.mods.map((x) => (x.key === m.key ? { ...x, pickOne: says || undefined, pickOneChecked: true } : x)) })
-      })
-      if (says) notify('game-changed', id)
-    }
-  } finally {
-    askingPages.delete(id)
+  await askingPages.get(id)?.catch(() => {})
+  if (askingPages.has(id)) return askingPages.get(id)
+  const going = askPages(id).finally(() => askingPages.delete(id))
+  askingPages.set(id, going)
+  return going
+}
+
+async function askPages(id: string): Promise<void> {
+  const folder = folderOf(id)
+  const pages = { nexus, gamebanana, thunderstore } as const
+  const candidates = folder.load().mods.filter((m) => !m.pickOneChecked && !m.loader && m.source in pages && couldBeVariants(folder.files(m.key)))
+  for (const m of candidates) {
+    let says: boolean
+    try {
+      const d = await pages[m.source as keyof typeof pages].detail(toGame(id), m.sourceId)
+      says = PICK_ONE.test(`${d.summary ?? ''} ${d.description.replace(/<[^>]+>|\[[^\]]*\]/g, ' ')}`)
+    } catch { continue } // offline: try again next time
+    await serial(id, () => {
+      const s = folder.load()
+      folder.save({ ...s, mods: s.mods.map((x) => (x.key === m.key ? { ...x, pickOne: says || undefined, pickOneChecked: true } : x)) })
+    })
+    if (says) notify('game-changed', id)
   }
 }
 
@@ -577,34 +581,53 @@ export function forkMod(id: string, key: string): Promise<GameDetail> {
 
 const SITES: ReadonlySet<string> = new Set(['nexus', 'gamebanana', 'thunderstore', 'shiori'])
 
-/** Adds (or updates) a staged mod in a game's record and deploys. */
-export function addMod(id: string, mod: InstalledMod, replacing?: string): Promise<GameDetail> {
+/** Keeps the names a site has for mods installed before Himo kept them. */
+export function nameMods(id: string, names: Map<string, { modName?: string; fileName?: string }>): Promise<void> {
+  return serial(id, () => {
+    const folder = folderOf(id)
+    const s = folder.load()
+    folder.save({ ...s, mods: s.mods.map((m) => { const n = names.get(m.key); return n ? { ...m, modName: m.modName ?? n.modName, fileName: m.fileName ?? n.fileName } : m }) })
+    notify('game-changed', id)
+  })
+}
+
+/**
+ * Adds a staged mod to a game's record and deploys. It takes the place of `replacing`, the same file, or a file
+ * it's a newer version of (`older`), keeping that one's order and whether it's on; any other file of
+ * the same mod stays beside it. `placed` is told what it replaced.
+ */
+export function addMod(id: string, mod: InstalledMod, replacing?: string, older: string[] = [], placed: (old?: InstalledMod) => void = () => {}): Promise<GameDetail> {
   return serial(id, () => {
     const folder = folderOf(id)
     let state = folder.load()
     const wasDeployed = !!state.deployment
     // The same mod may have been installed by another job since this one began (a shared dependency).
     const old = (replacing ? state.mods.find((m) => m.key === replacing) : undefined)
-      ?? (SITES.has(mod.source) ? state.mods.find((m) => m.source === mod.source && m.sourceId === mod.sourceId && (m.part ?? '') === (mod.part ?? '')) : undefined)
+      ?? (SITES.has(mod.source) ? replacedBy(state.mods, mod, older) : undefined)
+    // Updating one to a file that's installed on its own already: the two become one.
+    const twins = old && SITES.has(mod.source) && !onePackage(mod.source) && mod.fileId ? ofPage(state.mods, mod.source, mod.sourceId).filter((m) => m.key !== old.key && m.fileId === mod.fileId) : []
+    const gone = [...(old ? [old] : []), ...twins].map((m) => m.key).filter((k) => k !== mod.key)
     if (old) {
       state = purge(folder, state)
       // An update keeps what the user turned off (the files that are still there) and their choice of variants.
       const now = new Set(folder.files(mod.key))
-      const off = (old.off ?? []).filter((f) => now.has(f))
-      mod = { ...mod, enabled: old.enabled, priority: old.priority, off: off.length ? off : undefined, allVariants: old.allVariants }
+      const off = [...new Set([...(old.off ?? []), ...(mod.off ?? [])])].filter((f) => now.has(f))
+      mod = { ...mod, enabled: old.enabled || twins.some((m) => m.enabled), priority: old.priority, off: off.length ? off : undefined, allVariants: old.allVariants }
     } else {
       mod = { ...mod, priority: Math.max(0, ...state.mods.map((m) => m.priority)) + 1 }
     }
     const key = mod.key
-    const renamed = (k: string): string => (k === old?.key ? key : k)
+    const renamed = (k: string): string => (gone.includes(k) ? key : k)
+    const once = <T extends { key: string }>(list: T[]): T[] => list.filter((m, i) => list.findIndex((x) => x.key === m.key) === i)
     state = {
       ...state,
-      mods: [...state.mods.filter((m) => m.key !== old?.key).map((m) => (m.forkedFrom ? { ...m, forkedFrom: renamed(m.forkedFrom) } : m)), mod],
+      mods: [...state.mods.filter((m) => m.key !== old?.key && !gone.includes(m.key)).map((m) => (m.forkedFrom ? { ...m, forkedFrom: renamed(m.forkedFrom) } : m)), mod],
       // The new copy has a key of its own: every profile's settings for the mod go with it.
-      ...(state.profiles ? { profiles: { ...state.profiles, list: state.profiles.list.map((p) => ({ ...p, mods: p.mods.map((m) => ({ ...m, key: renamed(m.key) })) })) } } : {}),
+      ...(state.profiles ? { profiles: { ...state.profiles, list: state.profiles.list.map((p) => ({ ...p, mods: once(p.mods.map((m) => ({ ...m, key: renamed(m.key) }))) })) } } : {}),
     }
     folder.save(state)
-    if (old && old.key !== mod.key) folder.removeMod(old.key)
+    for (const k of gone) folder.removeMod(k)
+    placed(old)
     // An update takes the old copy out of the game: what was in it goes back in, whatever auto-deploy says.
     if (settings().autoDeploy || (old && wasDeployed)) state = deploy(folder, state)
     notify('game-changed', id)

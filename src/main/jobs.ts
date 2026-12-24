@@ -13,7 +13,10 @@ import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
 import { addMod, folderOf, localGame, modEdited, serial, toGame } from './games'
 import { deploy } from './mods/deploy'
+import { pakDocs } from './mods/layout'
+import { ofPage, othersOf, replacedBy } from './mods/same'
 import { newKey } from './mods/staging'
+import { othersOff, versionsIn } from './mods/variants'
 import { runInstaller, snapshot } from './installer'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
@@ -74,8 +77,9 @@ export function installMod(gameId: string, source: RemoteSource, modId: string, 
 
 /** Like installMod, with a promise that settles when the job ends (true when it installed). */
 export function trackedInstall(gameId: string, source: RemoteSource, modId: string, fileId?: string, extra: Record<string, string> = {}, dependency = false): { id: string; done: Promise<boolean> } {
-  // The same mod asked for again while it's installing (a double click): that install it is.
-  const what = `${gameId}|${source}|${modId}${extra.separate ? `|${fileId}` : extra.part ? `|${extra.part}` : ''}`
+  // The same file asked for again while it's installing (a double click): that install it is.
+  // Another file of the same mod is an install of its own.
+  const what = `${gameId}|${source}|${modId}|${fileId ?? ''}|${extra.replace ?? ''}|${extra.variant ?? ''}`
   const same = already(what)
   if (same) return same
   const r = start(gameId, `Installing ${modId}`)
@@ -141,7 +145,7 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
   // Thunderstore dependencies first, unless a version of each is already installed.
   const needs = async (): Promise<void> => {
     for (const dep of resolved.dependencies ?? []) {
-      const have = folderOf(gameId).load().mods.some((m) => m.source === source && m.sourceId.toLowerCase() === dep.modId.toLowerCase())
+      const have = ofPage(folderOf(gameId).load().mods, source, dep.modId).length > 0
       if (have || seen.has(`${source}|${dep.modId.toLowerCase()}`)) continue
       await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, {}, true, seen)
       update(r.job, { title: resolved.name })
@@ -156,10 +160,13 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
     await next
   }
 
-  // The mod installed before is replaced: the same file of it, when several are installed side by side.
-  const same = folderOf(gameId).load().mods.filter((m) => m.source === source && m.sourceId === resolved.sourceId)
-  const existing = resolved.part ? same.find((m) => m.part === resolved.part) : same.find((m) => !m.part)
-  await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency)
+  // What it takes the place of: the one being updated (or named by the user), the same file, or an
+  // older version of it. Other files of the same mod stay.
+  const mods = folderOf(gameId).load().mods
+  const named = extra.replace ? mods.find((m) => m.key === extra.replace) : undefined
+  if (extra.replace && !named) throw new Error('The mod this was to replace isn’t installed any more, so nothing was changed.')
+  const existing = named ?? replacedBy(mods, { source, sourceId: resolved.sourceId, fileId: resolved.fileId }, resolved.older)
+  await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency, undefined, undefined, extra.variant)
 }
 
 /** Where a download is kept until it's whole, so trying again carries on from there: named after what
@@ -175,7 +182,7 @@ function partialFile(dir: string, what: string): string {
 }
 
 /** Downloads `resolved`'s files, unpacks them and adds the mod. */
-async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[], loader?: Loader): Promise<void> {
+async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[], loader?: Loader, variant?: string): Promise<void> {
   const folder = folderOf(gameId)
   const game = toGame(gameId)
   const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
@@ -195,8 +202,9 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
         const all = totals.reduce((a, b) => a + b, 0)
         const partial = partialFile(folder.downloadsDir, `${source}-${resolved.sourceId}-${resolved.fileId ?? 'x'}-${n}`)
         partials.push(partial)
-        const result = await fetchWithMirrors(d, partial, (w, t) => update(r.job, { status: 'downloading', written: before + w, total: all || t }, false), r.abort.signal)
-        update(r.job, { status: 'downloading', message: 'Checking the download' })
+        const speed = speedometer()
+        const result = await fetchWithMirrors(d, partial, (w, t) => update(r.job, { status: 'downloading', written: before + w, total: all || t, speed: speed(w) }, false), r.abort.signal)
+        update(r.job, { status: 'downloading', message: 'Checking the download', speed: undefined })
         if (d.sha256 && (await hashFile(result.file, 'sha256')) !== d.sha256.toLowerCase()) { unlinkSync(result.file); throw new Error(`${result.name} didn't match its checksum, so it wasn't installed.`) }
         if (d.md5 && (await hashFile(result.file, 'md5')) !== d.md5.toLowerCase()) { unlinkSync(result.file); throw new Error(`${result.name} didn't match its checksum, so it wasn't installed.`) }
         const named = join(parts, safeFileName(d.name) ?? result.name)
@@ -220,6 +228,12 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       update(r.job, { status: 'installing' })
       files = folder.stage(unpacked, game.profile, { ...resolved.hints, source }, key).files
     }
+    // A readme beside .pak files stays in the mod's own folder: the game has no use for it. With one
+    // of the mod's versions chosen, the others stay out as well.
+    let off = pakDocs(folder.files(key))
+    if (variant) {
+      try { off = [...new Set([...off, ...othersOff(folder.files(key), variant, versionsIn(folder.files(key)))])] } catch (e) { folder.removeMod(key); throw e }
+    }
 
     const mod: InstalledMod = {
       key,
@@ -229,6 +243,8 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       part: resolved.part,
       file: resolved.file,
       name: resolved.name,
+      modName: resolved.modName,
+      fileName: resolved.fileName,
       version: resolved.version,
       author: resolved.author,
       url: resolved.url,
@@ -239,12 +255,28 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       dependency: dependency || undefined,
       requires: resolved.requirements?.length ? resolved.requirements.map(({ status: _s, ...r }) => r) : undefined,
       loader,
+      off: off.length ? off : undefined,
     }
     update(r.job, { status: 'installing', message: 'Deploying' })
-    await addMod(gameId, mod, replacing)
+    await addMod(gameId, mod, replacing, resolved.older, (old) => {
+      r.job.modKey = key
+      r.job.replaced = old && { key: old.key, name: old.modName ?? old.name, fileId: old.fileId, fileName: old.fileName, version: old.version }
+    })
   } finally {
     for (const p of partials) writing.delete(p)
     rmSync(work, { recursive: true, force: true })
+  }
+}
+
+/** Bytes a second over the last few seconds of a download, given how much of it there is so far. */
+function speedometer(): (written: number) => number | undefined {
+  const seen: Array<{ at: number; written: number }> = []
+  return (written) => {
+    const at = Date.now()
+    if (!seen.length || at - seen.at(-1)!.at >= 250) seen.push({ at, written })
+    while (seen.length > 2 && at - seen[0]!.at > 5000) seen.shift()
+    const first = seen[0]!
+    return at - first.at >= 500 ? Math.max(0, Math.round(((written - first.written) / (at - first.at)) * 1000)) : undefined
   }
 }
 
@@ -493,12 +525,14 @@ export async function trackedWithRequirements(gameId: string, source: RemoteSour
 
 /** Updates an installed mod to its newest version, in place (order and on/off kept). */
 export function updateMod(gameId: string, key: string): { id: string; done: Promise<boolean> } {
-  const mod = folderOf(gameId).load().mods.find((m) => m.key === key)
+  const mods = folderOf(gameId).load().mods
+  const mod = mods.find((m) => m.key === key)
   if (!mod) throw new Error('That mod isn’t installed.')
   if (mod.loader) return trackedLoader(gameId, mod.loader)
   if (mod.source === 'link') return trackedLink(gameId, mod.sourceId)
   if (mod.source === 'local' || mod.source === 'fork') throw new Error('Local files and forks have no updates.')
-  return trackedInstall(gameId, mod.source, mod.sourceId, undefined, { ...(mod.part ? { part: mod.part } : {}), ...(mod.file ? { file: mod.file } : {}), ...(mod.fileId ? { from: mod.fileId } : {}) })
+  const others = othersOf(mods, mod)
+  return trackedInstall(gameId, mod.source, mod.sourceId, undefined, { replace: key, ...(mod.part ? { part: mod.part } : {}), ...(mod.file ? { file: mod.file } : {}), ...(mod.fileId ? { from: mod.fileId } : {}), ...(others.length ? { others: others.join() } : {}) })
 }
 
 /** Installs files the user picked (an archive, or a mod's loose files). */

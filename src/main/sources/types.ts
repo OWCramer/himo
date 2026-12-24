@@ -22,7 +22,12 @@ export interface Download {
 export interface ResolvedInstall {
   sourceId: string
   fileId?: string
+  /** Ids of the mod's files this one is a newer version of (see olderThan in files.ts). */
+  older?: string[]
   name: string
+  /** The mod's name on its page, and the file's own. */
+  modName?: string
+  fileName?: string
   version?: string
   author?: string
   url?: string
@@ -63,5 +68,8 @@ export interface ModSource {
   match?(game: Pick<Game, 'appId' | 'name'>): Promise<Partial<GameLinks>>
   browse(game: Game, query: BrowseQuery): Promise<BrowseResult>
   detail(game: Game, modId: string): Promise<ModDetail>
+  /** The paths inside each of a mod's files, by file id, for sites that list them. */
+  contents?(game: Game, modId: string): Promise<Record<string, string[]>>
+  /** `extra` for an update: the file the user has (see pickFile). */
   resolve(game: Game, modId: string, fileId?: string, extra?: Record<string, string>): Promise<ResolvedInstall>
 }

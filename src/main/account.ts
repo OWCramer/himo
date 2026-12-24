@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import type { AccountState, Game, RestorePlan, Settings, SignInProvider, SyncedSetup } from '@shared/types'
 import { folderOf, games, serial, setEnabled, toGame } from './games'
 import { deploy } from './mods/deploy'
+import { pairUp, replacedBy } from './mods/same'
 import { applyProfile, currentProfiles } from './profiles'
 import { trackedInstall, trackedLink } from './jobs'
 import { paths, readJson, secrets, settings, updateSettings, writeJson } from './store'
@@ -137,12 +138,12 @@ function setupOf(gameId: string): SyncedSetup {
     appId: game.appId,
     name: game.name,
     links: { nexus: game.links.nexus, gamebanana: game.links.gamebanana, thunderstore: game.links.thunderstore },
-    mods: mods.map(({ source, sourceId, fileId, part, name, version, enabled, priority, url, dependency }) =>
+    mods: mods.map(({ source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url, dependency }) =>
       // A pasted link can carry a key (MEGA's #…, a signed share link's ?…): it stays on this PC,
       // and the mod is listed by name only, like a mod from a file.
       source === 'link' && /[#?]/.test(sourceId)
         ? { source: 'local' as const, sourceId: '', name, version, enabled, priority, dependency }
-        : { source, sourceId, fileId, part, name, version, enabled, priority, url: source === 'link' && url && /[#?]/.test(url) ? undefined : url, dependency }),
+        : { source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url: source === 'link' && url && /[#?]/.test(url) ? undefined : url, dependency }),
     profiles: profiles && {
       active: profiles.active,
       list: profiles.list.map((p) => ({ id: p.id, name: p.name, mods: p.mods.filter((m) => index.has(m.key)).map((m) => ({ i: index.get(m.key)!, enabled: m.enabled, priority: m.priority })) })),
@@ -159,10 +160,8 @@ async function restoreProfiles(gameId: string, setup: SyncedSetup): Promise<void
     const folder = folderOf(gameId)
     const state = folder.load()
     if (state.profiles) return
-    const keyOf = (i: number): string | undefined => {
-      const m = setup.mods[i]
-      return m && state.mods.find((x) => x.source === m.source && x.sourceId === m.sourceId && (x.part ?? '') === (m.part ?? ''))?.key
-    }
+    const here = pairUp(setup.mods, state.mods)
+    const keyOf = (i: number): string | undefined => here.get(i)?.key
     const list = setup.profiles!.list.map((p) => ({
       id: p.id,
       name: p.name,
@@ -194,7 +193,8 @@ function gameFor(appId: number, all: Game[] = games()): Game | undefined {
 /** The account's mods this PC lacks and could install. */
 function missingHere(setup: SyncedSetup, game: Game | undefined): SyncedSetup['mods'] {
   const have = game ? folderOf(game.id).load().mods : []
-  return setup.mods.filter((m) => m.source !== 'local' && m.source !== 'fork' && !m.dependency && !have.some((h) => h.source === m.source && h.sourceId === m.sourceId && (!m.part || h.part === m.part)))
+  const here = pairUp(setup.mods, have)
+  return setup.mods.filter((m, i) => m.source !== 'local' && m.source !== 'fork' && !m.dependency && !here.has(i))
 }
 
 /** The settings that follow the account. */
@@ -346,7 +346,7 @@ export async function restore(appIds: number[]): Promise<number> {
         if (m.source === 'local' || m.source === 'fork') continue
         const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId) : trackedInstall(game.id, m.source, m.sourceId, m.fileId, m.part ? { separate: '1' } : {})
         if (!(await done) || m.enabled) continue
-        const installed = folderOf(game.id).load().mods.find((x) => x.source === m.source && x.sourceId === m.sourceId && (x.part ?? '') === (m.part ?? ''))
+        const installed = replacedBy(folderOf(game.id).load().mods, m)
         if (installed) await setEnabled(game.id, installed.key, false)
       }
       if (setup) await restoreProfiles(game.id, setup).catch(() => {})

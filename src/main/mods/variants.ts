@@ -20,15 +20,37 @@ export function findVariants(files: string[]): VariantGroup[] {
   return [...siblingPaks(files), ...siblingFolders(files)]
 }
 
+/** The versions a mod comes in, whichever are on. */
+export function variantsOf(mod: InstalledMod, files: string[]): VariantGroup[] {
+  // A loader's builds for different runtimes (MelonLoader's net35, net6…) are all needed.
+  if (mod.loader) return []
+  const groups = findVariants(files)
+  // Its page said to pick one, and the names don't say which go together: every pak is an option.
+  return !groups.length && mod.pickOne ? paksAsOptions(files) : groups
+}
+
+/** Everything in a file that could be versions to choose from, for someone who says there are some. */
+export function versionsIn(files: string[]): VariantGroup[] {
+  const groups = findVariants(files)
+  return groups.length ? groups : paksAsOptions(files)
+}
+
+/** The files to leave out so only the version called `label` is used, in every choice that has it. */
+export function othersOff(files: string[], label: string, groups = findVariants(files)): string[] {
+  const is = (o: { label: string }): boolean => o.label.toLowerCase() === label.trim().toLowerCase()
+  const chosen = groups.filter((g) => g.options.some(is))
+  if (!chosen.length) {
+    const has = [...new Set(groups.flatMap((g) => g.options.map((o) => o.label)))]
+    throw new Error(has.length ? `It has no version “${label.slice(0, 80)}”. It comes in: ${has.join(', ')}.` : 'It doesn’t come in versions to choose from.')
+  }
+  return chosen.flatMap((g) => g.options.filter((o) => !is(o)).flatMap((o) => o.files))
+}
+
 /** The groups where more than one option is on: what to ask the user about. */
 export function variantsToPick(mod: InstalledMod, files: string[]): VariantGroup[] {
-  // A loader's builds for different runtimes (MelonLoader's net35, net6…) are all needed.
-  if (mod.allVariants || mod.loader) return []
+  if (mod.allVariants) return []
   const off = new Set(mod.off ?? [])
-  let groups = findVariants(files)
-  // Its page said to pick one, and the names don't say which go together: every pak is an option.
-  if (!groups.length && mod.pickOne) groups = paksAsOptions(files)
-  return groups.filter((g) => g.options.filter((o) => o.files.some((f) => !off.has(f))).length > 1)
+  return variantsOf(mod, files).filter((g) => g.options.filter((o) => o.files.some((f) => !off.has(f))).length > 1)
 }
 
 /** A mod page telling you to use only one of the files ("Select one to install"). */

@@ -8,7 +8,7 @@ import { USER_AGENT } from '../download/downloader'
 import { paths, readJson, writeJson } from '../store'
 
 export class SourceError extends Error {
-  constructor(message: string, readonly status?: number) { super(message) }
+  constructor(message: string, readonly status?: number, readonly detail?: string) { super(message) }
 }
 
 export async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
@@ -24,8 +24,12 @@ export async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs 
   }
   if (!response.ok) {
     let detail = ''
-    try { detail = ((await response.json()) as { message?: string }).message ?? '' } catch { /* not JSON */ }
-    throw new SourceError(`${new URL(url).hostname} answered ${response.status}${detail ? `: ${detail}` : ''}`, response.status)
+    try { const said = (await response.json()) as { message?: string; detail?: string }; detail = said.message ?? said.detail ?? '' } catch { /* not JSON */ }
+    if (response.status === 429) {
+      const wait = Number(response.headers.get('retry-after'))
+      throw new SourceError(`${new URL(url).hostname} is limiting how often it can be asked. Try again in ${wait > 0 ? `${Math.ceil(wait)} seconds` : 'a few minutes'}.`, 429)
+    }
+    throw new SourceError(`${new URL(url).hostname} answered ${response.status}${detail ? `: ${detail}` : ''}`, response.status, detail)
   }
   return (await response.json()) as T
 }
