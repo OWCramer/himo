@@ -34,7 +34,8 @@ export function modFiles(gameId: string, key: string): StudioFile[] {
   return folderOf(gameId).files(key).slice(0, 20_000).map((path) => {
     const full = join(root, ...path.split('/'))
     // A Unity asset bundle is an archive like a .pak, but known by what's in it (it often has no extension).
-    return { path, size: statSync(full).size, ...(isUnityBundle(full, path) ? { unity: true } : {}) }
+    const st = statSync(full)
+    return { path, size: st.size, changed: st.mtimeMs, ...(isUnityBundle(full, path) ? { unity: true } : {}) }
   })
 }
 
@@ -54,12 +55,17 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
   if (isUnityBundle(file)) return listUnity(file, exportsDir())
   if (isRedArchive(file)) return listRed(file)
   if (isBethArchive(file)) return listBeth(file)
+  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .archive, .ba2, .bsa and Unity bundle files list their contents.')
+  return listUnreal(file)
+}
+
+export async function listUnreal(file: string): Promise<ArchiveListing> {
   const utoc = /\.utoc$/i.test(file)
-  if (!utoc && !/\.pak$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .archive, .ba2, .bsa and Unity bundle files list their contents.')
   try {
     // retoc lists chunks (container, id, type), with each one's file path only when asked.
-    const out = await runDevTool(utoc ? 'retoc' : 'repak', utoc ? ['list', '--path', file] : ['list', file], dirname(file), 2 * 60_000)
-    const entries = archiveEntries(out)
+    // All of what it printed (runDevTool keeps only the end, enough for an error but not for a list).
+    const { stdout } = await runDevToolOutput(utoc ? 'retoc' : 'repak', utoc ? ['list', '--path', file] : ['list', file], dirname(file), 2 * 60_000)
+    const entries = archiveEntries(stdout)
     // An IoStore mod's .pak is a stub the game needs to load the .utoc beside it: nothing in it.
     if (!utoc && entries.length === 0 && existsSync(file.replace(/\.pak$/i, '.utoc'))) {
       return { entries, note: 'This .pak is only a marker: the game needs it to load the .utoc beside it, which is where this mod’s files are.' }
@@ -80,7 +86,7 @@ export function archiveEntries(output: string): string[] {
     if (!t) continue
     const path = t.split(/\s+/).reverse().find((x) => /[/\\]|\.\w{2,10}$/.test(x))
     if (path) out.push(path.replace(/\\/g, '/').replace(/^\.\.\/\.\.\/\.\.\//, ''))
-    if (out.length >= 50_000) break
+    if (out.length >= 200_000) break
   }
   return out
 }

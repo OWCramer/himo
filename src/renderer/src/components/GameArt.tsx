@@ -9,8 +9,8 @@ export function GameArt({ game, kind = 'capsule', className, label = true }: { g
   useEffect(() => setFailed(false), [game.id, game.artVersion])
   if (failed) {
     return (
-      <div className={cx('flex items-center justify-center bg-gradient-to-br from-surface-3 to-surface-2 p-3 text-center text-sm font-semibold text-muted', className)}>
-        {kind === 'hero' || !label ? null : game.name}
+      <div className={cx('@container flex items-center justify-center overflow-hidden bg-gradient-to-br from-surface-3 to-surface-2 p-1.5 text-center font-semibold text-muted', className)}>
+        {kind === 'hero' || !label ? null : <span className="max-w-full text-[clamp(9px,12cqw,14px)] leading-snug [overflow-wrap:anywhere]">{game.name}</span>}
       </div>
     )
   }

@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import type { ArchiveListing, AssetPreview } from '@shared/types'
 import { writeGlb } from '../gltf'
 import { resolveCaseInsensitive } from '../mods/layout'
+import { previewName } from '../previewName'
 import { walk } from '../studio/snapshots'
 import { findEntry, readArchive, readEntry, type BethArchive } from './archives'
 import { materialTextures, readNif } from './nif'
@@ -38,7 +39,8 @@ export interface Places { mod: string; game: string }
 export function previewBeth(places: Places, archive: string | null, entry: string, scratch: string): AssetPreview {
   const source = archive ?? join(places.mod, ...entry.split('/'))
   const st = statSync(source)
-  const id = createHash('sha256').update(['beth1', source, st.size, st.mtimeMs, entry].join('|')).digest('hex').slice(0, 24)
+  // A mesh's textures can be anywhere in the mod: any change to it makes the mesh again.
+  const id = createHash('sha256').update(['beth2', source, st.size, st.mtimeMs, entry, /\.nif$/i.test(entry) ? stateOf(places.mod) : ''].join('|')).digest('hex').slice(0, 24)
   const out = join(scratch, id)
   const shown = (): string[] => (existsSync(out) ? walk(out) : []).filter((f) => /\.(glb|dds)$/i.test(f)).sort((a, b) => (/\.glb$/i.test(a) ? 0 : 1) - (/\.glb$/i.test(b) ? 0 : 1))
   const saved = join(out, 'materials.json')
@@ -50,40 +52,74 @@ export function previewBeth(places: Places, archive: string | null, entry: strin
     if (!bytes) return { files: [], error: 'That file isn’t in the archive.' }
     const name = entry.split('/').pop()!
     if (/\.dds$/i.test(name)) {
-      writeFileSync(join(out, name), bytes)
-      return { id, files: [name] }
+      const file = previewName(name.replace(/\.dds$/i, ''), 'dds')
+      writeFileSync(join(out, file), bytes)
+      return { id, files: [file] }
     }
     if (!/\.nif$/i.test(name)) return { files: [], error: 'Only meshes (.nif) and textures (.dds) can be shown.' }
     const shapes = readNif(bytes)
     const finder = new Finder(places, archive)
     const materials: NonNullable<AssetPreview['materials']> = {}
-    const pictures: string[] = []
+    // Each texture once, by its path: two in different folders can have the same name.
+    const pictures = new Map<string, string | undefined>()
+    const names = new Set<string>()
+    let room = MAX_TEXTURES
+    const picture = (path: string | undefined): string | undefined => {
+      if (!path) return undefined
+      // The game reads .dds, whatever its mesh says (some still name the .tga it was made from).
+      const dds = path.replace(/\.\w{3}$/, '.dds')
+      const key = dds.replace(/\\/g, '/').toLowerCase()
+      if (pictures.has(key)) return pictures.get(key)
+      let made: string | undefined
+      const tex = room > 0 ? finder.find(dds, ['textures/']) : null
+      if (tex && (room -= tex.length) >= 0) {
+        made = `tex/${previewName(key.split('/').pop()!.replace(/\.dds$/, ''), 'dds', names)}`
+        mkdirSync(join(out, 'tex'), { recursive: true })
+        writeFileSync(join(out, made), tex)
+      }
+      pictures.set(key, made)
+      return made
+    }
     const meshes = shapes.map((s, i) => {
       const material = `${s.name} ${i}`
-      let paths = s.textures.filter(Boolean)
+      let paths = s.textures
       if (!paths[0] && s.material) {
         const mat = finder.find(s.material, ['materials/'])
         if (mat) paths = materialTextures(mat)
       }
-      const diffuse = paths[0]
-      if (diffuse) {
-        const tex = finder.find(diffuse, ['textures/'])
-        if (tex) {
-          const file = `tex/${diffuse.replace(/\\/g, '/').split('/').pop()}`
-          if (!pictures.includes(file)) { mkdirSync(join(out, 'tex'), { recursive: true }); writeFileSync(join(out, ...file.split('/')), tex); pictures.push(file) }
-          materials[material] = { color: file }
-        }
-      }
+      const color = picture(paths[0])
+      const normal = picture(normalOf(paths))
+      if (color || normal) materials[material] = { color, normal }
       return { name: s.name, material, positions: s.positions, normals: s.normals, uvs: s.uvs, indices: s.indices }
     })
     // Bethesda's up is Z; the viewer's is Y.
     writeFileSync(join(out, 'model.glb'), writeGlb(meshes, [-Math.SQRT1_2, 0, 0, Math.SQRT1_2]))
     writeFileSync(saved, JSON.stringify(materials))
-    return { id, files: ['model.glb', ...pictures], materials }
+    return { id, files: ['model.glb', ...[...pictures.values()].filter((f) => f !== undefined)], materials }
   } catch (e) {
     rmSync(out, { recursive: true, force: true })
     return { files: [], error: (e as Error).message.slice(0, 400) }
   }
+}
+
+/** A mesh's textures together: past this it's plain where they'd go. */
+const MAX_TEXTURES = 512 << 20
+const MAX_TEXTURE = 256 << 20
+
+/**
+ * Which of a shape's textures is its normal map: named _n, or else the second, where shaders keep
+ * it. Not one in the model's own directions (_msn, on Skyrim's bodies), which would light it wrong.
+ */
+export function normalOf(paths: string[]): string | undefined {
+  const rest = paths.slice(1).filter((p) => /\.\w{3}$/.test(p))
+  return rest.find((p) => /_n\.\w{3}$/i.test(p)) ?? (paths[1] && !/_(msn|s|g|m|e|sk|em|d)\.\w{3}$/i.test(paths[1]) ? paths[1] : undefined)
+}
+
+/** The mod's files as they are now, in short: different after any change. */
+function stateOf(mod: string): string {
+  const hash = createHash('sha256')
+  for (const f of walk(mod)) { const st = statSync(join(mod, ...f.split('/'))); hash.update(`${f}|${st.size}|${st.mtimeMs}\n`) }
+  return hash.digest('hex')
 }
 
 function fromArchive(archive: BethArchive, path: string): Buffer | null {
@@ -102,13 +138,19 @@ class Finder {
     this.archives = [...new Set(files)].map((f) => { let a: BethArchive | null | undefined; return () => { if (a === undefined) { try { a = readArchive(f) } catch { a = null } } return a } })
   }
 
+  /** The file's bytes; null when it isn't anywhere, or the mesh names something that isn't a place in the game. */
   find(path: string, prefixes: string[]): Buffer | null {
+    try { return this.look(path, prefixes) } catch { return null }
+  }
+
+  private look(path: string, prefixes: string[]): Buffer | null {
     const clean = path.replace(/\\/g, '/').replace(/^\/+/, '').replace(/^data\//i, '')
     const tries = [clean, ...prefixes.filter((p) => !clean.toLowerCase().startsWith(p)).map((p) => `${p}${clean}`)]
     for (const t of tries) {
       for (const root of [join(this.places.mod, 'Data'), this.places.mod, join(this.places.game, 'Data')]) {
         const f = resolveCaseInsensitive(root, t)
-        if (existsSync(f) && statSync(f).isFile()) return readFileSync(f)
+        const st = existsSync(f) ? statSync(f) : undefined
+        if (st?.isFile()) return st.size > MAX_TEXTURE ? null : readFileSync(f)
       }
     }
     for (const get of this.archives) {

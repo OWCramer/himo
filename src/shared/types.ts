@@ -173,6 +173,9 @@ export interface InstalledMod {
   /** One of several files of the same mod, installed as its own entry: the file's name without
    *  its version, so an update finds the same file again. */
   part?: string
+  /** The file's name without its version, when the user chose one that isn't the page's main file:
+   *  updates stay with that one. */
+  file?: string
   name: string
   version?: string
   author?: string
@@ -184,6 +187,8 @@ export interface InstalledMod {
   files: number
   /** The key of the mod this was forked from. */
   forkedFrom?: string
+  /** The mods AI Studio made this one from, kept for its export's readme (they may be uninstalled later). */
+  credits?: StudioCredit[]
   /** Its files the user turned off: kept in its folder, not put into the game (paths). */
   off?: string[]
   /** The user said to use every variant the mod comes with (no "Pick one"). */
@@ -240,7 +245,7 @@ export interface GameDetail {
   /** The folder under the game's each mod's files go in ('' is the game's own folder), by key. */
   locations: Record<string, string>
   /** Mods in a folder the game won't load them from, and where they should go, by key
-   *  (an Unreal game's .pak mods outside Content/Paks). */
+   *  (an Unreal game's .pak mods outside Content/Paks, or .dll ones not beside its real .exe). */
   misplaced: Record<string, string>
   /** Newer versions found for its mods, by key. */
   updates: Record<string, ModUpdate>
@@ -344,6 +349,8 @@ export interface Settings {
   updateChannel: 'release' | 'dev'
   /** AI Studio: new chats ask before each change (otherwise Claude Code edits the mod's files without asking). Each chat can change its own. */
   studioAsk: boolean
+  /** The user's own AI agents may use Himo (agentAccess.ts); `ask`: installs, updates and removals wait for a yes (otherwise it's Auto). This PC only, never synced. */
+  agents?: { on: boolean; ask: boolean }
   /** Looking inside Unreal mods (Inspect), by game id: its engine version for CUE4Parse (e.g.
    *  GAME_UE4_27) and a mappings file (.usmap), which games with unversioned assets need. */
   inspect?: Record<string, { engine?: string; mappings?: string; /** The game's AES key, for reading its encrypted files along with a mod. */ aes?: string }>
@@ -353,6 +360,39 @@ export interface Settings {
   modRoots: Record<string, string>
   /** Per-game links the user set (or Himo matched), by game id. */
   links: Record<string, GameLinks>
+}
+
+/** Himo's door for the user's own AI agents, as Settings shows it. */
+export interface AgentAccess {
+  on: boolean
+  ask: boolean
+  running: boolean
+  error?: string
+  /** What to give each agent to connect it, with the key hidden (copyAgentSetup copies the real one). */
+  setups: Array<{ id: string; label: string; how: string; text: string }>
+}
+
+/** Something an agent asked for, waiting for the user's yes: a mod from a mod site, one from a link
+ *  outside them, updates, or a mod's removal. */
+export interface AgentRequest {
+  id: string
+  kind: 'install' | 'link' | 'update' | 'remove'
+  /** What the agent calls itself, if it said. */
+  client?: string
+  gameId: string
+  gameName: string
+  site: string
+  name: string
+  author: string
+  url: string
+  /** The file it chose; none: the main one. */
+  file?: string
+  /** What installs along with it; the mods an update is for. */
+  requirements: string[]
+  /** The version installed now, which this replaces. */
+  replaces?: string
+  /** Removing: Himo can't download it again (the user's own file, or their copy of a mod). */
+  forGood?: boolean
 }
 
 export interface NexusStatus {
@@ -391,6 +431,9 @@ export interface RestorePlan {
   name: string
   installed: boolean
   toInstall: SyncedSetup['mods']
+  /** The account has mods for this game that this PC doesn't: this PC's list isn't uploaded over it
+   *  until they're restored, or the user keeps this PC's. */
+  held: boolean
   /** Local and forked mods can't come from another PC. */
   skipped: string[]
 }
@@ -444,6 +487,8 @@ export interface HimoApi {
   /** Deletes what's synced for the account, then signs out. */
   deleteSyncedData(): Promise<AccountState>
   restorePlan(): Promise<RestorePlan[]>
+  /** Uploads this PC's list for a game over the account's. */
+  keepLocalSetup(appId: number): Promise<AccountState>
   restore(appIds: number[]): Promise<number>
   forkMod(gameId: string, key: string): Promise<GameDetail>
   /** Moves a mod's files to another folder under the game's (and, if asked, its new mods too). */
@@ -469,16 +514,20 @@ export interface HimoApi {
   studioProjects(): Promise<StudioSummary[]>
   studioProject(id: string): Promise<StudioProject>
   /** A new project: a copy of `fromMod` to change, or a new, empty mod. A mod that's already the
-   *  user's own copy is edited as it is, unless `newCopy`. */
-  studioCreate(gameId: string, name: string, agent: StudioAgentId, fromMod?: string, newCopy?: boolean): Promise<StudioProject>
+   *  user's own copy is edited as it is, unless `newCopy` (or `withMod`: a second mod to put into
+   *  the copy, a mashup). */
+  studioCreate(gameId: string, name: string, agent: StudioAgentId, fromMod?: string, newCopy?: boolean, withMod?: string): Promise<StudioProject>
   /** What the agent may do without asking, from the next message on. */
   studioSetPermission(projectId: string, permission: StudioPermission): Promise<StudioProject>
-  /** Sends a message; `tags` are installed mods (by key) the agent should look at. */
-  studioSend(projectId: string, text: string, tags: string[]): Promise<void>
+  /** Sends a message; `tags` are installed mods (by key) the agent should look at, `images` pictures
+   *  added to the project (by StudioImage.file). */
+  studioSend(projectId: string, text: string, tags: string[], images?: string[]): Promise<void>
+  /** Keeps a picture (PNG, JPEG, WebP or GIF) with the project, outside the mod, to send with a message. */
+  studioAddImage(projectId: string, name: string, bytes: Uint8Array): Promise<StudioImage>
   studioStop(projectId: string): Promise<void>
   /** Answers the agent's request to change something. */
   studioAnswer(projectId: string, approvalId: string, allow: boolean): Promise<void>
-  /** Puts the mod back as it was before a change. */
+  /** Puts the mod back as it was before a change; that's a change too, which can be undone. */
   studioUndo(projectId: string, changesId: string): Promise<StudioProject>
   /** Puts a project's held changes into the game. */
   studioApply(projectId: string): Promise<StudioProject>
@@ -490,7 +539,7 @@ export interface HimoApi {
   studioSuggestion(projectId: string, itemId: string, accept: boolean): Promise<StudioProject>
   /** The mod's files as they are now. */
   studioFiles(projectId: string): Promise<StudioFile[]>
-  /** Saves the mod as a .zip, where the user picks; the path, or null if they cancelled. */
+  /** Saves the mod as a .zip (with a readme of its changes and credits), where the user picks; the path, or null if they cancelled. */
   studioExport(projectId: string): Promise<string | null>
   /** Programs the agent can use that Himo doesn't ship (Unreal's .pak tools). */
   studioTools(): Promise<StudioToolStatus[]>
@@ -531,6 +580,14 @@ export interface HimoApi {
   removeCustomGame(gameId: string): Promise<void>
   /** Whether keys and the sign-in can be stored safely (false: no keyring on Linux). */
   keyringAvailable(): Promise<boolean>
+  agentAccess(): Promise<AgentAccess>
+  setAgentAccess(patch: { on?: boolean; ask?: boolean }): Promise<AgentAccess>
+  /** Copies what connects an agent, key included. */
+  copyAgentSetup(id: string): Promise<void>
+  /** Replaces the key: agents that have the old one have to be set up again. */
+  newAgentKey(): Promise<AgentAccess>
+  agentRequests(): Promise<AgentRequest[]>
+  answerAgent(id: string, allow: boolean): Promise<void>
   checkForUpdates(): Promise<UpdateState>
   installUpdate(): Promise<void>
   version(): Promise<string>
@@ -539,8 +596,9 @@ export interface HimoApi {
 export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
-  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan',
-  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan', 'keepLocalSetup',
+  'agentAccess', 'setAgentAccess', 'copyAgentSetup', 'newAgentKey', 'agentRequests', 'answerAgent',
+  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */
@@ -572,11 +630,11 @@ export interface StudioAgent {
 
 /** One entry in a Studio chat. */
 export type StudioItem =
-  | { kind: 'user'; id: string; at: string; text: string; tags: Array<{ key: string; name: string }> }
+  | { kind: 'user'; id: string; at: string; text: string; tags: Array<{ key: string; name: string }>; images?: StudioImage[] }
   | { kind: 'assistant'; id: string; at: string; text: string }
   | { kind: 'tool'; id: string; at: string; name: string; detail?: string; status: 'running' | 'done' | 'failed' }
   | { kind: 'approval'; id: string; at: string; tool: string; detail: string; status: 'waiting' | 'allowed' | 'denied' }
-  | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean; /** Made without asking: not in the game until the user puts it there. */ held?: boolean }
+  | { kind: 'changes'; id: string; at: string; before: string; after: string; files: Array<{ path: string; change: 'added' | 'changed' | 'removed' }>; undone?: boolean; /** Made without asking, or in a turn that didn't finish: not in the game until the user puts it there. */ held?: boolean; /** What it does, in a line the agent wrote for the export's readme. */ summary?: string; /** This is an Undo; the changes (by id) that were undone already before it, to go back to when it's undone itself. */ undoneBefore?: string[] }
   | { kind: 'note'; id: string; at: string; text: string; tone?: 'error' }
   /** A mod the agent suggests the mod needs (or would help): the user installs it, or not. */
   | { kind: 'suggestion'; id: string; at: string; mod: StudioSuggestedMod; why: string; requirement: boolean; status: 'open' | 'installing' | 'done' | 'dismissed' | 'failed' }
@@ -584,6 +642,12 @@ export type StudioItem =
   | { kind: 'setup'; id: string; at: string; tool: StudioToolId; why: string }
   /** A file the agent wants the user to look at (a picture, a model, a sound). */
   | { kind: 'preview'; id: string; at: string; path: string; root: 'mod' | 'work'; caption?: string }
+
+/** A picture the user put in a message, kept in Himo's data folder (never in the mod). */
+export interface StudioImage { file: string; name: string }
+
+/** A mod a project's mod was made from, for the export's readme. */
+export interface StudioCredit { name: string; author?: string; version?: string; url?: string }
 
 export interface StudioSuggestedMod {
   name: string
@@ -623,6 +687,8 @@ export interface AssetPreview {
   files: string[]
   missing?: StudioToolId
   error?: string
+  /** Said under it (that it isn't quite the thing asked for). */
+  note?: string
   /** For a mesh: the exported pictures (paths among `files`) to put on each of its materials, by
    *  the material's name in the model ('*' for any). */
   materials?: Record<string, { color?: string; normal?: string }>
@@ -638,6 +704,8 @@ export interface StudioFile {
   size: number
   /** A Unity asset bundle (known by its contents): an archive Look inside opens. */
   unity?: boolean
+  /** When it last changed, so what was shown of it before a change isn't shown after. */
+  changed?: number
 }
 
 export interface StudioProject {
@@ -656,6 +724,10 @@ export interface StudioProject {
   updatedAt: string
   running: boolean
   items: StudioItem[]
+  /** Made from two mods: the second one's name, and the files both had. */
+  mashup?: { name: string; overlaps: string[] }
+  /** The snapshot from before the turn now running, to find its changes if Himo closes meanwhile. */
+  turnStart?: string
 }
 
 /** `ask`: asks before every change. `edits`: edits the mod's files freely, asks for anything else. */
@@ -668,6 +740,8 @@ export interface HimoEvents {
   /** A Studio project changed (a message streaming in, an approval asked for…). */
   studio: StudioProject
   jobs: Job[]
+  /** What agents asked for that waits for the user's answer. */
+  'agent-requests': AgentRequest[]
   'game-changed': string
   'games-changed': void
   account: AccountState

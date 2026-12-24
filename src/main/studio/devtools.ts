@@ -233,11 +233,10 @@ export function installDevTool(id: StudioToolId): Promise<StudioToolStatus[]> {
   return work.finally(() => installing.delete(id))
 }
 
-/** Runs a tool; its output (trimmed to the end) or why it failed. */
+/** Runs a tool; its output (all of it: a listing of a game's archive is long) or why it failed. */
 export async function runDevTool(id: StudioToolId, args: string[], cwd: string, timeoutMs = 10 * 60_000): Promise<string> {
   const { stdout, stderr } = await runDevToolOutput(id, args, cwd, timeoutMs)
-  const out = `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
-  return out.length > 6000 ? `…${out.slice(-6000)}` : out
+  return `${stdout}${stderr ? `\n${stderr}` : ''}`.trim()
 }
 
 /** Like runDevTool, with what it printed and what it complained about kept apart (whole). */

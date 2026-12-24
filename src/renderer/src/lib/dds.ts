@@ -2,10 +2,15 @@ import * as THREE from 'three'
 
 const S3TC = { DXT1: THREE.RGBA_S3TC_DXT1_Format, DXT3: THREE.RGBA_S3TC_DXT3_Format, DXT5: THREE.RGBA_S3TC_DXT5_Format }
 
+/** How Himo marks a Unity texture's .dds (src/main/unity/texture.ts): its bottom row is first. */
+const BOTTOM_UP = 'HIMO bottom-up'
+
 /** A DDS file's first picture: its format as WebGL knows it, or RGBA pixels. Handles BC1–BC7. */
-export function parseDds(buf: ArrayBuffer): { width: number; height: number; format: THREE.CompressedPixelFormat | typeof THREE.RGBAFormat; data: Uint8Array; block: number; label: string } {
+export function parseDds(buf: ArrayBuffer): { width: number; height: number; format: THREE.CompressedPixelFormat | typeof THREE.RGBAFormat; data: Uint8Array; block: number; label: string; bottomUp: boolean } {
+  if (buf.byteLength < 128) throw new Error('not a DDS file')
   const h = new Int32Array(buf, 0, 32)
   if (h[0] !== 0x20534444) throw new Error('not a DDS file')
+  const bottomUp = String.fromCharCode(...new Uint8Array(buf, 32, BOTTOM_UP.length)) === BOTTOM_UP
   const height = h[3]!
   const width = h[4]!
   const pfFlags = h[20]!
@@ -42,7 +47,7 @@ export function parseDds(buf: ArrayBuffer): { width: number; height: number; for
   if (block <= 0) {
     const px = new Uint8Array(buf, offset, width * height * 4).slice()
     if (block === -1) for (let i = 0; i < px.length; i += 4) { const r = px[i]!; px[i] = px[i + 2]!; px[i + 2] = r }
-    return { width, height, format, data: px, block: 0, label }
+    return { width, height, format, data: px, block: 0, label, bottomUp }
   }
-  return { width, height, format, data: new Uint8Array(buf, offset, blocks(block)), block, label }
+  return { width, height, format, data: new Uint8Array(buf, offset, blocks(block)), block, label, bottomUp }
 }

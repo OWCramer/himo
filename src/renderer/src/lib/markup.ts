@@ -1,5 +1,5 @@
 import DOMPurify from 'dompurify'
-import { marked } from 'marked'
+import { Marked, marked } from 'marked'
 
 /** Nexus Mods descriptions are BBCode (with some HTML line breaks mixed in). */
 export function bbcodeToHtml(text: string): string {
@@ -44,6 +44,34 @@ export function bbcodeToHtml(text: string): string {
     // Nexus puts a line break after every line, lists included: drop the ones between items.
     .replace(/<br>\s*(?=<\/?(li|ul|ol)>)/g, '')
     .replace(/(<\/?(?:ul|ol)>|<\/li>)\s*<br>/g, '$1')
+}
+
+const escapeHtml = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+const chat = new Marked({
+  renderer: {
+    // Raw HTML shows as the text it is: it could bring a picture in too.
+    html: ({ text }) => escapeHtml(text),
+    image: ({ href, text }) => {
+      if (/^(data:image\/(?!svg)|himo-(studio|mod|art):)/i.test(href)) return `<img src="${escapeHtml(href)}" alt="${escapeHtml(text)}">`
+      const name = escapeHtml(text || 'a picture')
+      return /^https?:/i.test(href) ? `<a href="${escapeHtml(href)}">Picture: ${name}</a>` : `Picture: ${name}`
+    },
+  },
+})
+
+/**
+ * What an agent wrote, as HTML that loads nothing from the web by itself: a mod it read could
+ * have talked it into a picture whose address carries what it saw on this computer. Pictures on
+ * the web become links; ones in the text itself, or Himo's own, show.
+ */
+export function chatMarkdown(text: string): string { return chat.parse(text, { async: false }) as string }
+
+export function chatHtml(text: string): string {
+  return DOMPurify.sanitize(chatMarkdown(text), {
+    FORBID_TAGS: ['style', 'iframe', 'form', 'input', 'button', 'script', 'object', 'embed', 'video', 'audio', 'picture', 'source', 'svg', 'math'],
+    FORBID_ATTR: ['style', 'class', 'id', 'width', 'height', 'srcset', 'background', 'poster'],
+    ALLOWED_URI_REGEXP: /^(?:https?:|#|himo-(?:studio|mod|art):)/i,
+  })
 }
 
 /** A mod description as safe HTML: no scripts, styles, frames or forms; links open outside. */

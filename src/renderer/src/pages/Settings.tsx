@@ -7,6 +7,7 @@ import { Button, Card, Input, Segmented, Spinner, Switch } from '../components/u
 import { toast } from '../App'
 import { ToolRow, useStudioTools } from '../components/studio/Tools'
 import { SiteSwitches } from '../components/Sources'
+import { AgentAccessRows } from '../components/Agents'
 
 export function SettingsPage() {
   const { data: settings } = useSettings()
@@ -60,6 +61,8 @@ export function SettingsPage() {
           </Row>
           <StudioToolsRow />
         </Section>
+
+        <Section title="Other AI agents"><AgentAccessRows /></Section>
 
         <UpdatesSection />
       </div>

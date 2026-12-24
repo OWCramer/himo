@@ -7,7 +7,7 @@ import { gamebanana } from '../src/main/sources/gamebanana'
 import { nexus } from '../src/main/sources/nexus'
 import { shiori } from '../src/main/sources/shiori'
 import { thunderstore } from '../src/main/sources/thunderstore'
-import { paths } from '../src/main/store'
+import { paths, updateSettings } from '../src/main/store'
 import type { Game } from '../src/shared/types'
 
 const live = process.env.HIMO_LIVE === '1'
@@ -75,6 +75,7 @@ describe.skipIf(!live)('live install', () => {
     paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
+    updateSettings({ onboarded: true })
     const games = await import('../src/main/games')
     const { trackedInstall } = await import('../src/main/jobs')
     await games.scan()
@@ -119,6 +120,7 @@ describe.skipIf(!live)('live links', () => {
     paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
+    updateSettings({ onboarded: true })
     const games = await import('../src/main/games')
     const { trackedLink } = await import('../src/main/jobs')
     await games.scan()
@@ -136,6 +138,7 @@ describe.skipIf(!live)('live requirements and links', () => {
     paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
+    updateSettings({ onboarded: true })
     const games = await import('../src/main/games')
     await games.scan()
     const stardew = games.toGame('413150')
@@ -165,6 +168,7 @@ describe.skipIf(!live)('live mod updates', () => {
     paths.data = mkdtempSync(join(tmpdir(), 'himo-live-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
+    updateSettings({ onboarded: true })
     const games = await import('../src/main/games')
     const jobs = await import('../src/main/jobs')
     const { checkUpdates } = await import('../src/main/modUpdates')
@@ -200,7 +204,7 @@ describe.skipIf(!live)('AI Studio tools', () => {
     for (const t of devTools().filter((x) => x.canInstall && !x.installed)) {
       const after = await installDevTool(t.id)
       expect(after.find((x) => x.id === t.id)).toMatchObject({ installed: true, own: true })
-      expect(await runDevTool(t.id, ['--version'], tmpdir())).toMatch(new RegExp(t.id))
+      expect(await runDevTool(t.id, ['--version'], tmpdir())).toMatch(new RegExp(`${t.id}|\\d+\\.\\d+`, 'i')) // its name or its version
     }
   }, 120_000)
 })

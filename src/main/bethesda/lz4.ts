@@ -9,6 +9,9 @@
 
 const damaged = (): never => { throw new Error('The compressed data is damaged.') }
 
+/** LZ4 packs 255 to 1 at best: a size past that is made up, and not worth making room for. */
+function fits(src: Buffer, size: number): void { if (size > src.length * 255) damaged() }
+
 /** Decodes one block into `out` from `start`; matches may reach back into what's already there
  *  (a frame's earlier blocks, when they're linked). Returns where it stopped. */
 function blockInto(src: Buffer, out: Buffer, start: number): number {
@@ -38,6 +41,7 @@ function blockInto(src: Buffer, out: Buffer, start: number): number {
 
 /** One LZ4 block, whose size once decompressed is known. */
 export function lz4Block(src: Buffer, size: number): Buffer {
+  fits(src, size)
   const out = Buffer.alloc(size)
   const end = blockInto(src, out, 0)
   return end === size ? out : out.subarray(0, end)
@@ -46,6 +50,7 @@ export function lz4Block(src: Buffer, size: number): Buffer {
 /** An LZ4 frame (magic 0x184D2204), whose size once decompressed is known. */
 export function lz4Frame(src: Buffer, size: number): Buffer {
   if (src.length < 7 || src.readUInt32LE(0) !== 0x184d2204) throw new Error('Not LZ4 data.')
+  fits(src, size)
   const flg = src[4]!
   let i = 6 + ((flg & 0x08) ? 8 : 0) + ((flg & 0x01) ? 4 : 0) + 1 // FLG, BD, content size, dictionary id, header checksum
   const blockChecksum = (flg & 0x10) !== 0

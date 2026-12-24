@@ -23,6 +23,13 @@ export type Layout = (relative: string) => string | null
 
 const BEPINEX_DIRS = ['plugins', 'patchers', 'config', 'core', 'monomod']
 
+/** Folders that mean something under a Bethesda game's Data/, whether or not the game has them yet. */
+const DATA_DIRS = ['textures', 'meshes', 'scripts', 'interface', 'sound', 'music', 'video', 'strings', 'seq', 'materials', 'shadersfx', 'lodsettings', 'grass', 'dialogueviews', 'facegen', 'geometries', 'particles', 'planetdata', 'terrain', 'vis', 'menus', 'fonts', 'shaders', 'trees', 'distantlod', 'source', 'mcm', 'calientetools', 'skse', 'f4se', 'sfse', 'nvse', 'fose', 'obse']
+
+/** The file that makes a folder one mod, for games that read each mod from a folder of its own
+ *  (SMAPI's manifest.json, Bannerlord's SubModule.xml). */
+const MOD_MARKER = /^(manifest\.json|submodule\.xml)$/i
+
 function children(dir: string): string[] {
   try {
     return readdirSync(dir).filter((n) => !n.startsWith('.') && n !== '__MACOSX' && n.toLowerCase() !== 'thumbs.db')
@@ -45,6 +52,22 @@ export function unrealProject(install: string): string | undefined {
   return children(install).find((n) => n.toLowerCase() !== 'engine' && isDir(join(install, n, 'Content', 'Paks')))
 }
 
+/**
+ * The folder of an Unreal game's real .exe (<Project>/Binaries/Win64, or WinGDK for Game Pass).
+ * The .exe in the game's own folder only starts that one, so a .dll beside it is never loaded.
+ */
+export function unrealExeFolder(install: string): string | undefined {
+  const project = unrealProject(install)
+  return project && ['Win64', 'WinGDK'].map((b) => `${project}/Binaries/${b}`)
+    .find((dir) => children(resolveCaseInsensitive(install, dir)).some((n) => /\.exe$/i.test(n)))
+}
+
+/** Whether a mod is one the game loads as a .dll beside its .exe (xinput1_3.dll, dxgi.dll, an ASI
+ *  loader's .asi…): it has one loose, and no folder that says where the rest goes. */
+export function besideExe(files: string[], install: string): boolean {
+  return files.some((f) => /^[^/]+\.(dll|asi)$/i.test(f)) && !files.some((f) => f.includes('/') && has(install, f.split('/')[0]!))
+}
+
 function allFiles(dir: string, prefix = ''): string[] {
   const out: string[] = []
   for (const n of children(dir)) {
@@ -55,14 +78,16 @@ function allFiles(dir: string, prefix = ''): string[] {
   return out
 }
 
-/** Steps into lone wrapper folders (MyMod-v2/), but not into one the game itself has. */
-function contentRoot(unpacked: string, install: string, keep: string[]): string {
+/** Steps into lone wrapper folders (MyMod-v2/), but not into one that says where its files go:
+ *  one the game (or its mod folder) has, one that's known, or a mod's own folder. */
+function contentRoot(unpacked: string, install: string, keep: string[], modRoot?: string): string {
   let root = unpacked
   while (true) {
     const items = children(root)
     if (items.length !== 1 || !isDir(join(root, items[0]!))) return root
     const name = items[0]!
     if (has(install, name) || keep.some((k) => k.toLowerCase() === name.toLowerCase())) return root
+    if (modRoot && (has(join(install, modRoot), name) || children(join(root, name)).some((n) => MOD_MARKER.test(n)))) return root
     root = join(root, name)
   }
 }
@@ -76,8 +101,8 @@ function contentRoot(unpacked: string, install: string, keep: string[]): string 
  */
 export function planLayout(unpacked: string, install: string, profile: GameProfile, hints: LayoutHints): { root: string; map: Layout } {
   const bepinex = profile.loader === 'bepinex' || hints.source === 'thunderstore'
-  const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : [])]
-  let root = contentRoot(unpacked, install, keep)
+  const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : []), ...(profile.modRoot?.toLowerCase() === 'data' ? DATA_DIRS : []), ...(bepinex ? BEPINEX_DIRS : [])]
+  let root = contentRoot(unpacked, install, keep, bepinex ? undefined : profile.modRoot)
   if (hints.strip) {
     const inner = has(root, hints.strip)
     if (inner && isDir(join(root, inner))) root = join(root, inner)
@@ -144,6 +169,8 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
     if (!lower.includes(unreal.toLowerCase()) && files.some((f) => PAK.test(f)) && files.every((f) => PAK.test(f) || DOCS.test(f))) {
       return under(`${paks}/~mods`)
     }
+    const exe = unrealExeFolder(install)
+    if (exe && besideExe(files, install)) return under(exe)
   }
 
   // The archive mirrors the game's folders: it goes in at the root.

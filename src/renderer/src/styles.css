@@ -10,7 +10,7 @@
   --line: #e0d8cc;
   --text: #221d26;
   --muted: #6e6676;
-  --faint: #9a92a2;
+  --faint: #766e7e;
   --accent: #c2344b;
   --accent-hover: #a82a3f;
   --accent-soft: #f6dfe2;
@@ -31,7 +31,7 @@
     --line: #322c39;
     --text: #f2eef5;
     --muted: #a59dae;
-    --faint: #77707f;
+    --faint: #8f8797;
     --accent: #e55a70;
     --accent-hover: #ef7083;
     --accent-soft: #3a1f27;
@@ -79,6 +79,11 @@ body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
   overflow: hidden;
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
 }
 
 input,

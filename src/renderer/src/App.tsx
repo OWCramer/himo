@@ -14,6 +14,7 @@ import { AccountPage } from './pages/Account'
 import { SettingsPage } from './pages/Settings'
 import { ModDrawer } from './components/ModDrawer'
 import { Onboarding } from './components/Sources'
+import { AgentRequests } from './components/Agents'
 
 const mac = himo.platform === 'darwin'
 
@@ -46,6 +47,7 @@ export function App() {
       </main>
       <ModDrawer />
       <ConfirmInstall />
+      <AgentRequests />
       <Onboarding />
       <ScrollMemory />
       <Toasts />
@@ -95,7 +97,7 @@ function Sidebar() {
   const active = jobs?.filter((j) => !['done', 'failed', 'cancelled'].includes(j.status)).length ?? 0
   const modded = (games ?? []).filter((g) => g.mods > 0)
   const item = ({ isActive }: { isActive: boolean }) =>
-    cx('flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')
+    cx('flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', isActive ? 'bg-surface text-text shadow-sm dark:bg-surface-3' : 'text-muted hover:bg-surface/60 hover:text-text')
   return (
     <aside className={cx('flex w-60 shrink-0 flex-col border-r border-line bg-surface-2/60', mac ? 'pt-10' : 'pt-0')}>
       <div className={cx('drag flex items-center gap-2 px-5', mac ? 'pb-4' : 'h-14')}>
@@ -123,7 +125,7 @@ function Sidebar() {
           <div className="mt-6 px-6 pb-1.5 text-[11px] font-semibold tracking-wider text-faint uppercase">Modded</div>
           <div className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-3 pb-4">
             {modded.map((g) => (
-              <NavLink key={g.id} to={`/game/${encodeURIComponent(g.id)}`} className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-surface text-text shadow-sm' : 'text-muted hover:bg-surface/60 hover:text-text')}>
+              <NavLink key={g.id} to={`/game/${encodeURIComponent(g.id)}`} className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-surface text-text shadow-sm dark:bg-surface-3' : 'text-muted hover:bg-surface/60 hover:text-text')}>
                 <GameArt game={g} label={false} kind="header" className="h-6 w-12 shrink-0 rounded" />
                 <span className="truncate">{g.name}</span>
                 <span className="ml-auto text-xs text-faint">{g.enabled}</span>
@@ -188,7 +190,7 @@ function Toasts() {
         <div key={t.id} className={cx('pointer-events-auto flex items-start gap-2 rounded-xl border bg-surface p-3 text-sm shadow-lg', t.kind === 'error' ? 'border-danger/40' : 'border-line')}>
           <span className={cx('mt-1.5 size-2 shrink-0 rounded-full', t.kind === 'error' ? 'bg-danger' : t.kind === 'success' ? 'bg-ok' : 'bg-accent')} />
           <span className="selectable flex-1">{t.message}</span>
-          <button className="text-faint hover:text-text" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}><X className="size-3.5" /></button>
+          <button aria-label="Dismiss" className="text-faint hover:text-text" onClick={() => setToasts((all) => all.filter((x) => x.id !== t.id))}><X className="size-3.5" /></button>
         </div>
       ))}
     </div>

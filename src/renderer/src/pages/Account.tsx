@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, CloudUpload, History, LogOut, Trash2 } from 'lucide-react'
 import type { SignInProvider } from '@shared/types'
@@ -76,8 +76,18 @@ export function AccountPage() {
 function Restore({ lastSync }: { lastSync?: string }) {
   // Asked again after each sync, so it shows what the account has now.
   const plan = useQuery({ queryKey: ['restore-plan', lastSync], queryFn: () => himo.restorePlan() })
+  const client = useQueryClient()
   const [picked, setPicked] = useState<number[] | null>(null)
   const [busy, setBusy] = useState(false)
+  // Reading it takes in the account's settings too.
+  useEffect(() => { if (plan.data) void client.invalidateQueries({ queryKey: ['settings'] }) }, [plan.data, client])
+  async function keep(appId: number) {
+    try {
+      client.setQueryData(['account'], await himo.keepLocalSetup(appId))
+      await plan.refetch()
+    } catch (e) { toast('error', errorText(e)) }
+  }
+  const held = (plan.data ?? []).some((p) => p.held)
   const restorable = (plan.data ?? []).filter((p) => p.installed && p.toInstall.length > 0)
   const chosen = picked ?? restorable.map((p) => p.appId)
 
@@ -88,12 +98,14 @@ function Restore({ lastSync }: { lastSync?: string }) {
         <div className="text-sm text-muted">Nothing synced yet.</div>
       ) : (
         <>
+          {held && <div className="mb-3 text-sm text-muted">Your account has mods this PC doesn’t. Until you restore them, or keep this PC’s list, changes to those games here aren’t synced.</div>}
           {restorable.length === 0 && <div className="mb-2 text-sm text-muted">Everything’s installed on this PC.</div>}
           <div className="flex flex-col gap-1">
             {(plan.data ?? []).map((p) => {
               const canRestore = p.installed && p.toInstall.length > 0
               return (
-                <label key={p.appId} className={cx('flex items-center gap-3 rounded-lg px-2 py-1.5 text-sm', canRestore && 'hover:bg-surface-2')}>
+                <div key={p.appId} className={cx('flex items-center gap-2 rounded-lg px-2 py-1.5 text-sm', canRestore && 'hover:bg-surface-2')}>
+                <label className="flex min-w-0 flex-1 items-center gap-3">
                   {/* A checkbox only for games with mods to restore; the rest just show where they stand. */}
                   {canRestore
                     ? <input type="checkbox" className="accent-[var(--accent)]" checked={chosen.includes(p.appId)} onChange={(e) => setPicked(e.target.checked ? [...chosen, p.appId] : chosen.filter((x) => x !== p.appId))} />
@@ -104,6 +116,8 @@ function Restore({ lastSync }: { lastSync?: string }) {
                     {p.skipped.length > 0 && ` · ${p.skipped.length} local or forked skipped`}
                   </span>
                 </label>
+                {p.held && <Button size="sm" variant="ghost" onClick={() => void keep(p.appId)}>Keep This PC’s</Button>}
+                </div>
               )
             })}
           </div>

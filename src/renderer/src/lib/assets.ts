@@ -63,3 +63,10 @@ export function assetSummary(assets: PakAsset[]): string {
   for (const a of assets) counts.set(a.kind, (counts.get(a.kind) ?? 0) + 1)
   return [...counts.entries()].map(([k, n]) => `${n} ${KIND_LABELS[k][n === 1 ? 0 : 1]}`).join(' · ')
 }
+
+/** The mod's files as they are now, in short: different after any change to one, so what was read before it isn't shown after. */
+export function filesVersion(files: Array<{ path: string; size: number; changed?: number }>): string {
+  let h = 5381
+  for (const f of files) { const s = `${f.path}|${f.size}|${f.changed ?? 0}`; for (let i = 0; i < s.length; i++) h = (Math.imul(h, 33) ^ s.charCodeAt(i)) >>> 0 }
+  return `${files.length}-${h.toString(36)}`
+}

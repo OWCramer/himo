@@ -8,7 +8,7 @@
  * mesh Himo read itself in the same viewer as the rest.
  */
 
-export interface GlbMesh { name: string; material: string; positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; indices: Uint16Array }
+export interface GlbMesh { name: string; material: string; positions: Float32Array; normals?: Float32Array; uvs?: Float32Array; indices: Uint16Array | Uint32Array }
 
 export function writeGlb(meshes: GlbMesh[], rootRotation?: [number, number, number, number]): Buffer {
   const chunks: Buffer[] = []
@@ -31,6 +31,8 @@ export function writeGlb(meshes: GlbMesh[], rootRotation?: [number, number, numb
   const materials: string[] = []
   const meshes_: Array<Record<string, unknown>> = []
   for (const m of meshes) {
+    // A damaged mesh's numbers that aren't: glTF has no way to say them.
+    for (const list of [m.positions, m.normals, m.uvs]) if (list) for (let i = 0; i < list.length; i++) if (!Number.isFinite(list[i]!)) list[i] = 0
     const count = m.positions.length / 3
     const min = [Infinity, Infinity, Infinity]
     const max = [-Infinity, -Infinity, -Infinity]
@@ -38,7 +40,7 @@ export function writeGlb(meshes: GlbMesh[], rootRotation?: [number, number, numb
     const attributes: Record<string, number> = { POSITION: accessor(add(m.positions, 34962), count, 'VEC3', 5126, { min, max }) }
     if (m.normals) attributes.NORMAL = accessor(add(m.normals, 34962), count, 'VEC3', 5126)
     if (m.uvs) attributes.TEXCOORD_0 = accessor(add(m.uvs, 34962), count, 'VEC2', 5126)
-    const indices = accessor(add(m.indices, 34963), m.indices.length, 'SCALAR', 5123)
+    const indices = accessor(add(m.indices, 34963), m.indices.length, 'SCALAR', m.indices instanceof Uint32Array ? 5125 : 5123)
     let material = materials.indexOf(m.material)
     if (material < 0) { materials.push(m.material); material = materials.length - 1 }
     meshes_.push({ name: m.name, primitives: [{ attributes, indices, material }] })

@@ -43,7 +43,15 @@ Deno.serve(async (req) => {
   return new Response('Not found', { status: 404 })
 })
 
-async function signIn(query: URLSearchParams): Promise<string> {
+async function signIn(received: URLSearchParams): Promise<string> {
+  // One value per field, and the same ones checked here and sent to Steam. With a field given twice,
+  // this could read one value (someone else's Steam ID) while Steam confirms the other.
+  const query = new Map<string, string>()
+  for (const [k, v] of received) {
+    if (!k.startsWith('openid.')) continue
+    if (query.has(k)) throw new Error('Steam’s answer was malformed.')
+    query.set(k, v)
+  }
   // The answer must be for us, and Steam must confirm it signed it.
   if (query.get('openid.mode') !== 'id_res') throw new Error('Steam sign-in was cancelled.')
   if (query.get('openid.return_to') !== `${base}/callback`) throw new Error('Steam answered for another site.')
@@ -59,8 +67,7 @@ async function signIn(query: URLSearchParams): Promise<string> {
   const nonce = query.get('openid.response_nonce') ?? ''
   const madeAt = Date.parse(nonce.slice(0, 20))
   if (!madeAt || Math.abs(Date.now() - madeAt) > 5 * 60_000) throw new Error('That Steam sign-in expired. Try again.')
-  const check = new URLSearchParams()
-  for (const [k, v] of query) if (k.startsWith('openid.')) check.set(k, v)
+  const check = new URLSearchParams([...query])
   check.set('openid.mode', 'check_authentication')
   const verdict = await (await fetch(STEAM, { method: 'POST', body: check, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } })).text()
   if (!/is_valid\s*:\s*true/.test(verdict)) throw new Error('Steam couldn’t confirm the sign-in.')

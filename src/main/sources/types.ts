@@ -34,6 +34,8 @@ export interface ResolvedInstall {
   dependencies?: Array<{ modId: string; fileId?: string }>
   /** A Windows installer (.exe) to run instead of unpacking (Shiori patches). */
   installer?: boolean
+  /** The file's name without its version, when it isn't the page's main one (see files.ts). */
+  file?: string
   /** Which of the mod's files this is, when several are installed side by side (see partKey). */
   part?: string
 }

@@ -37,12 +37,14 @@ export function useLiveUpdates(): void {
       himo.on('account', (account) => client.setQueryData(['account'], account)),
       himo.on('game-changed', (id) => {
         void client.invalidateQueries({ queryKey: ['game', id] })
+        void client.invalidateQueries({ queryKey: ['mod-files', id] })
         void client.invalidateQueries({ queryKey: ['games'] })
       }),
       himo.on('games-changed', () => void client.invalidateQueries({ queryKey: ['games'] })),
       himo.on('studio', (p) => {
         client.setQueryData(['studio', p.id], p)
         void client.invalidateQueries({ queryKey: ['studio-projects'] })
+        void client.invalidateQueries({ queryKey: ['mod-files', p.gameId] })
       }),
     ]
     return () => offs.forEach((off) => off())

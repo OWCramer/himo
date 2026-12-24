@@ -7,11 +7,12 @@ import { known } from './catalog'
 import { customArtPath } from './art'
 import { engineOf, ue4ssFolder, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
-import { afterDeploy, deploy, deployState, purge } from './mods/deploy'
+import { afterDeploy, deploy, deployState, doneEditing, purge, startEditing } from './mods/deploy'
 import { bethesdaGame, userFolders, type BethesdaGame } from './bethesda/games'
 import { bethesdaInfo, enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
+import { besideExe, unrealExeFolder } from './mods/layout'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
@@ -22,8 +23,9 @@ import { otherLaunchers } from './launchers/others'
 import { steamAppIdFor } from './launchers/steamMatch'
 import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
 import type { FoundGame, LocalGame } from './launchers/types'
+import { creditsOf } from './studio/share'
 import { devEnv, readJson, paths, setGameLinks, settings, sourceOn, updateSettings, writeJson } from './store'
-import { existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
 interface Entry { game: LocalGame; folder: GameFolder }
@@ -47,6 +49,7 @@ export async function scan(): Promise<Game[]> {
     windowsBuild: s.windowsBuild,
     bottle: s.bottle,
     steamRoot: s.steamRoot,
+    library: s.library,
     // On the game's drive (hardlinks need that), outside Steam's folders; see mods/location.ts.
     stagingRoot: stagingRoot({ library: s.library, steamRoot: s.steamRoot, appId: s.appId, id: gameId(s) }),
     launch: `steam://rungameid/${s.appId}`,
@@ -142,14 +145,15 @@ export function detail(id: string): GameDetail {
   const state = e.folder.load()
   const engine = engineOf(e.game.installPath)
   const locations = Object.fromEntries(state.mods.map((m) => [m.key, commonFolder(e.folder.files(m.key))]))
-  // Unreal games only load .pak mods from under Content/Paks.
+  // Unreal games only load .pak mods from under Content/Paks, and .dll ones from beside the real .exe.
+  const exeFolder = engine.unreal ? unrealExeFolder(e.game.installPath) : undefined
   const misplaced: Record<string, string> = {}
   if (engine.unreal) {
     for (const m of state.mods) {
       const files = e.folder.files(m.key)
       if (files.length && files.every((f) => /\.(pak|utoc|ucas|sig|txt|md)$/i.test(f)) && files.some((f) => /\.pak$/i.test(f)) && !/(^|\/)content\/paks(\/|$)/i.test(locations[m.key] ?? '')) {
         misplaced[m.key] = `${engine.unreal}/Content/Paks/~mods`
-      }
+      } else if (exeFolder && besideExe(files, e.game.installPath)) misplaced[m.key] = exeFolder
     }
   }
   const profiles = currentProfiles(state)
@@ -180,7 +184,10 @@ function bethesdaOf(id: string): { game: BethesdaGame; file: string | null; ini:
   const e = entry(id)
   const game = bethesdaGame(e.game.installPath, e.game.appId)
   if (!game) return null
-  const folders = userFolders(toGame(id), paths.documents)
+  // A made-up Steam library (tests, the smoke test) has made-up user folders: never the user's own
+  // plugins.txt and .ini files.
+  const fake = devEnv('HIMO_STEAM_ROOT')
+  const folders = fake ? { local: join(fake, 'user', 'Local'), documents: join(fake, 'user', 'Documents') } : userFolders(e.game, paths.documents)
   return {
     game,
     file: pluginsFile(game, folders),
@@ -390,13 +397,16 @@ export function deleteProfile(id: string, profileId: string): Promise<GameDetail
 /** A mod for AI Studio to work on: a copy of `from` (turned on in its place), or a new empty
  *  mod. A mod that's already the user's own copy (a fork) is worked on as it is, unless
  *  `newCopy`. Returns its key. */
-export function studioMod(id: string, name: string, from?: string, newCopy = false): Promise<string> {
+export function studioMod(id: string, name: string, from?: string, newCopy = false, withMod?: string): Promise<string> {
   return serial(id, () => {
     const folder = folderOf(id)
     const s = folder.load()
     const original = from ? s.mods.find((m) => m.key === from) : undefined
     if (from && !original) throw new Error('That mod isn’t installed.')
-    if (original?.source === 'fork' && !newCopy) {
+    // A mashup: a second mod's files go into the copy too, where the first doesn't have them.
+    const second = withMod ? s.mods.find((m) => m.key === withMod) : undefined
+    if (withMod && (!second || !original || second === original)) throw new Error('Pick two different installed mods to combine.')
+    if (original?.source === 'fork' && !newCopy && !second) {
       if (!original.enabled) folder.save({ ...s, mods: s.mods.map((m) => (m.key === original.key ? { ...m, enabled: true } : m.key === original.forkedFrom ? { ...m, enabled: false } : m)) })
       notify('game-changed', id)
       return original.key
@@ -404,6 +414,15 @@ export function studioMod(id: string, name: string, from?: string, newCopy = fal
     let key: string
     if (original) key = folder.fork(original.key)
     else { key = newKey(); mkdirSync(folder.modDir(key), { recursive: true }) }
+    if (second) {
+      const has = new Set(folder.files(key).map((f) => f.toLowerCase()))
+      for (const f of folder.activeFiles(second)) {
+        if (has.has(f.toLowerCase())) continue
+        const to = join(folder.modDir(key), ...f.split('/'))
+        mkdirSync(dirname(to), { recursive: true })
+        copyFileSync(join(folder.modDir(second.key), ...f.split('/')), to)
+      }
+    }
     const mod: InstalledMod = {
       ...(original ?? {}),
       key,
@@ -417,12 +436,13 @@ export function studioMod(id: string, name: string, from?: string, newCopy = fal
       enabled: true,
       priority: Math.max(0, ...s.mods.map((m) => m.priority)) + 1,
       installedAt: new Date().toISOString(),
-      files: original?.files ?? 0,
+      files: second ? folder.files(key).length : original?.files ?? 0,
       dependency: undefined,
       loader: undefined,
-      requires: original?.requires,
+      requires: second?.requires ? [...(original?.requires ?? []), ...second.requires] : original?.requires,
+      credits: [original, second].flatMap((m) => (m ? creditsOf(s.mods, m) : [])),
     }
-    const mods = [...s.mods.map((m) => (m.key === from ? { ...m, enabled: false } : m)), mod]
+    const mods = [...s.mods.map((m) => (m.key === from || m === second ? { ...m, enabled: false } : m)), mod]
     folder.save({ ...s, mods })
     notify('game-changed', id)
     return key
@@ -509,14 +529,24 @@ export function deleteFiles(id: string, key: string, paths: string[]): Promise<G
   })
 }
 
-/** After an agent changed a mod's files: its file count, and the game redeployed if Himo deploys by itself. */
-export function modEdited(id: string, key: string): Promise<GameDetail> {
+/** An agent is about to edit a mod in its folder: until editEnds, that can't change the game (see deploy.ts). */
+export function editStarts(id: string, key: string): Promise<void> {
+  return serial(id, () => startEditing(folderOf(id), key))
+}
+
+export function editEnds(id: string, key: string): Promise<void> {
+  return serial(id, () => { const folder = folderOf(id); doneEditing(folder, folder.load(), key) })
+}
+
+/** After an agent changed a mod's files: its file count, and the game redeployed if Himo deploys by
+ *  itself, or the user said to put the changes in (`put`). */
+export function modEdited(id: string, key: string, put = false): Promise<GameDetail> {
   return serial(id, () => {
     const folder = folderOf(id)
     let s = folder.load()
     s = { ...s, mods: s.mods.map((m) => (m.key === key ? { ...m, files: folder.files(key).length } : m)) }
     folder.save(s)
-    if (s.deployment && settings().autoDeploy && s.mods.find((m) => m.key === key)?.enabled) s = deploy(folder, s)
+    if ((put || (s.deployment && settings().autoDeploy)) && s.mods.find((m) => m.key === key)?.enabled) s = deploy(folder, s)
     notify('game-changed', id)
     return detail(id)
   })
@@ -545,12 +575,17 @@ export function forkMod(id: string, key: string): Promise<GameDetail> {
   }, true)
 }
 
+const SITES: ReadonlySet<string> = new Set(['nexus', 'gamebanana', 'thunderstore', 'shiori'])
+
 /** Adds (or updates) a staged mod in a game's record and deploys. */
 export function addMod(id: string, mod: InstalledMod, replacing?: string): Promise<GameDetail> {
   return serial(id, () => {
     const folder = folderOf(id)
     let state = folder.load()
-    const old = replacing ? state.mods.find((m) => m.key === replacing) : undefined
+    const wasDeployed = !!state.deployment
+    // The same mod may have been installed by another job since this one began (a shared dependency).
+    const old = (replacing ? state.mods.find((m) => m.key === replacing) : undefined)
+      ?? (SITES.has(mod.source) ? state.mods.find((m) => m.source === mod.source && m.sourceId === mod.sourceId && (m.part ?? '') === (mod.part ?? '')) : undefined)
     if (old) {
       state = purge(folder, state)
       // An update keeps what the user turned off (the files that are still there) and their choice of variants.
@@ -560,10 +595,18 @@ export function addMod(id: string, mod: InstalledMod, replacing?: string): Promi
     } else {
       mod = { ...mod, priority: Math.max(0, ...state.mods.map((m) => m.priority)) + 1 }
     }
-    state = { ...state, mods: [...state.mods.filter((m) => m.key !== replacing), mod] }
+    const key = mod.key
+    const renamed = (k: string): string => (k === old?.key ? key : k)
+    state = {
+      ...state,
+      mods: [...state.mods.filter((m) => m.key !== old?.key).map((m) => (m.forkedFrom ? { ...m, forkedFrom: renamed(m.forkedFrom) } : m)), mod],
+      // The new copy has a key of its own: every profile's settings for the mod go with it.
+      ...(state.profiles ? { profiles: { ...state.profiles, list: state.profiles.list.map((p) => ({ ...p, mods: p.mods.map((m) => ({ ...m, key: renamed(m.key) })) })) } } : {}),
+    }
     folder.save(state)
     if (old && old.key !== mod.key) folder.removeMod(old.key)
-    if (settings().autoDeploy) state = deploy(folder, state)
+    // An update takes the old copy out of the game: what was in it goes back in, whatever auto-deploy says.
+    if (settings().autoDeploy || (old && wasDeployed)) state = deploy(folder, state)
     notify('game-changed', id)
     return detail(id)
   })
@@ -602,15 +645,24 @@ export function moveMod(id: string, key: string, folder: string, remember: boole
     const files = f.files(key)
     const base = commonFolder(files)
     const dir = f.modDir(key)
-    for (const rel of files) {
+    // In an order where no file lands on one that hasn't moved yet (Foo/a to Foo/Foo/a, where the mod
+    // has both): the deepest first going down, the shallowest first coming up.
+    const depth = (path: string): number => path.split('/').filter(Boolean).length
+    const down = depth(target) > depth(base)
+    const moves = new Map<string, string>()
+    for (const rel of [...files].sort((a, b) => (down ? depth(b) - depth(a) : depth(a) - depth(b)))) {
       const rest = base ? rel.slice(base.length + 1) : rel
       const to = target ? `${target}/${rest}` : rest
       if (to.toLowerCase() === rel.toLowerCase()) continue
+      moves.set(rel, to)
       const dest = join(dir, ...to.split('/'))
       mkdirSync(dirname(dest), { recursive: true })
       renameSync(join(dir, ...rel.split('/')), dest)
     }
     pruneEmpty(dir)
+    // Files the user turned off stay off where they are now.
+    state = { ...state, mods: state.mods.map((m) => (m.key === key && m.off ? { ...m, off: m.off.map((p) => moves.get(p) ?? p) } : m)) }
+    f.save(state)
     if (remember) updateSettings({ modRoots: { ...settings().modRoots, [id]: target } })
     if (deployed || settings().autoDeploy) state = deploy(f, state)
     notify('game-changed', id)
@@ -636,6 +688,8 @@ export function modFolders(id: string): ModFolder[] {
   const found: ModFolder[] = [{ path: '', label: 'The game’s folder' }]
   const add = (path: string, label: string): void => { if (!found.some((x) => x.path.toLowerCase() === path.toLowerCase())) found.push({ path, label }) }
   if (engine.unreal) add(`${engine.unreal}/Content/Paks/~mods`, 'Unreal Engine mods (.pak files)')
+  const exe = unrealExeFolder(install)
+  if (exe) add(exe, 'Beside the game’s .exe (.dll mods)')
   const profile = toGame(id).profile
   if (profile.modRoot) add(profile.modRoot, 'The game’s mods folder')
   if (engine.bepinex || profile.loader === 'bepinex') add('BepInEx/plugins', 'BepInEx plugins')

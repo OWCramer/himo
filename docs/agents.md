@@ -1,0 +1,47 @@
+# Himo for your own AI agents
+
+Himo has an MCP server that AI agents on the same computer can connect to: Claude Code, Codex, Cursor, and others that take MCP servers over HTTP.
+
+## Connecting one
+
+1. In Himo, turn on **Settings → Other AI agents → Let AI agents use Himo**.
+2. Pick your agent, press **Copy**, and do what it says there.
+3. Start the agent again. Himo has to be open while the agent uses it.
+
+Then ask it something like “find an ultrawide fix for FF7 Remake and install it”.
+
+## What an agent can do
+
+| Tool | |
+|---|---|
+| `list_games` | The games on this computer, and which mod sites each is on |
+| `list_installed_mods` | A game's mods: on or off, updates, what they're missing |
+| `search_mods` | Searches Nexus Mods, GameBanana, Thunderstore and Shiori |
+| `get_mod` | A mod's page: description, files, requirements |
+| `install_mod` | Installs a mod and the requirements that are missing |
+| `install_from_link` | Installs from a download outside the mod sites (GitHub, Google Drive, a file's link) |
+| `set_mod_enabled` | Turns a mod on or off |
+| `update_mods` | Updates a game's mods |
+| `remove_mod` | Uninstalls a mod |
+| `request_status` | How an install, update or removal is going |
+
+Patches with their own installer have to be installed by you, in Himo.
+
+With a free Nexus Mods account you click *Slow download* on the page Himo opens, once for each file. Himo doesn't do that for you, and tells agents not to: Nexus's [terms](https://help.nexusmods.com/article/18-terms-of-service) ban bots and automated tools from its site. With Nexus Premium, downloads start by themselves.
+
+## Ask or Auto
+
+- **Ask** (how it starts): each install, update and removal comes up in Himo first. When an agent asks for several, one click allows them all.
+- **Auto:** Himo goes ahead, and shows a short message for each. The agent is told to ask you, in its own chat, before it installs a file from outside the mod sites or removes a mod that can't be downloaded again (your own file, or your edited copy). Himo can't check that it really asked.
+
+Turning a mod on or off never asks.
+
+## Safety
+
+- It's off until you turn it on, and listens on `127.0.0.1:47641` only, so other computers can't reach it. Web pages are refused.
+- An agent needs the key that **Copy** puts in its setup. It's kept in the system's keychain. **New Key** shuts out every agent that has the old one.
+- Mod pages are written by strangers, and one could try to trick an agent. With Ask, nothing changes until you say so. Auto gives that protection up.
+- Links have to be `https://` and on the web: not to this computer or its network.
+- The sites you turned off, and 18+ mods if you have them off, stay off for agents too.
+
+The code is in `src/main/agentAccess.ts`; `src/main/studio/mcp.ts` has the server.

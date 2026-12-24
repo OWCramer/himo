@@ -2,7 +2,9 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { appendFileSync, chmodSync, constants, copyFileSync, existsSync, linkSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { copyFile } from 'node:fs/promises'
 import { dirname, join, relative, sep } from 'node:path'
 import type { Conflict, DeployState } from '@shared/types'
 import { resolveCaseInsensitive } from './layout'
@@ -152,10 +154,9 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
       }
       note(folder, { op: 'file', rel })
       let method: DeployedFile['method'] = 'hardlink'
-      try {
-        linkSync(source, target)
-      } catch {
-        // FAT/exFAT drives, or a mod folder on another volume: copy instead.
+      const link = (): boolean => { try { linkSync(source, target); return true } catch { return false } }
+      if (editing.has(folder.modDir(mod)) || !link()) {
+        // Being edited (below), FAT/exFAT drives, or a mod folder on another volume: a copy instead.
         copyFileSync(source, target)
         method = 'copy'
       }
@@ -174,6 +175,63 @@ export function deploy(folder: GameFolder, state: GameState): GameState {
   try { unlinkSync(journalOf(folder)) } catch { /* recover() clears it */ }
   told(folder, current)
   return current
+}
+
+/**
+ * Mods an agent is editing now (their folders). A hardlink is one file with two names, so an edit
+ * made in place would change the game at once, before the user has seen it (and while it may be
+ * running). For the length of the edit the mod's files are its own copies, and a deploy meanwhile copies.
+ */
+const editing = new Set<string>()
+
+export async function startEditing(folder: GameFolder, key: string): Promise<void> {
+  const dir = folder.modDir(key)
+  editing.add(dir)
+  // Beside the mods (the same drive); cleared at the next start if Himo stops partway.
+  const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
+  try {
+    for (const rel of folder.files(key)) {
+      const file = join(dir, ...rel.split('/'))
+      const s = statSync(file)
+      if (s.nlink < 2) continue
+      mkdirSync(work, { recursive: true })
+      const copy = join(work, 'copy')
+      await copyFile(file, copy, constants.COPYFILE_FICLONE)
+      try {
+        utimesSync(copy, s.atimeMs / 1000, s.mtimeMs / 1000)
+        renameSync(copy, file)
+      } catch {
+        // Windows won't replace a read-only file.
+        try { chmodSync(copy, 0o666); chmodSync(file, 0o666); utimesSync(copy, s.atimeMs / 1000, s.mtimeMs / 1000); renameSync(copy, file) } catch {
+          throw new Error(`${rel} is in use. Close the game and try again.`)
+        }
+      }
+    }
+  } finally {
+    rmSync(work, { recursive: true, force: true })
+  }
+}
+
+/** The edit is over: files it didn't change are one with the game's again. */
+export function doneEditing(folder: GameFolder, state: GameState, key: string): void {
+  const dir = folder.modDir(key)
+  if (!editing.delete(dir)) return
+  for (const f of state.deployment?.files ?? []) {
+    if (f.mod !== key || f.method !== 'hardlink') continue
+    const staged = join(dir, ...f.path.split('/'))
+    const live = join(folder.install, ...f.path.split('/'))
+    if (!stillOurs(folder, f, live) || changedSince(staged, live) !== false) continue
+    const link = `${staged}.himo-link`
+    try { linkSync(live, link); renameSync(link, staged) } catch { rmSync(link, { force: true }) }
+  }
+}
+
+/** Whether a mod's file differs from its copy in the game: undefined when they're one file (or one is gone). */
+function changedSince(staged: string, live: string): boolean | undefined {
+  const a = stamp(staged)
+  const b = stamp(live)
+  if (!a || !b || a.ino === b.ino) return undefined
+  return a.size !== b.size || Math.abs(a.mtimeMs - b.mtimeMs) > 2
 }
 
 function sameFile(a: string, b: string): boolean {
@@ -224,9 +282,11 @@ export function deployState(folder: GameFolder, state: GameState): DeployState {
   const enabled = folder.enabledInOrder(state)
   if (!d) return { inSync: enabled.length === 0, deployedFiles: 0, method: 'none', conflicts, replaced: 0 }
   const methods = new Set(d.files.map((f) => f.method))
+  // Edited since (AI Studio, or an editor that saves a new file): the game still has the old one.
+  const edited = d.files.some((f) => f.method === 'hardlink' && changedSince(join(folder.modDir(f.mod), ...f.path.split('/')), join(folder.install, ...f.path.split('/'))) === true)
   const replaced = d.files.filter((f) => !stillOurs(folder, f, join(folder.install, ...f.path.split('/')))).length
   return {
-    inSync: d.signature === folder.signature(state) && replaced === 0,
+    inSync: d.signature === folder.signature(state) && replaced === 0 && !edited,
     deployedFiles: d.files.length,
     method: methods.size === 0 ? 'none' : methods.size > 1 ? 'mixed' : [...methods][0]!,
     conflicts,

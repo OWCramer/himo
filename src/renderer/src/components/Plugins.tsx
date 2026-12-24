@@ -23,8 +23,10 @@ export function Plugins({ detail }: { detail: GameDetail }) {
   }
   function drop(target: string) {
     if (!dragging || dragging === target) return
-    const names = info.plugins.map((p) => p.name).filter((n) => n !== dragging)
-    names.splice(names.indexOf(target), 0, dragging)
+    const names = info.plugins.map((p) => p.name)
+    const to = names.indexOf(target)
+    names.splice(names.indexOf(dragging), 1)
+    names.splice(to, 0, dragging)
     void change(() => himo.changePlugins(gameId, { order: names }))
   }
 

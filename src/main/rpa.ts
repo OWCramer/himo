@@ -26,6 +26,9 @@ export class RpaError extends Error {}
 // An index this big is millions of files: more than any game has, and enough to run Himo out of memory.
 const MAX_INDEX = 32 << 20
 const MAX_ITEMS = 2_000_000
+// Longer than any file's path, and than the few bytes Ren'Py keeps of a file's start.
+const MAX_NAME = 4096
+const MAX_PREFIX = 1024
 
 export function readRpa(file: string): RpaEntry[] {
   let header: string
@@ -57,8 +60,11 @@ export function readRpa(file: string): RpaEntry[] {
   for (const [name, parts] of Object.entries(index as Record<string, unknown>)) {
     const first = Array.isArray(parts) ? parts[0] : undefined
     if (!Array.isArray(first)) continue
-    const offset = Number(BigInt(first[0] as number | bigint) ^ key)
-    const length = Number(BigInt(first[1] as number | bigint) ^ key)
+    // Numbers only: a list here would be written out as text, which a hostile one makes endless.
+    if (!isNumber(first[0]) || !isNumber(first[1])) continue
+    const offset = Number(BigInt(first[0]) ^ key)
+    const length = Number(BigInt(first[1]) ^ key)
+    if ((first[2] instanceof Buffer || typeof first[2] === 'string') && first[2].length > MAX_PREFIX) throw new RpaError('The archive’s index is damaged.')
     const prefix = first[2] instanceof Buffer ? first[2] : typeof first[2] === 'string' ? Buffer.from(first[2], 'latin1') : Buffer.alloc(0)
     if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0) continue
     out.push({ path: name.replace(/\\/g, '/'), offset, length, prefix })
@@ -77,12 +83,16 @@ export function readRpaFile(file: string, entry: RpaEntry): Buffer {
 export function extractRpa(file: string, target: string, filter?: string): string[] {
   const base = resolve(target)
   const done: string[] = []
+  // An index can name the same bytes over and over, to fill the disk: a real one holds each once.
+  let room = statSync(file).size * 2 + (64 << 20)
   for (const e of readRpa(file)) {
     if (filter && !e.path.toLowerCase().includes(filter.toLowerCase())) continue
     const to = resolve(base, ...e.path.split('/').filter((p) => p && p !== '.'))
     if (!to.startsWith(base + sep)) continue // a name that would land outside
     mkdirSync(dirname(to), { recursive: true })
-    writeFileSync(to, readRpaFile(file, e))
+    const data = readRpaFile(file, e)
+    if ((room -= data.length) < 0) throw new RpaError('The archive says it holds far more than it can, so Himo stopped unpacking it.')
+    writeFileSync(to, data)
     done.push(e.path)
   }
   return done
@@ -184,6 +194,11 @@ export function unpickle(data: Buffer): unknown {
   }
 }
 
+const isNumber = (v: unknown): v is number | bigint => typeof v === 'bigint' || Number.isInteger(v)
+
+/** A dict's key: only what an index has. (Lists shared inside lists would take forever to write out.) */
 function keyOf(k: unknown): string {
-  return k instanceof Buffer ? k.toString('utf8') : String(k)
+  if ((k instanceof Buffer || typeof k === 'string') && k.length <= MAX_NAME) return k.toString()
+  if (typeof k === 'number') return String(k)
+  throw new RpaError('The archive’s index isn’t one Himo knows.')
 }

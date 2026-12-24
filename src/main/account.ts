@@ -3,12 +3,13 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createClient, type Session, type SupabaseClient } from '@supabase/supabase-js'
-import type { AccountState, RestorePlan, SignInProvider, SyncedSetup } from '@shared/types'
+import { join } from 'node:path'
+import type { AccountState, Game, RestorePlan, Settings, SignInProvider, SyncedSetup } from '@shared/types'
 import { folderOf, games, serial, setEnabled, toGame } from './games'
 import { deploy } from './mods/deploy'
 import { applyProfile, currentProfiles } from './profiles'
 import { trackedInstall, trackedLink } from './jobs'
-import { secrets, settings, updateSettings } from './store'
+import { paths, readJson, secrets, settings, updateSettings, writeJson } from './store'
 
 /**
  * Accounts and sync, through Supabase. Sign-in is with Steam, in the user's browser, through the
@@ -17,6 +18,11 @@ import { secrets, settings, updateSettings } from './store'
  *
  * What syncs is each game's setup (which mods, from where, enabled, in what order) and the
  * settings; never mod files, API keys or local paths. Restoring re-downloads the mods.
+ *
+ * Several PCs share one account, so a PC only uploads over what it has seen: it remembers which
+ * version of each game's list it last uploaded (sync.json). When the account's is another one (a
+ * first sign-in here, or a change from another PC) and has mods this PC doesn't, this PC's list is
+ * held back until those are restored, or the user says to keep this PC's.
  */
 const URL_ = import.meta.env.MAIN_VITE_SUPABASE_URL as string | undefined
 const KEY = import.meta.env.MAIN_VITE_SUPABASE_ANON_KEY as string | undefined
@@ -29,10 +35,12 @@ let session: Session | null = null
 const state: AccountState = { configured: !!(URL_ && KEY), syncing: false }
 let publish: (s: AccountState) => void = () => {}
 let openUrl: (url: string) => void = () => {}
+let settingsAdopted: () => void = () => {}
 
-export function initAccount(onChange: (s: AccountState) => void, open: (url: string) => void): void {
+export function initAccount(onChange: (s: AccountState) => void, open: (url: string) => void, adopted: () => void = () => {}): void {
   publish = onChange
   openUrl = open
+  settingsAdopted = adopted
   if (!URL_ || !KEY) return
   client = createClient(URL_, KEY, {
     auth: {
@@ -168,24 +176,85 @@ async function restoreProfiles(gameId: string, setup: SyncedSetup): Promise<void
   })
 }
 
-/** Uploads every game's setup that has mods, and the settings. */
-export async function syncNow(): Promise<AccountState> {
+/** What this PC last agreed on with each account: the `updatedAt` of each game's list it uploaded, by
+ *  Steam app id, and whether the account's settings have been taken in. */
+interface Seen { games: Record<string, string>; settings?: boolean }
+const seenFile = (): string => join(paths.data, 'sync.json')
+const seenBy = (user: string): Seen => {
+  const s = readJson<Record<string, Seen>>(seenFile(), {})[user]
+  return { games: s?.games ?? {}, settings: s?.settings }
+}
+const remember = (user: string, seen: Seen): void => writeJson(seenFile(), { ...readJson<Record<string, Seen>>(seenFile(), {}), [user]: seen })
+
+/** The copy of a game that syncs, where several launchers have it (one list per Steam app id): Steam's first. */
+function gameFor(appId: number, all: Game[] = games()): Game | undefined {
+  return all.find((g) => g.appId === appId && g.store === 'steam' && !g.bottle) ?? all.find((g) => g.appId === appId && !g.bottle)
+}
+
+/** The account's mods this PC lacks and could install. */
+function missingHere(setup: SyncedSetup, game: Game | undefined): SyncedSetup['mods'] {
+  const have = game ? folderOf(game.id).load().mods : []
+  return setup.mods.filter((m) => m.source !== 'local' && m.source !== 'fork' && !m.dependency && !have.some((h) => h.source === m.source && h.sourceId === m.sourceId && (!m.part || h.part === m.part)))
+}
+
+/** The settings that follow the account. */
+function adopt(s: Partial<Settings>): void {
+  const mine = settings()
+  updateSettings({
+    theme: s.theme ?? mine.theme,
+    showAdult: s.showAdult ?? mine.showAdult,
+    autoDeploy: s.autoDeploy ?? mine.autoDeploy,
+    // Never in place of links the user set on this PC.
+    links: Object.fromEntries([...new Set([...Object.keys(s.links ?? {}), ...Object.keys(mine.links)])].map((id) => [id, { ...s.links?.[id], ...mine.links[id] }])),
+  })
+  settingsAdopted()
+}
+
+/** Games being restored now: their half-installed lists aren't uploaded. */
+const restoring = new Set<number>()
+
+let current: Promise<unknown> = Promise.resolve()
+/** Uploads the setup of every game that has mods (but see `Seen`), and the settings. One at a time. */
+export function syncNow(): Promise<AccountState> {
+  const next = current.then(upload)
+  current = next.catch(() => {})
+  return next
+}
+
+async function upload(): Promise<AccountState> {
   if (!client || !session) return accountState()
+  const user = session.user.id
   state.syncing = true
   publish(accountState())
   try {
-    const rows = games()
+    // What the account has comes first: if it can't be read, nothing is uploaded over it.
+    const remote = await client.from('game_setups').select('app_id, data')
+    if (remote.error) throw remote.error
+    const theirs = new Map((remote.data ?? []).map((r) => [r.app_id as number, r.data as SyncedSetup]))
+    const seen = seenBy(user)
+    if (!seen.settings) {
+      const kept = await client.from('user_settings').select('data').maybeSingle()
+      if (kept.error) throw kept.error
+      if (kept.data?.data) adopt(kept.data.data as Partial<Settings>)
+    }
+    const all = games()
+    const rows = all
       // Synced by Steam app id: games Steam doesn't sell (app id 0) stay on this PC.
-      .filter((g) => !g.bottle && g.appId > 0 && g.mods > 0)
-      .map((g) => ({ user_id: session!.user.id, app_id: g.appId, data: setupOf(g.id), updated_at: new Date().toISOString() }))
+      .filter((g) => g.appId > 0 && gameFor(g.appId, all)?.id === g.id && g.mods > 0 && !restoring.has(g.appId))
+      .filter((g) => { const t = theirs.get(g.appId); return !t || t.updatedAt === seen.games[g.appId] || missingHere(t, g).length === 0 })
+      .map((g) => ({ user_id: user, app_id: g.appId, data: setupOf(g.id), updated_at: new Date().toISOString() }))
+    // Signed out (or in as someone else) meanwhile: these aren't that account's.
+    if (session?.user.id !== user) return accountState()
     if (rows.length > 0) {
       const { error } = await client.from('game_setups').upsert(rows, { onConflict: 'user_id,app_id' })
       if (error) throw error
+      remember(user, { ...seen, games: { ...seen.games, ...Object.fromEntries(rows.map((r) => [r.app_id, r.data.updatedAt])) } })
     }
     // Only these: nothing that names a folder on this PC (custom games, mod folders, mappings files).
     const { theme, showAdult, autoDeploy, links, sources } = settings()
-    const { error } = await client.from('user_settings').upsert({ user_id: session.user.id, data: { theme, showAdult, autoDeploy, links, sources }, updated_at: new Date().toISOString() })
+    const { error } = await client.from('user_settings').upsert({ user_id: user, data: { theme, showAdult, autoDeploy, links, sources }, updated_at: new Date().toISOString() })
     if (error) throw error
+    remember(user, { ...seenBy(user), settings: true })
     state.lastSync = new Date().toISOString()
     state.error = undefined
   } catch (e) {
@@ -226,29 +295,38 @@ export async function restorePlan(): Promise<RestorePlan[]> {
   if (!client || !session) throw new Error('Sign in first.')
   const { data, error } = await client.from('game_setups').select('app_id, data')
   if (error) throw error
-  // Settings follow the account too (but never replace links the user set on this PC).
+  // Settings follow the account too, unless this PC has changes that aren't uploaded yet.
   const remote = await client.from('user_settings').select('data').maybeSingle()
-  if (remote.data?.data) {
-    const s = remote.data.data as Partial<ReturnType<typeof settings>>
-    updateSettings({ theme: s.theme ?? settings().theme, showAdult: s.showAdult ?? settings().showAdult, autoDeploy: s.autoDeploy ?? settings().autoDeploy })
-  }
+  if (remote.data?.data && !pending && !state.syncing && !state.error) adopt(remote.data.data as Partial<Settings>)
   const local = games()
+  const seen = session ? seenBy(session.user.id) : { games: {} as Record<string, string> }
   lastSetups.clear()
   return (data ?? []).map((row) => {
     const setup = row.data as SyncedSetup
     lastSetups.set(setup.appId, setup)
-    // The same game from any launcher: its Steam copy first.
-    const game = local.find((g) => g.appId === setup.appId && g.store === 'steam' && !g.bottle) ?? local.find((g) => g.appId === setup.appId && !g.bottle)
-    const have = game ? folderOf(game.id).load().mods : []
-    const portable = setup.mods.filter((m) => m.source !== 'local' && m.source !== 'fork')
+    const game = gameFor(setup.appId, local)
+    const toInstall = missingHere(setup, game)
     return {
       appId: setup.appId,
       name: setup.name,
       installed: !!game,
-      toInstall: portable.filter((m) => !m.dependency && !have.some((h) => h.source === m.source && h.sourceId === m.sourceId)),
+      toInstall,
+      held: !!game && game.mods > 0 && toInstall.length > 0 && seen.games[setup.appId] !== setup.updatedAt,
       skipped: setup.mods.filter((m) => m.source === 'local' || m.source === 'fork').map((m) => m.name),
     }
   })
+}
+
+/** The user keeps this PC's list for a game: it goes over the account's. */
+export async function keepLocalSetup(appId: number): Promise<AccountState> {
+  if (!client || !session) throw new Error('Sign in first.')
+  const user = session.user.id
+  const { data, error } = await client.from('game_setups').select('app_id, data')
+  if (error) throw error
+  const theirs = (data ?? []).find((r) => r.app_id === appId)?.data as SyncedSetup | undefined
+  const seen = seenBy(user)
+  if (theirs) remember(user, { ...seen, games: { ...seen.games, [appId]: theirs.updatedAt } })
+  return syncNow()
 }
 
 /** Installs the synced mods of these games (those Steam has installed), one at a time and
@@ -257,12 +335,12 @@ export async function restorePlan(): Promise<RestorePlan[]> {
 export async function restore(appIds: number[]): Promise<number> {
   const plan = await restorePlan()
   let queued = 0
-  for (const p of plan.filter((x) => appIds.includes(x.appId) && x.installed)) {
-    const all = games()
-    const game = all.find((g) => g.appId === p.appId && g.store === 'steam' && !g.bottle) ?? all.find((g) => g.appId === p.appId && !g.bottle)!
+  for (const p of plan.filter((x) => appIds.includes(x.appId) && x.installed && !restoring.has(x.appId))) {
+    const game = gameFor(p.appId)!
     const mods = [...p.toInstall].sort((a, b) => a.priority - b.priority)
     queued += mods.length
     const setup = lastSetups.get(p.appId)
+    restoring.add(p.appId)
     void (async () => {
       for (const m of mods) {
         if (m.source === 'local' || m.source === 'fork') continue
@@ -272,7 +350,7 @@ export async function restore(appIds: number[]): Promise<number> {
         if (installed) await setEnabled(game.id, installed.key, false)
       }
       if (setup) await restoreProfiles(game.id, setup).catch(() => {})
-    })()
+    })().catch(() => {}).finally(() => { restoring.delete(p.appId); scheduleSync() })
   }
   return queued
 }

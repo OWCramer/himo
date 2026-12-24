@@ -1,10 +1,10 @@
-import { useMemo, useState } from 'react'
+import { useDeferredValue, useMemo, useState } from 'react'
 import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Box, ChevronDown, ChevronRight, Eye, Play, FileArchive, FileText, Film, Image, Layers, Music, Power, Puzzle, Search, Shapes, Table, Trash2 } from 'lucide-react'
 import type { AssetPreview, GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
-import { assetSummary, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
+import { assetSummary, filesVersion, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
 import { exportUrl, isColourPicture, modUrl, previewKind } from '../lib/preview'
 import { FileView } from './studio/Preview'
 import { ToolRow, useStudioTools } from './studio/Tools'
@@ -33,11 +33,16 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
   // As it is now (turning files off or deleting them changes it).
   const mod = game.data?.mods.find((m) => m.key === given.key) ?? given
   // Kept on screen while it refreshes, so the list doesn't blink (and lose what's open) after a change.
-  const files = useQuery({ queryKey: ['mod-files', gameId, mod.key, mod.files], queryFn: () => himo.modFiles(gameId, mod.key), placeholderData: keepPreviousData })
-  const [filter, setFilter] = useState('')
+  const files = useQuery({ queryKey: ['mod-files', gameId, mod.key, mod.files], queryFn: () => himo.modFiles(gameId, mod.key), placeholderData: keepPreviousData, staleTime: 0 })
+  const [typed, setFilter] = useState('')
+  // A long list catches up with the typing, rather than holding it up.
+  const filter = useDeferredValue(typed.trim().toLowerCase())
+  const [most, setMost] = useState(ROWS)
   const [pick, setPick] = useState<Pick | null>(null)
   const [deleting, setDeleting] = useState<string[] | null>(null)
   const list = files.data ?? []
+  // Everything read from the mod goes by this, so nothing from before an update or an edit is shown.
+  const version = useMemo(() => filesVersion(files.data ?? []), [files.data])
   const off = new Set(mod.off ?? [])
   // A .pak goes with its .utoc, .ucas and .sig: turned off or deleted together.
   const bundle = (path: string): string[] => {
@@ -60,30 +65,30 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
   }
   const actions = (path: string) => <FileActions off={bundle(path).every((p) => off.has(p))} onToggle={() => toggle(path)} onDelete={() => setDeleting(bundle(path))} />
   const archives = list.filter((f) => isArchive(f.path) || f.unity)
-  const loose = list.filter((f) => !isArchive(f.path) && !f.unity && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter.toLowerCase()))
-  // Nothing open until the user picks something.
-  const first = pick
+  const loose = list.filter((f) => !isArchive(f.path) && !f.unity && !/\.ucas$/i.test(f.path) && f.path.toLowerCase().includes(filter))
+  // Nothing open until the user picks something (nor once it's gone from the mod).
+  const first = pick && list.some((f) => f.path === (pick.type === 'file' ? pick.path : pick.archive)) ? pick : null
 
   return (
     <Dialog open onClose={onClose} title={`Inside ${mod.name}`} huge>
       {files.isLoading ? <div className="flex justify-center py-10"><Spinner /></div>
-        : files.error ? <p className="text-sm text-danger">{errorText(files.error)}</p>
+        : files.error ? <Failed error={errorText(files.error)} onRetry={() => void files.refetch()} />
         : list.length === 0 ? <p className="text-sm text-muted">This mod has no files.</p>
         : (
           <div className="grid h-full grid-cols-[minmax(0,5fr)_minmax(0,7fr)] gap-5">
             <div className="flex min-h-0 flex-col">
-              <Input icon={<Search className="size-3.5" />} placeholder="Filter" value={filter} onChange={(e) => setFilter(e.target.value)} className="mb-2 h-8 text-xs" />
-              <div className="min-h-0 flex-1 overflow-y-auto pr-1">
-                {archives.map((a) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} path={a.path} unity={!!a.unity} bytes={a.size} filter={filter} open={false} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
+              <Input icon={<Search className="size-3.5" />} placeholder="Filter (in the archives you’ve opened, too)" aria-label="Filter the files" value={typed} onChange={(e) => { setFilter(e.target.value); setMost(ROWS) }} className="mb-2 h-8 text-xs" />
+              <div className="min-h-0 flex-1 overflow-y-auto pr-1" onKeyDown={moveInList}>
+                {archives.map((a) => <ArchiveGroup key={a.path} gameId={gameId} mod={mod} version={version} path={a.path} unity={!!a.unity} bytes={a.size} filter={filter} open={false} pick={pick} onPick={setPick} off={off.has(a.path)} actions={actions(a.path)} />)}
                 {loose.length > 0 && (
                   <>
                     {archives.length > 0 && <div className="mt-3 mb-1 px-1 text-[11px] font-semibold tracking-wider text-faint uppercase">Other files</div>}
-                    {loose.slice(0, 1000).map((f) => {
+                    {loose.slice(0, most).map((f) => {
                       const kind = previewKind(f.path)
                       const on = (first?.type === 'file' && first.path === f.path) || (first?.type === 'asset' && first.archive === f.path)
                       return (
                         <div key={f.path} onClick={() => setPick(pickOf(f.path))} className={cx('group/row flex w-full min-w-0 cursor-pointer items-center gap-2 rounded px-1.5 py-1 text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
-                          <button onClick={(e) => { e.stopPropagation(); setPick(pickOf(f.path)) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
+                          <button data-row aria-current={on} title={f.path} onClick={(e) => { e.stopPropagation(); setPick(pickOf(f.path)) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off.has(f.path) && 'opacity-45')}>
                             {kind === 'image' || kind === 'texture' ? <Image className="size-3.5 shrink-0 text-accent" /> : kind === 'model' ? <Box className="size-3.5 shrink-0 text-accent" /> : kind === 'audio' ? <Music className="size-3.5 shrink-0 text-accent" /> : <FileText className="size-3.5 shrink-0 text-faint" />}
                             <span className={cx('min-w-0 flex-1 truncate font-mono', off.has(f.path) && 'line-through')}>{f.path}</span>
                             {off.has(f.path) && <span className="shrink-0 text-[10px] font-medium text-faint uppercase">off</span>}
@@ -93,14 +98,17 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
                         </div>
                       )
                     })}
+                    <More left={loose.length - most} onMore={() => setMost((n) => n + ROWS)} />
                   </>
                 )}
+                {!loose.length && !archives.length && <p className="p-2 text-xs text-muted">Nothing matches the filter.</p>}
+                {list.length >= 20_000 && <p className="px-2 py-1 text-[11px] text-faint">This mod has so many files that only the first 20,000 are listed.</p>}
               </div>
             </div>
             <div className="min-h-0 overflow-y-auto">
               {!first ? <Overview gameId={gameId} mod={mod} />
-                : first.type === 'file' ? <FilePane gameId={gameId} mod={mod} path={first.path} />
-                : <AssetPane key={`${first.archive}|${first.asset.path}`} gameId={gameId} mod={mod} archive={first.archive} asset={first.asset} unity={!!first.unity} />}
+                : first.type === 'file' ? <FilePane key={`${first.path}|${version}`} gameId={gameId} mod={mod} version={version} path={first.path} />
+                : <AssetPane key={`${first.archive}|${first.asset.path}`} gameId={gameId} mod={mod} version={version} archive={first.archive} asset={first.asset} unity={!!first.unity} />}
             </div>
           </div>
         )}
@@ -116,6 +124,29 @@ export function InspectMod({ gameId, mod: given, onClose }: { gameId: string; mo
   )
 }
 
+/** Rows shown at first, and more each time: a window of tens of thousands of them is slow. */
+const ROWS = 1000
+
+/** Up and down (and Home and End) between the rows of the list, as in any file list. */
+function moveInList(e: React.KeyboardEvent<HTMLDivElement>): void {
+  if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[data-row]')]
+  const at = rows.findIndex((r) => r === document.activeElement || (r.parentElement?.contains(document.activeElement) && r.parentElement.classList.contains('group/row')))
+  if (at < 0) return
+  e.preventDefault()
+  rows[e.key === 'Home' ? 0 : e.key === 'End' ? rows.length - 1 : Math.max(0, Math.min(rows.length - 1, at + (e.key === 'ArrowDown' ? 1 : -1)))]?.focus()
+}
+
+function More({ left, onMore }: { left: number; onMore: () => void }) {
+  if (left <= 0) return null
+  return <div className="flex items-center gap-2 px-2 py-1 text-[11px] text-faint">{left.toLocaleString()} more<Button size="sm" variant="ghost" onClick={onMore}>Show More</Button></div>
+}
+
+/** What went wrong, and another go at it. */
+function Failed({ error, onRetry }: { error: string; onRetry: () => void }) {
+  return <div className="flex flex-col items-start gap-2 p-2"><p className="text-xs text-danger">{error}</p><Button size="sm" onClick={onRetry}>Try Again</Button></div>
+}
+
 /** Turn a file off (it stays in the mod but not the game) or on, and delete it. */
 function FileActions({ off, onToggle, onDelete }: { off: boolean; onToggle: () => void; onDelete: () => void }) {
   return (
@@ -126,76 +157,82 @@ function FileActions({ off, onToggle, onDelete }: { off: boolean; onToggle: () =
   )
 }
 
-function ArchiveGroup({ gameId, mod, path, unity, bytes, filter, open: startOpen, pick, onPick, off, actions }: { gameId: string; mod: InstalledMod; path: string; unity: boolean; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void; off: boolean; actions: React.ReactNode }) {
+function ArchiveGroup({ gameId, mod, version, path, unity, bytes, filter, open: startOpen, pick, onPick, off, actions }: { gameId: string; mod: InstalledMod; version: string; path: string; unity: boolean; bytes: number; filter: string; open: boolean; pick: Pick | null; onPick: (p: Pick) => void; off: boolean; actions: React.ReactNode }) {
   const [open, setOpen] = useState(startOpen)
   const tools = useStudioTools()
-  const listing = useQuery({ queryKey: ['mod-archive', gameId, mod.key, path, mod.files, tools.data?.map((t) => t.installed).join()], queryFn: () => himo.listModArchive(gameId, mod.key, path), enabled: open, staleTime: Infinity })
+  const listing = useQuery({ queryKey: ['mod-archive', gameId, mod.key, path, version, tools.data?.map((t) => t.installed).join()], queryFn: () => himo.listModArchive(gameId, mod.key, path), enabled: open, staleTime: Infinity, placeholderData: keepPreviousData })
   const assets = useMemo(() => pakAssets(listing.data?.entries ?? []), [listing.data])
-  const shown = assets.filter((a) => a.path.toLowerCase().includes(filter.toLowerCase()))
+  const shown = useMemo(() => assets.filter((a) => a.path.toLowerCase().includes(filter)), [assets, filter])
+  const [most, setMost] = useState(ROWS)
   const missing = tools.data?.find((t) => t.id === listing.data?.missing)
   return (
     <div className={cx('mb-2 rounded-lg border border-line', off && 'border-dashed')}>
       <div onClick={() => setOpen((o) => !o)} className="group/row flex cursor-pointer items-center gap-2 px-2 py-2">
-        <button onClick={(e) => { e.stopPropagation(); setOpen((o) => !o) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off && 'opacity-50')}>
+        <button data-row aria-expanded={open} title={path} onClick={(e) => { e.stopPropagation(); setOpen((o) => !o) }} className={cx('flex min-w-0 flex-1 items-center gap-2 text-left', off && 'opacity-50')}>
           {open ? <ChevronDown className="size-3.5 text-faint" /> : <ChevronRight className="size-3.5 text-faint" />}
           <FileArchive className="size-4 shrink-0 text-accent" />
           <span className="min-w-0 flex-1">
             <span className={cx('block truncate font-mono text-xs', off && 'line-through')}>{path}{unity && <span className="ml-1.5 font-sans text-[10px] text-faint">Unity bundle</span>}</span>
-            <span className="block text-[11px] text-muted">{off ? 'Off: not in the game · ' : ''}{size(bytes)}{assets.length ? ` · ${assetSummary(assets)}` : ''}</span>
+            <span className="block text-[11px] text-muted">{off ? 'Off: not in the game · ' : ''}{size(bytes)}{assets.length ? ` · ${assetSummary(assets)}` : ''}{filter && assets.length ? ` · ${shown.length.toLocaleString()} match${shown.length === 1 ? 'es' : ''}` : ''}</span>
           </span>
         </button>
         {actions}
       </div>
       {open && (
         <div className="border-t border-line px-1 py-1">
-          {listing.isLoading ? <div className="flex justify-center py-3"><Spinner /></div>
-            : listing.error ? <p className="p-2 text-xs text-danger">{errorText(listing.error)}</p>
+          {listing.isLoading ? <div className="flex items-center justify-center gap-2 py-3 text-xs text-muted"><Spinner />Reading what’s in it…</div>
+            : listing.error ? <Failed error={errorText(listing.error)} onRetry={() => void listing.refetch()} />
             : missing ? (
               <div className="p-2">
-                <p className="mb-2 text-xs text-muted">To see what’s inside, Himo needs {missing.name}.</p>
+                <p className="mb-2 text-xs text-muted">{listing.data?.error ? `${listing.data.error} ${missing.name} may be able to.` : `To see what’s inside, Himo needs ${missing.name}.`}</p>
                 <ToolRow tool={missing} compact />
               </div>
             )
-            : listing.data?.error ? <p className="p-2 text-xs text-danger">{listing.data.error}</p>
+            : listing.data?.error ? <Failed error={listing.data.error} onRetry={() => void listing.refetch()} />
             : shown.length === 0 ? <p className="p-2 text-xs text-muted">{assets.length ? 'Nothing matches the filter.' : listing.data?.note ?? 'It’s empty.'}</p>
-            : shown.slice(0, 2000).map((a) => {
+            : shown.slice(0, most).map((a) => {
               const on = pick?.type === 'asset' && pick.archive === path && pick.asset.path === a.path
               return (
-                <button key={a.path} onClick={() => onPick({ type: 'asset', archive: path, asset: a, unity })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
+                <button key={a.path} data-row aria-current={on} onClick={() => onPick({ type: 'asset', archive: path, asset: a, unity })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
                   <span className="shrink-0 text-muted">{KIND_ICONS[a.kind]}</span>
                   <span className="min-w-0 flex-1 truncate font-mono" title={a.path}>{a.path.split('/').pop()!.replace(unity ? /\.[^.]+$/ : /\.(uasset|umap)$/i, '')}</span>
                   <span className="shrink-0 truncate text-[10px] text-faint">{a.path.split('/').slice(-2, -1)[0]}</span>
                 </button>
               )
             })}
-          {shown.length > 2000 && <p className="px-2 py-1 text-[11px] text-faint">and {shown.length - 2000} more; filter to find them.</p>}
+          <More left={shown.length - most} onMore={() => setMost((n) => n + ROWS)} />
         </div>
       )}
     </div>
   )
 }
 
-function FilePane({ gameId, mod, path }: { gameId: string; mod: InstalledMod; path: string }) {
+function FilePane({ gameId, mod, version, path }: { gameId: string; mod: InstalledMod; version: string; path: string }) {
   const kind = previewKind(path)
   const url = modUrl(gameId, mod.key, path)
   const text = useQuery({
-    queryKey: ['mod-file-text', gameId, mod.key, path, mod.files],
+    queryKey: ['mod-file-text', gameId, mod.key, path, version],
     enabled: !kind,
-    queryFn: async () => {
-      const buf = new Uint8Array(await (await fetch(url)).arrayBuffer())
-      if (buf.length > 1_000_000 || buf.subarray(0, 8000).includes(0)) return null
-      return new TextDecoder().decode(buf)
-    },
+    queryFn: () => readText(url),
   })
   return (
     <div className="flex h-full flex-col gap-2">
       <div className="truncate font-mono text-xs text-muted">{path}</div>
-      {kind ? <FileView url={url} path={path} className="min-h-0 flex-1" />
+      {kind ? <FileView url={kind === 'image' ? `${url}?v=${version}` : url} path={path} className="min-h-0 flex-1" />
         : text.isLoading ? <div className="flex justify-center py-10"><Spinner /></div>
+        : text.error ? <Failed error={errorText(text.error)} onRetry={() => void text.refetch()} />
         : typeof text.data === 'string' ? <pre className="min-h-0 flex-1 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{text.data}</pre>
-        : <p className="text-sm text-muted">Himo can’t show this kind of file.</p>}
+        : <p className="text-sm text-muted">Himo can’t show this file: it isn’t text, a picture, a model or a sound (or it’s text too long to show).</p>}
     </div>
   )
+}
+
+/** A file's text; null when it isn't text, or is too long to show. */
+async function readText(url: string): Promise<string | null> {
+  const res = await fetch(url)
+  if (!res.ok) throw new Error('That file couldn’t be opened. It may have been changed or deleted meanwhile.')
+  const buf = new Uint8Array(await res.arrayBuffer())
+  return buf.length > 1_000_000 || buf.subarray(0, 8000).includes(0) ? null : new TextDecoder().decode(buf)
 }
 
 const ENGINES: Array<[string, string]> = [
@@ -204,14 +241,15 @@ const ENGINES: Array<[string, string]> = [
   ['GAME_UE4_25', 'Unreal 4.25'], ['GAME_UE4_24', 'Unreal 4.24'], ['GAME_UE4_23', 'Unreal 4.23'], ['GAME_UE4_22', 'Unreal 4.22'], ['GAME_UE4_21', 'Unreal 4.21'], ['GAME_UE4_20', 'Unreal 4.20'], ['GAME_UE4_LATEST', 'Unreal 4 (other)'],
 ]
 
-function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod: InstalledMod; archive: string; asset: PakAsset; unity: boolean }) {
+function AssetPane({ gameId, mod, version, archive, asset, unity }: { gameId: string; mod: InstalledMod; version: string; archive: string; asset: PakAsset; unity: boolean }) {
   const [one] = KIND_LABELS[asset.kind]
   const settings = useSettings()
   const tools = useStudioTools()
   const options = settings.data?.inspect?.[gameId] ?? {}
   // A Ren'Py archive's files are plain files: shown as they are, at once.
   const rpa = /\.rpa$/i.test(archive)
-  // A Unity bundle's assets come out as they are (its models with their textures on).
+  // A Unity bundle's assets come out as they are (its models with their textures on), read by
+  // Himo itself, or by AssetStudio for the few kinds it doesn't.
   // Cyberpunk's .archive: its meshes and textures (WolvenKit).
   const red = /\.archive$/i.test(archive)
   // Bethesda's (.ba2, .bsa, or a loose .nif): meshes and textures, read by Himo itself.
@@ -224,7 +262,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
   const ioStore = /\.utoc$/i.test(archive)
   const [withGame, setWithGame] = useState(false)
   const preview = useQuery({
-    queryKey: ['mod-asset', gameId, mod.key, mod.files, archive, asset.path, options.engine, options.mappings, options.aes, withGame, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : red ? 'wolvenkit' : 'cue4parse'))?.installed],
+    queryKey: ['mod-asset', gameId, mod.key, version, archive, asset.path, options.engine, options.mappings, options.aes, withGame, tools.data?.find((t) => t.id === (unity ? 'assetstudio' : red ? 'wolvenkit' : 'cue4parse'))?.installed],
     queryFn: () => himo.previewModAsset(gameId, mod.key, archive, asset.path, withGame || ioStore),
     enabled: viewable && asked,
     staleTime: Infinity,
@@ -239,8 +277,8 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
       {viewable && (
         !asked ? <Button size="sm" className="self-start" icon={<Eye className="size-3.5" />} onClick={() => setAsked(true)}>Try to Show It</Button>
           : preview.isLoading ? <div className="flex h-64 flex-col items-center justify-center gap-2 rounded-lg bg-surface-2 text-xs text-muted"><Spinner />{withGame || ioStore ? 'Reading it along with the game’s files (this takes a while)…' : red ? 'Reading it out of the archive (with the game’s own textures, which takes a moment)…' : `Reading it out of the ${rpa ? 'archive' : unity ? 'bundle' : 'pak'}…`}</div>
-          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">To show what’s in a {unity ? 'Unity bundle' : red ? 'Cyberpunk .archive' : '.pak'}, Himo needs {missing.name}.</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
-          : preview.error ? <p className="text-xs text-danger">{errorText(preview.error)}</p>
+          : missing ? <div className="rounded-lg border border-line p-3"><p className="mb-2 text-xs text-muted">{preview.data?.error ? `${preview.data.error} ${missing.name} may be able to.` : `To show what’s in a ${unity ? 'Unity bundle' : red ? 'Cyberpunk .archive' : '.pak'}, Himo needs ${missing.name}.`}</p><ToolRow tool={missing} compact />{missing.note && !missing.installed && <p className="mt-2 text-[11px] text-faint">{missing.note}</p>}</div>
+          : preview.error ? <Failed error={errorText(preview.error)} onRetry={() => void preview.refetch()} />
           : preview.data?.error ? (
             <>
               <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">{preview.data.error}</p>
@@ -251,6 +289,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
           : shown && preview.data?.id ? (
             <>
               {previewKind(shown) ? <FileView url={exportUrl(preview.data.id, shown)} path={shown} className="h-80 min-h-64 flex-1" textures={texturesOf(preview.data)} game pictures={picturesOf(preview.data)} onDressed={setDressed} /> : <TextOf url={exportUrl(preview.data.id, shown)} />}
+              {preview.data.note && <p className="text-[11px] text-faint">{preview.data.note}</p>}
               {/\.(glb|gltf)$/i.test(shown) && <p className="text-[11px] text-faint">{textureNote(preview.data, dressed)}</p>}
               {/\.(glb|gltf)$/i.test(shown) && !preview.data.withGame && !preview.data.modUnreadable && unreal && plain(preview.data, dressed) && (
                 <div className="flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2 text-xs">
@@ -262,6 +301,7 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
             </>
           ) : null
       )}
+      {!viewable && <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">Himo can’t show this kind of file yet.</p>}
       <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
         {unity && <><dt className="text-faint">Type</dt><dd>{asset.path.split('/')[0]}</dd></>}
         {red && /^\d+$/.test(asset.path) && <><dt className="text-faint">Name</dt><dd className="text-muted">Not known: the archive keeps only a number for it (a file new in this mod, most likely).</dd></>}
@@ -280,13 +320,11 @@ function AssetPane({ gameId, mod, archive, asset, unity }: { gameId: string; mod
 function TextOf({ url }: { url: string }) {
   const text = useQuery({
     queryKey: ['text-of', url],
-    queryFn: async () => {
-      const buf = new Uint8Array(await (await fetch(url)).arrayBuffer())
-      return buf.length > 1_000_000 || buf.subarray(0, 8000).includes(0) ? null : new TextDecoder().decode(buf)
-    },
+    queryFn: () => readText(url),
   })
   if (text.isLoading) return <div className="flex justify-center py-8"><Spinner /></div>
-  if (typeof text.data !== 'string') return <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">Himo can’t show this kind of file (compiled scripts, .rpyc, aren’t readable text).</p>
+  if (text.error) return <Failed error={errorText(text.error)} onRetry={() => void text.refetch()} />
+  if (typeof text.data !== 'string') return <p className="rounded-lg bg-surface-2 p-3 text-xs text-muted">Himo can’t show this file: it isn’t readable text{/\.rpyc?$/i.test(url) ? ' (compiled scripts, .rpyc, aren’t)' : ''}, or it’s too long to show here.</p>
   return <pre className="max-h-[52vh] min-h-40 flex-1 overflow-auto rounded-lg bg-surface-2 p-3 font-mono text-[11px] leading-5 whitespace-pre-wrap">{text.data}</pre>
 }
 
@@ -421,10 +459,10 @@ function textureNote(p: AssetPreview, dressed: Array<[string, string]> | null): 
   if (dressed?.length) return `Textures: none of its pictures’ names match its materials (${dressed.map(([m]) => m).slice(0, 4).join(', ')}), so it’s shown plain.`
   const m = Object.entries(p.materials ?? {}).filter(([k]) => k !== '*')
   const any = p.materials?.['*']
-  const name0 = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
+  const name0 = (f?: string): string => f?.split('/').pop()?.replace(/\.(png|dds)$/i, '') ?? '—'
   if (!m.length && any?.color) return `Textures: ${name0(any.color)} on the whole model (the only picture that came with it; its materials didn’t say where pictures go).`
   if (!m.length) return p.files.some((f) => /\.png$/i.test(f)) ? 'Textures: none matched to its materials, so it’s shown plain.' : 'Textures: none came with it, so it’s shown plain.'
-  const name = (f?: string): string => f?.split('/').pop()?.replace(/\.png$/i, '') ?? '—'
+  const name = (f?: string): string => f?.split('/').pop()?.replace(/\.(png|dds)$/i, '') ?? '—'
   return `Textures: ${m.slice(0, 4).map(([k, v]) => `${k} ← ${name(v.color)}${v.normal ? ` + ${name(v.normal)}` : ''}`).join(' · ')}${m.length > 4 ? '…' : ''}`
 }
 

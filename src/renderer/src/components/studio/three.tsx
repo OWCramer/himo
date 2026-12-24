@@ -102,24 +102,32 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     // The game's pictures on the materials (glTF's way up: not flipped).
     const loader = new THREE.TextureLoader(manager)
     const byName = new Map(Object.entries(textures ?? {}).map(([k, v]) => [k.toLowerCase(), v]))
-    // Which materials wear a picture still loading (a DDS swaps in when it's decoded).
-    const usedBy = new Map<THREE.Texture, THREE.MeshStandardMaterial[]>()
-    const picture = (src: string, color: boolean): THREE.Texture => {
-      // A DDS (a Bethesda mesh's): decoded here, compressed as it is for the GPU.
+    // Each picture once, whichever materials wear it.
+    const pictured = new Map<string, Promise<THREE.Texture>>()
+    let gone = false
+    const picture = (src: string, color: boolean): Promise<THREE.Texture> => {
+      const have = pictured.get(src)
+      if (have) return have
+      const work = loadPicture(src, color)
+      pictured.set(src, work)
+      return work
+    }
+    const loadPicture = async (src: string, color: boolean): Promise<THREE.Texture> => {
+      // A DDS (a Bethesda mesh's, or a Unity bundle's): compressed as it is for the GPU.
       if (/\.dds$/i.test(src)) {
-        const t = new THREE.CompressedTexture([], 1, 1)
-        void fetch(src).then((r) => r.arrayBuffer()).then((buf) => {
-          const d = parseDds(buf)
-          const next = d.block ? new THREE.CompressedTexture([{ data: d.data, width: d.width, height: d.height }], d.width, d.height, d.format as THREE.CompressedPixelFormat) : new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat)
-          next.wrapS = next.wrapT = THREE.RepeatWrapping
-          next.flipY = false
-          if (color) next.colorSpace = THREE.SRGBColorSpace
-          next.needsUpdate = true
-          for (const m of usedBy.get(t) ?? []) { if (m.map === t) m.map = next; if (m.normalMap === t) m.normalMap = next; m.needsUpdate = true }
-        }).catch(() => {})
-        return t
+        const buf = await (await fetch(src)).arrayBuffer()
+        const d = parseDds(buf)
+        const next = d.block ? new THREE.CompressedTexture([{ data: d.data, width: d.width, height: d.height }], d.width, d.height, d.format as THREE.CompressedPixelFormat) : new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat)
+        next.wrapS = next.wrapT = THREE.RepeatWrapping
+        next.minFilter = next.magFilter = THREE.LinearFilter // no smaller copies to blend with
+        // Not turned over: a .dds is top row first, as glTF's UVs count, and Unity's is bottom row
+        // first, as its own do.
+        next.flipY = false
+        if (color) next.colorSpace = THREE.SRGBColorSpace
+        next.needsUpdate = true
+        return next
       }
-      const t = loader.load(src)
+      const t = await loader.loadAsync(src)
       t.flipY = false
       t.wrapS = t.wrapT = THREE.RepeatWrapping
       if (color) t.colorSpace = THREE.SRGBColorSpace
@@ -129,8 +137,23 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     const dress = (m: THREE.MeshStandardMaterial): void => {
       const tex = byName.get(m.name.toLowerCase()) ?? byName.get('*')
       if (!tex) { unplaced.push(m); return }
-      if (tex.color) { m.map = picture(tex.color, true); m.color.set(0xffffff); usedBy.set(m.map, [...(usedBy.get(m.map) ?? []), m]) }
-      if (tex.normal && !/\.dds$/i.test(tex.normal)) m.normalMap = picture(tex.normal, false)
+      if (tex.color) {
+        m.color.set(0xffffff)
+        void picture(tex.color, true).then((t) => wear(t, () => { m.map = t }, m), () => {})
+      }
+      if (tex.normal) {
+        void picture(tex.normal, false).then((t) => wear(t, () => {
+          m.normalMap = t
+          // Bethesda's normal maps (the .dds ones) have green pointing down, as glTF's UVs do;
+          // three expects up, and its glTF loader has turned it over once already.
+          if (/\.dds$/i.test(tex.normal!)) m.normalScale.set(1, 1)
+        }, m), () => {})
+      }
+    }
+    /** Puts a picture on once it's here, unless the viewer closed meanwhile. */
+    const wear = (t: THREE.Texture, put: () => void, m: THREE.MeshStandardMaterial): void => {
+      if (gone) { t.dispose(); return }
+      put()
       m.needsUpdate = true
     }
 
@@ -165,7 +188,7 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
       if (pictures && unplaced.length) {
         const names = [...new Set(unplaced.map((m) => m.name))]
         const found = matchPictures(names, Object.keys(pictures))
-        for (const m of unplaced) if (found[m.name]) { m.map = picture(pictures[found[m.name]!]!, true); m.color.set(0xffffff); m.needsUpdate = true }
+        for (const m of unplaced) if (found[m.name]) { m.color.set(0xffffff); void picture(pictures[found[m.name]!]!, true).then((t) => wear(t, () => { m.map = t }, m), () => {}) }
         // Every material named, matched or not ('' for none): what the user sees, and can report.
         onDressed?.(names.map((n) => [n, found[n] ?? '']))
       }
@@ -206,6 +229,7 @@ export function ModelView({ url, path, className, textures, game, pictures, onDr
     loop()
     return () => {
       running = false
+      gone = true
       resize.disconnect()
       controls.dispose()
       scene.traverse((o) => {
@@ -283,19 +307,20 @@ export function TextureView({ url, path, className }: { url: string; path: strin
     const ok = (e: unknown) => setInfo({ error: `Couldn’t show this texture: ${(e as Error)?.message ?? e}` })
     if (ext(path) === 'tga') new TGALoader().load(url, (t) => show(t, t.image.width, t.image.height, 'TGA'), undefined, ok)
     else {
-      fetch(url).then((r) => r.arrayBuffer()).then((buf) => {
+      fetch(url).then((r) => { if (!r.ok) throw new Error('the file isn’t there any more'); return r.arrayBuffer() }).then((buf) => {
+        if (!running) return
         const d = parseDds(buf)
         if (d.block === 0) {
           const t = new THREE.DataTexture(d.data, d.width, d.height, THREE.RGBAFormat)
-          t.flipY = true
+          t.flipY = !d.bottomUp
+          t.magFilter = t.minFilter = THREE.LinearFilter
           show(t, d.width, d.height, `DDS ${d.label}`)
         } else {
           const t = new THREE.CompressedTexture([{ data: d.data, width: d.width, height: d.height }] as unknown as ImageData[], d.width, d.height, d.format as THREE.CompressedPixelFormat)
           t.minFilter = THREE.LinearFilter
           t.generateMipmaps = false
           // DDS rows run top to bottom; compressed textures can't be flipped on upload.
-          t.repeat.set(1, -1)
-          t.offset.set(0, 1)
+          if (!d.bottomUp) { t.repeat.set(1, -1); t.offset.set(0, 1) }
           show(t, d.width, d.height, `DDS ${d.label}`)
         }
       }).catch(ok)

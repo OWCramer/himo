@@ -93,8 +93,11 @@ async function gamebananaPass(targets: Target[], mark: Mark): Promise<void> {
     const rows = await getJson<GbMulti[]>(`https://gamebanana.com/apiv11/Mod/Multi?_csvRowIds=${ids}&_csvProperties=_idRow,_sVersion,_aFiles`).catch(() => [])
     for (const w of chunk) {
       const row = rows.find((r) => String(r._idRow) === w.m.sourceId)
-      // One of several files installed side by side: the newest copy of that file.
-      const files = (row?._aFiles ?? []).filter((f) => !w.m.part || partKey(f._sFile ?? '') === w.m.part)
+      // The newest copy of the file the user has, not a newer file beside it.
+      const all = row?._aFiles ?? []
+      const own = all.find((f) => String(f._idRow) === w.m.fileId)?._sFile
+      const key = w.m.part ?? w.m.file ?? (own && partKey(own))
+      const files = key ? all.filter((f) => partKey(f._sFile ?? '') === key) : all.slice(0, 1)
       const newest = [...files].sort((a, b) => (b._tsDateAdded ?? 0) - (a._tsDateAdded ?? 0))[0]
       if (newest && String(newest._idRow) !== w.m.fileId) mark(w.gid, w.m, { version: row?._sVersion || undefined })
     }

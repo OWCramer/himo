@@ -110,17 +110,27 @@ async function fetchFile(url: string, destination: string, name: string, progres
   const served = safeFileName(contentDispositionName(response.headers.get('content-disposition')))
   const transform = options.decrypt?.(existing)
   const output = createWriteStream(destination, { flags: existing > 0 ? 'r+' : 'w', start: existing })
+  // A disk that's full, or a file that can't be made: without this the write below would wait forever.
+  let failed: Error | undefined
+  output.on('error', (e) => { failed ??= e })
+  const room = (): Promise<void> => new Promise((resolve) => {
+    const done = (): void => { output.off('drain', done); output.off('close', done); resolve() }
+    output.on('drain', done)
+    output.on('close', done)
+  })
   let written = existing
   try {
     for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
       const data = transform ? transform(Buffer.from(chunk)) : chunk
-      if (!output.write(data)) await new Promise<void>((r) => output.once('drain', () => r()))
+      if (!failed && !output.write(data) && !output.destroyed) await room()
+      if (failed) throw failed
       written += chunk.length
       progress(written, expected)
     }
   } finally {
-    await new Promise<void>((r) => output.end(r))
+    await new Promise<void>((r) => { if (output.closed) r(); else { output.once('close', () => r()); output.end() } })
   }
+  if (failed) throw failed
   if (expected > 0 && written < expected) throw new DownloadError('The download stopped before the end.')
   return result(destination, served ?? name)
 }

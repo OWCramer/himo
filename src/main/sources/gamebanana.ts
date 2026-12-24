@@ -7,6 +7,7 @@ import { AUTO_LINK, pick, searchTerms } from '../match'
 import { requirementFromLink } from './requirements'
 import { adultOk, settings } from '../store'
 import { getJson, SourceError } from './http'
+import { chosenFile, pickFile } from './files'
 import { partKey, type ModSource, type ResolvedInstall } from './types'
 
 /** GameBanana's public API (apiv11): no key, files checked against their MD5. */
@@ -124,7 +125,9 @@ export const gamebanana: ModSource = {
   async resolve(_game: Game, modId: string, fileId?: string, extra: Record<string, string> = {}): Promise<ResolvedInstall> {
     const r = await profile(modId)
     const files = r._aFiles ?? []
-    const file = fileId ? files.find((f) => String(f._idRow) === fileId) : (extra.part && files.find((f) => partKey(f._sFile) === extra.part)) || files[0]
+    const named = files.map((f) => ({ id: String(f._idRow), name: f._sFile }))
+    const wanted = fileId ?? pickFile(named, extra)?.id
+    const file = files.find((f) => String(f._idRow) === wanted)
     const part = extra.separate || extra.part ? partKey(file?._sFile ?? '') : undefined
     if (!file) throw new SourceError('This mod has no files to download.')
     return {
@@ -132,6 +135,7 @@ export const gamebanana: ModSource = {
       fileId: String(file._idRow),
       name: part ? `${r._sName} — ${file._sFile.replace(/\.(zip|7z|rar)$/i, '')}` : r._sName,
       part,
+      file: chosenFile(named, { id: String(file._idRow), name: file._sFile }),
       version: r._sVersion || undefined,
       author: r._aSubmitter?._sName,
       url: r._sProfileUrl,

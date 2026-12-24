@@ -20,11 +20,18 @@ import type { BethesdaGame } from './games'
 
 const PLUGIN = /^data\/[^/]+\.(esp|esm|esl)$/i
 
-interface Saved { managed: string[]; order: string[]; off: string[] }
+interface Saved {
+  managed: string[]
+  order: string[]
+  off: string[]
+  /** Lines the file had already for plugins a mod now brings (installed by hand before): put back,
+   *  after the line they followed, once Himo stops managing them. */
+  theirs?: Record<string, { line: string; after?: string }>
+}
 const savedOf = (folder: GameFolder): string => join(folder.root, 'plugins.json')
 export function loadSaved(folder: GameFolder): Saved {
   const s = readJson<Partial<Saved>>(savedOf(folder), {})
-  return { managed: s.managed ?? [], order: s.order ?? [], off: s.off ?? [] }
+  return { managed: s.managed ?? [], order: s.order ?? [], off: s.off ?? [], theirs: s.theirs }
 }
 export function saveSaved(folder: GameFolder, s: Saved): void {
   writeJson(savedOf(folder), s)
@@ -109,8 +116,26 @@ export function sortPlugins(plugins: BethesdaPlugin[]): BethesdaPlugin[] {
 
 /** The game's plugins.txt, for this game here (null where Himo can't tell where it is). */
 export function pluginsFile(game: BethesdaGame, folders: { local: string } | null): string | null {
-  return folders ? join(folders.local, game.localDir, 'plugins.txt') : null
+  // "Plugins.txt" in some games' Proton folders, where the case matters.
+  return folders ? resolveCaseInsensitive(folders.local, `${game.localDir}/plugins.txt`) : null
 }
+
+// The games read plugins.txt in Windows' code page, not UTF-8. The file is handled byte for byte
+// (as latin1), so lines that aren't Himo's stay exactly as they are.
+const CP1252 = '€\x81‚ƒ„…†‡ˆ‰Š‹Œ\x8dŽ\x8f\x90‘’“”•–—˜™š›œ\x9džŸ'
+const asUtf8 = (name: string): string => Buffer.from(name, 'utf8').toString('latin1')
+/** A plugin's name as its bytes in the file (UTF-8's where the code page has no such letter). */
+function inFile(name: string): string {
+  let out = ''
+  for (const c of name.normalize('NFC')) {
+    const at = CP1252.indexOf(c)
+    if (at >= 0) out += String.fromCharCode(0x80 + at)
+    else if (c.charCodeAt(0) < 0x80 || (c.length === 1 && c >= '\xa0' && c <= '\xff')) out += c
+    else return asUtf8(name)
+  }
+  return out
+}
+const nameIn = (line: string): string => line.trim().replace(/^\*/, '').toLowerCase()
 
 /**
  * Brings plugins.txt in line with what's deployed: Himo's lines for the plugins now in the game,
@@ -121,17 +146,34 @@ export function syncPluginsFile(folder: GameFolder, state: GameState, game: Beth
   const saved = loadSaved(folder)
   const deployed = new Set((state.deployment?.files ?? []).filter((f) => PLUGIN.test(f.path)).map((f) => f.path.split('/').pop()!.toLowerCase()))
   const list = state.deployment ? pluginList(folder, state, game).filter((p) => deployed.has(p.name.toLowerCase())) : []
-  const ours = new Set([...saved.managed, ...list.map((p) => p.name.toLowerCase())])
+  const now = new Set(list.map((p) => p.name.toLowerCase()))
+  // As UTF-8 too: how Himo 0.1 wrote them.
+  const written = (names: Iterable<string>): Set<string> => new Set([...names].flatMap((n) => [inFile(n).toLowerCase(), asUtf8(n).toLowerCase()]))
+  const ours = written([...saved.managed, ...now])
   if (!ours.size && !existsSync(file)) return
-  const lines = existsSync(file) ? readFileSync(file, 'utf8').split(/\r?\n/) : []
+  const lines = existsSync(file) ? readFileSync(file, 'latin1').split(/\r?\n/).filter((l) => l.trim()) : []
   // The user's own file as it was before Himo first changed it.
   const original = join(folder.root, 'plugins.txt.before-himo')
   if (existsSync(file) && !existsSync(original)) copyFileSync(file, original)
-  const kept = lines.filter((l) => l.trim() && !ours.has(l.trim().replace(/^\*/, '').toLowerCase()))
-  const added = list.filter((p) => game.stars || p.on).map((p) => `${game.stars && p.on ? '*' : ''}${p.name}`)
+  const theirs = { ...saved.theirs }
+  for (const name of now) {
+    if (saved.managed.includes(name) || theirs[name]) continue
+    const mine = written([name])
+    const at = lines.findIndex((l) => mine.has(nameIn(l)))
+    if (at >= 0) theirs[name] = { line: lines[at]!, after: lines[at - 1] }
+  }
+  const kept = lines.filter((l) => !ours.has(nameIn(l)))
+  for (const [name, was] of Object.entries(theirs)) {
+    if (now.has(name)) continue
+    const at = was.after === undefined ? -1 : kept.findIndex((l) => nameIn(l) === nameIn(was.after!))
+    if (was.after !== undefined && at < 0) kept.push(was.line)
+    else kept.splice(at + 1, 0, was.line)
+    delete theirs[name]
+  }
+  const added = list.filter((p) => game.stars || p.on).map((p) => `${game.stars && p.on ? '*' : ''}${inFile(p.name)}`)
   mkdirSync(dirname(file), { recursive: true })
-  writeFileSync(file, `${[...kept, ...added].join('\r\n')}\r\n`)
-  saveSaved(folder, { ...saved, managed: list.map((p) => p.name.toLowerCase()) })
+  writeFileSync(file, `${[...kept, ...added].join('\r\n')}\r\n`, 'latin1')
+  saveSaved(folder, { ...saved, managed: [...now], theirs: Object.keys(theirs).length ? theirs : undefined })
 }
 
 /** Whether the custom .ini has what loose files need: [Archive] bInvalidateOlderFiles=1 and an

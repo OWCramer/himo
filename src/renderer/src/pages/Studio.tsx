@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, Download, ExternalLink, Eye, FileArchive, FileText, FolderOpen, GitFork, Loader2, MessageSquare, Package, Play, Plus, Search, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
+import { ArrowLeft, ArrowUp, AtSign, Bot, Check, ChevronDown, CircleAlert, CircleX, Download, ExternalLink, Eye, FileArchive, FileText, FolderOpen, GitFork, ImagePlus, Loader2, MessageSquare, Package, Play, Plus, Search, ShieldCheck, ShieldQuestion, Sparkles, Square, Trash2, Undo2, Wand2, X } from 'lucide-react'
 import type { Game, InstalledMod, StudioAgent, StudioAgentId, StudioItem, StudioPermission, StudioProject, StudioSummary, StudioToolId } from '@shared/types'
 import { errorText, himo, useGame, useGames, useSettings } from '../lib/api'
 import { ago } from '../lib/format'
-import { descriptionHtml } from '../lib/markup'
+import { chatHtml } from '../lib/markup'
+import { forget, MAX_PICTURES, toPicture, uploadPictures, type Picture } from '../lib/pictures'
 import { FileDialog, FileView, previewKind, studioUrl, type OpenFile } from '../components/studio/Preview'
 import { ToolRow, useStudioTools } from '../components/studio/Tools'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Segmented, Spinner } from '../components/ui'
@@ -13,6 +14,9 @@ import { GameArt } from '../components/GameArt'
 import { toast } from '../App'
 
 const AGENT_SITES: Record<StudioAgentId, string> = { claude: 'https://claude.com/product/claude-code', codex: 'https://developers.openai.com/codex/cli' }
+
+/** A first message that couldn't be sent, for its project's page to show (the project is made by then). */
+let unsent: { id: string; text: string; tags: InstalledMod[]; pictures: Picture[] } | null = null
 
 function useAgents() {
   return useQuery({ queryKey: ['studio-agents'], queryFn: () => himo.studioAgents(), staleTime: 60_000 })
@@ -107,6 +111,8 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
   const [agent, setAgent] = useState<StudioAgentId | ''>('')
   const [prompt, setPrompt] = useState('')
   const [tags, setTags] = useState<InstalledMod[]>([])
+  const [pictures, setPictures] = useState<Picture[]>([])
+  const [withMod, setWithMod] = useState('')
   const [starting, setStarting] = useState(false)
 
   const sorted = useMemo(() => [...(games.data ?? [])].sort((a, b) => b.mods - a.mods || a.name.localeCompare(b.name)), [games.data])
@@ -116,15 +122,23 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
   useEffect(() => { if (from === 'copy' && !mods.some((m) => m.key === modKey) && mods[0]) setModKey(mods[0].key) }, [from, mods, modKey])
   useEffect(() => { if (!agent && installed[0]) setAgent(installed[0].id) }, [agent, installed])
   const base = from === 'copy' ? mods.find((m) => m.key === modKey) : undefined
-  const editsInPlace = base?.source === 'fork' && !newCopy
-  const defaultName = base ? (base.source === 'fork' ? `${base.name} (copy)` : `${base.name} (edited)`) : 'New mod'
+  const second = base ? mods.find((m) => m.key === withMod && m.key !== base.key) : undefined
+  const editsInPlace = base?.source === 'fork' && !newCopy && !second
+  const defaultName = base && second ? `${base.name} + ${second.name}`.slice(0, 80) : base ? (base.source === 'fork' ? `${base.name} (copy)` : `${base.name} (edited)`) : 'New mod'
 
   async function start() {
-    if (!gameId || !agent || !prompt.trim()) return
+    if (starting || !gameId || !agent || !prompt.trim() || (from === 'copy' && !base)) return
     setStarting(true)
     try {
-      const p = await himo.studioCreate(gameId, name.trim() || defaultName, agent, from === 'copy' ? modKey : undefined, newCopy)
-      await himo.studioSend(p.id, prompt, tags.map((t) => t.key))
+      const p = await himo.studioCreate(gameId, name.trim() || defaultName, agent, from === 'copy' ? modKey : undefined, newCopy, second?.key)
+      try {
+        await himo.studioSend(p.id, prompt, tags.map((t) => t.key), await uploadPictures(p.id, pictures))
+        forget(pictures)
+      } catch (e) {
+        // The mod is made: its page keeps the message to send again, rather than making a second copy here.
+        unsent = { id: p.id, text: prompt, tags, pictures }
+        toast('error', errorText(e))
+      }
       await client.invalidateQueries({ queryKey: ['studio-projects'] })
       navigate(`/studio/${p.id}`)
     } catch (e) {
@@ -134,7 +148,9 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
     }
   }
 
-  const ideas = from === 'copy'
+  const ideas = second
+    ? ['Combine them so everything from both works', 'Tell me where these two mods clash']
+    : from === 'copy'
     ? ['Change its colours to red and black', 'Translate its text into Spanish', 'Make it work alongside another mod: @', 'Explain what each of its files does']
     : ['Make enemies deal half damage', 'Replace a texture with a picture I describe', 'Combine two mods into one: @', 'Add a new item to a shop']
 
@@ -150,7 +166,7 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
         <Card className="p-6">
           <div className="flex flex-col gap-6">
             <Step n={1} title="Game">
-              <GameSelect games={sorted} value={gameId} onChange={(id) => { setGameId(id); setModKey(''); setTags([]); setNewCopy(false) }} />
+              <GameSelect games={sorted} value={gameId} onChange={(id) => { setGameId(id); setModKey(''); setTags([]); setNewCopy(false); setWithMod('') }} />
             </Step>
 
             <Step n={2} title="Start from">
@@ -164,13 +180,20 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
                         <select value={modKey} onChange={(e) => { setModKey(e.target.value); setNewCopy(false) }} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
                           {mods.map((m) => <option key={m.key} value={m.key}>{m.name}{m.version ? ` ${m.version}` : ''}{m.source === 'fork' ? ' · your own' : ''}</option>)}
                         </select>
-                        {base?.source === 'fork' && (
+                        {mods.length > 1 && (
+                          <select aria-label="Combine it with a second mod" value={second?.key ?? ''} onChange={(e) => setWithMod(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface px-3 text-sm">
+                            <option value="">On its own</option>
+                            {mods.filter((m) => m.key !== modKey).map((m) => <option key={m.key} value={m.key}>Combined with {m.name}</option>)}
+                          </select>
+                        )}
+                        {base?.source === 'fork' && !second && (
                           <div className="grid gap-2 sm:grid-cols-2">
                             <Choice on={!newCopy} onClick={() => setNewCopy(false)} title="Keep editing it" detail="It’s already your own copy, so changes go straight into it." />
                             <Choice on={newCopy} onClick={() => setNewCopy(true)} title="Make a new mod from it" detail="A copy of it to change; this one stays as it is (turned off while the new one is on)." />
                           </div>
                         )}
-                        {base?.source !== 'fork' && <p className="text-xs text-muted">Studio edits a copy, turned on in place of the original. The original stays installed (switch back any time), and updates from the mod’s site never overwrite your changes.</p>}
+                        {second && <p className="text-xs text-muted">Studio makes one new mod with the files of both, turned on in place of the two. Where both have the same file, this starts with {base!.name}’s, and the agent can work {second.name}’s in.</p>}
+                        {base?.source !== 'fork' && !second && <p className="text-xs text-muted">Studio edits a copy, turned on in place of the original. The original stays installed (switch back any time), and updates from the mod’s site never overwrite your changes.</p>}
                       </>
                     )
                 )}
@@ -184,6 +207,8 @@ function StudioNew({ hasProjects }: { hasProjects: boolean }) {
                 onChange={setPrompt}
                 tags={tags}
                 onTags={setTags}
+                pictures={pictures}
+                onPictures={setPictures}
                 mods={mods.filter((m) => m.key !== modKey || from === 'new')}
                 placeholder={from === 'copy' ? 'Make the sword red instead of blue… (type @ to point at another mod)' : 'Describe the mod… (type @ to point at a mod to learn from)'}
                 onSubmit={() => void start()}
@@ -341,8 +366,9 @@ function NoAgent({ agents, onCheck, checking }: { agents: StudioAgent[]; onCheck
  * Where the user writes: a text box where "@" points at an installed mod (shown as a chip), so
  * the agent gets to read it ("do it the way this mod does").
  */
-function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, rows = 2, disabled, extra, action }: {
+function Composer({ value, onChange, tags, onTags, pictures, onPictures, mods, placeholder, onSubmit, rows = 2, disabled, extra, action }: {
   value: string; onChange: (v: string) => void; tags: InstalledMod[]; onTags: (t: InstalledMod[]) => void
+  pictures: Picture[]; onPictures: React.Dispatch<React.SetStateAction<Picture[]>>
   mods: InstalledMod[]; placeholder: string; onSubmit: () => void; rows?: number; disabled?: boolean
   /** More controls beside "Point at a mod", and the send button, along the box's bottom edge. */
   extra?: React.ReactNode; action?: React.ReactNode
@@ -351,6 +377,20 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
   const [query, setQuery] = useState<string | null>(null)
   const [pick, setPick] = useState(0)
   const options = query === null ? [] : mods.filter((m) => !tags.some((t) => t.key === m.key) && m.name.toLowerCase().includes(query.toLowerCase())).slice(0, 8)
+
+  const picker = useRef<HTMLInputElement>(null)
+  const [over, setOver] = useState(false)
+
+  async function addPictures(files: File[]) {
+    let room = MAX_PICTURES - pictures.length
+    for (const f of files) {
+      if (room-- <= 0) { toast('error', `A message can have up to ${MAX_PICTURES} pictures.`); return }
+      try {
+        const p = await toPicture(f)
+        onPictures((now) => [...now, p])
+      } catch (e) { toast('error', errorText(e)) }
+    }
+  }
 
   function onInput(text: string) {
     onChange(text)
@@ -380,8 +420,23 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
   }
 
   return (
-    <div className="relative">
-      <div className="rounded-xl border border-line bg-surface focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15">
+    <div
+      className="relative"
+      onDragOver={(e) => { if (!disabled && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node)) setOver(false) }}
+      onDrop={(e) => { e.preventDefault(); setOver(false); if (!disabled) void addPictures([...e.dataTransfer.files]) }}
+    >
+      <div className={cx('rounded-xl border bg-surface focus-within:border-accent/60 focus-within:ring-2 focus-within:ring-accent/15', over ? 'border-accent ring-2 ring-accent/30' : 'border-line')}>
+        {pictures.length > 0 && (
+          <div className="flex flex-wrap gap-2 px-3 pt-2.5">
+            {pictures.map((p) => (
+              <span key={p.id} title={p.name} className="checker relative size-16 rounded-lg border border-line">
+                <img src={p.url} alt={p.name} className="size-full rounded-lg object-cover" />
+                <button aria-label={`Remove ${p.name}`} className="absolute -top-1.5 -right-1.5 rounded-full border border-line bg-surface p-0.5 text-muted hover:text-text" onClick={() => { forget([p]); onPictures((now) => now.filter((x) => x.id !== p.id)) }}><X className="size-3" /></button>
+              </span>
+            ))}
+          </div>
+        )}
         {tags.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
             {tags.map((t) => (
@@ -400,6 +455,13 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
           placeholder={placeholder}
           onChange={(e) => onInput(e.target.value)}
           onKeyDown={onKey}
+          onPaste={(e) => {
+            // A picture on its own; text copied from a document can bring a picture of itself too.
+            const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+            if (!files.length || e.clipboardData.getData('text/plain')) return
+            e.preventDefault()
+            void addPictures(files)
+          }}
           onBlur={() => setTimeout(() => setQuery(null), 150)}
           className="block w-full resize-none bg-transparent px-3 py-2.5 text-sm outline-none placeholder:text-faint"
         />
@@ -407,6 +469,10 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
           <button title="Type @ to point at a mod" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text disabled:opacity-60" onClick={() => { onInput(`${value}${value && !/\s$/.test(value) ? ' ' : ''}@`); box.current?.focus() }} disabled={disabled || mods.length === 0}>
             <AtSign className="size-3.5" />Mod
           </button>
+          <button title="Add a picture (or paste or drop one)" className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted hover:bg-surface-2 hover:text-text disabled:opacity-60" onClick={() => picker.current?.click()} disabled={disabled}>
+            <ImagePlus className="size-3.5" />Picture
+          </button>
+          <input ref={picker} type="file" accept="image/*" multiple hidden onChange={(e) => { void addPictures([...(e.target.files ?? [])]); e.target.value = '' }} />
           {extra}
           <span className="ml-auto" />
           {action}
@@ -426,6 +492,9 @@ function Composer({ value, onChange, tags, onTags, mods, placeholder, onSubmit, 
   )
 }
 
+/** How many of a long chat's entries show at first (all of them would make each new word slow). */
+const SHOWN = 200
+
 /** A project: the chat with the agent, and what it changed. */
 export function StudioProjectPage() {
   const { id } = useParams()
@@ -436,13 +505,24 @@ export function StudioProjectPage() {
   const game = useGame(p?.gameId)
   const [text, setText] = useState('')
   const [tags, setTags] = useState<InstalledMod[]>([])
+  const [pictures, setPictures] = useState<Picture[]>([])
+  useEffect(() => {
+    if (!unsent || unsent.id !== id) return
+    setText(unsent.text)
+    setTags(unsent.tags)
+    setPictures(unsent.pictures)
+    unsent = null
+  }, [id])
+  const [shown, setShown] = useState(SHOWN)
   const [file, setFile] = useState<OpenFile | null>(null)
   const [exporting, setExporting] = useState(false)
   const [deleting, setDeleting] = useState(false)
   const end = useRef<HTMLDivElement>(null)
   const count = p?.items.length ?? 0
   const lastText = p?.items.at(-1)?.kind === 'assistant' ? (p.items.at(-1) as { text: string }).text.length : 0
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }) }, [count, lastText])
+  // Follows what's new, unless the user scrolled up to read.
+  const follow = useRef(true)
+  useEffect(() => { if (follow.current) end.current?.scrollIntoView({ block: 'end' }) }, [count, lastText])
 
   if (project.isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
   if (!p) return <div className="p-10"><Empty title="That project is gone">It may have been deleted. <Link className="text-accent" to="/studio">Back to AI Studio</Link></Empty></div>
@@ -450,13 +530,23 @@ export function StudioProjectPage() {
   const set = (next: StudioProject) => client.setQueryData(['studio', p.id], next)
 
   async function send() {
-    if (!text.trim() || p!.running) return
-    const message = text
-    const t = tags
+    if ((!text.trim() && !pictures.length) || p!.running) return
+    const [message, t, pics] = [text, tags, pictures]
     setText('')
     setTags([])
-    try { await himo.studioSend(p!.id, message, t.map((x) => x.key)) } catch (e) { setText(message); setTags(t); toast('error', errorText(e)) }
+    setPictures([])
+    follow.current = true
+    try {
+      await himo.studioSend(p!.id, message, t.map((x) => x.key), await uploadPictures(p!.id, pics))
+      forget(pics)
+    } catch (e) { setText(message); setTags(t); setPictures(pics); toast('error', errorText(e)) }
   }
+  // The last turn ended with an error: its message can be sent again as it was.
+  const lastItem = p.items.at(-1)
+  const lastMessage = !p.running && mod && lastItem?.kind === 'note' && lastItem.tone === 'error' ? p.items.findLast((i) => i.kind === 'user') : undefined
+  const sendAgain = lastMessage?.kind === 'user'
+    ? () => void act(() => himo.studioSend(p.id, lastMessage.text, lastMessage.tags.map((x) => x.key), lastMessage.images?.map((i) => i.file)))
+    : undefined
   async function act(work: () => Promise<unknown>, done?: string) {
     try { await work(); if (done) toast('success', done) } catch (e) { toast('error', errorText(e)) }
   }
@@ -469,18 +559,19 @@ export function StudioProjectPage() {
           <div className="min-w-0 flex-1">
             <div className="truncate text-xs font-medium text-faint">{game.data?.game.name ?? 'Game'} · {p.agent === 'claude' ? 'Claude Code' : 'Codex'}</div>
             <h1 className="truncate text-xl font-bold tracking-tight">{p.name}</h1>
-            {!mod && game.data && <div className="mt-1 text-xs text-danger">This project’s mod was uninstalled.</div>}
+            {!mod && game.data && <div className="mt-1 text-xs text-danger">This project’s mod was uninstalled, so there’s nothing to work on. Delete this project, or start a new one.</div>}
             {mod && !mod.enabled && <div className="mt-1 text-xs text-muted">The mod is turned off, so the game doesn’t have it. Turn it on in the game’s mod list.</div>}
           </div>
-          <Button icon={<Play className="size-4" />} disabled={!mod} onClick={() => void act(() => himo.deploy(p.gameId), 'The game has the mod as it is now.')}>Try in Game</Button>
+          <Button icon={<Play className="size-4" />} disabled={!mod || p.running} onClick={() => void act(async () => set(await himo.studioApply(p.id)), 'The game has the mod as it is now.')}>Try in Game</Button>
           <IconButton label="The mod’s folder" disabled={!mod} onClick={() => void act(() => himo.openFolder(p.gameId, 'mod', p.modKey))}><FolderOpen className="size-4" /></IconButton>
-          <IconButton label="Export as .zip (to share or upload)" disabled={!mod || exporting} onClick={() => { setExporting(true); void act(async () => { const out = await himo.studioExport(p.id); if (out) toast('success', 'Saved the mod as a .zip.') }).finally(() => setExporting(false)) }}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Package className="size-4" />}</IconButton>
+          <IconButton label="Export as .zip, with a readme (to share or upload)" disabled={!mod || exporting || p.running} onClick={() => { setExporting(true); void act(async () => { const out = await himo.studioExport(p.id); if (out) toast('success', 'Saved the mod as a .zip, with a readme of its changes and credits.') }).finally(() => setExporting(false)) }}>{exporting ? <Loader2 className="size-4 animate-spin" /> : <Package className="size-4" />}</IconButton>
           <IconButton label="Delete project" onClick={() => setDeleting(true)}><Trash2 className="size-4" /></IconButton>
         </div>
 
-        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6">
+        <div className="min-h-0 flex-1 overflow-y-auto px-8 py-6" onScroll={(e) => { const b = e.currentTarget; follow.current = b.scrollHeight - b.scrollTop - b.clientHeight < 80 }}>
           <div className="mx-auto flex max-w-[760px] flex-col gap-3">
-            {p.items.map((i) => (
+            {count > shown && <button className="self-center rounded-full border border-line px-3 py-1 text-xs text-muted hover:border-accent/50 hover:text-text" onClick={() => { follow.current = false; setShown((n) => n + SHOWN) }}>Show earlier messages</button>}
+            {p.items.slice(-shown).map((i) => (
               <ChatItem
                 key={i.id}
                 item={i}
@@ -489,6 +580,7 @@ export function StudioProjectPage() {
                 onOpen={setFile}
                 onUndo={() => void act(async () => set(await himo.studioUndo(p.id, i.id)), 'Undone.')}
                 onApply={() => void act(async () => set(await himo.studioApply(p.id)), 'In the game now.')}
+                onSendAgain={i === lastItem ? sendAgain : undefined}
               />
             ))}
             {p.running && !p.items.some((i) => i.kind === 'approval' && i.status === 'waiting') && <div className="flex items-center gap-2 text-sm text-muted"><Loader2 className="size-4 animate-spin" />Working…</div>}
@@ -503,6 +595,8 @@ export function StudioProjectPage() {
               onChange={setText}
               tags={tags}
               onTags={setTags}
+              pictures={pictures}
+              onPictures={setPictures}
               mods={(game.data?.mods ?? []).filter((m) => m.key !== p.modKey)}
               placeholder={p.running ? 'The agent is working…' : 'Ask for a change… (type @ to point at another mod)'}
               onSubmit={() => void send()}
@@ -510,7 +604,7 @@ export function StudioProjectPage() {
               extra={<PermissionPill project={p} onChange={(next) => void act(async () => set(await himo.studioSetPermission(p.id, next)))} />}
               action={p.running
                 ? <button title="Stop" aria-label="Stop" onClick={() => void act(() => himo.studioStop(p.id))} className="flex size-8 items-center justify-center rounded-lg bg-surface-3 text-text hover:bg-line"><Square className="size-3.5 fill-current" /></button>
-                : <button title="Send (Enter) · Shift+Enter for a new line" aria-label="Send" disabled={!text.trim() || !mod} onClick={() => void send()} className="flex size-8 items-center justify-center rounded-lg bg-accent text-white hover:bg-accent/90 disabled:opacity-40"><ArrowUp className="size-4" /></button>}
+                : <button title="Send (Enter) · Shift+Enter for a new line" aria-label="Send" disabled={(!text.trim() && !pictures.length) || !mod} onClick={() => void send()} className="flex size-8 items-center justify-center rounded-lg bg-accent text-white hover:bg-accent/90 disabled:opacity-40"><ArrowUp className="size-4" /></button>}
             />
           </div>
         </div>
@@ -519,7 +613,7 @@ export function StudioProjectPage() {
       <SidePanel project={p} onOpen={setFile} />
       <FileDialog project={p} open={file} onClose={() => setFile(null)} />
       <Dialog open={deleting} onClose={() => setDeleting(false)} title={`Delete “${p.name}”?`} footer={<><Button onClick={() => setDeleting(false)}>Cancel</Button><Button variant="danger" onClick={() => void act(async () => { await himo.studioDelete(p.id); await client.invalidateQueries({ queryKey: ['studio-projects'] }); navigate('/studio') })}>Delete Project</Button></>}>
-        <p className="text-sm text-muted">The chat and its history (Undo) go. The mod stays installed; uninstall it from the game’s mod list if you don’t want it.</p>
+        <p className="text-sm text-muted">The chat, its pictures and its history (Undo) go. The mod stays installed; uninstall it from the game’s mod list if you don’t want it.</p>
       </Dialog>
     </div>
   )
@@ -545,14 +639,19 @@ function PermissionPill({ project: p, onChange }: { project: StudioProject; onCh
   )
 }
 
-function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onOpen: (f: OpenFile) => void; onUndo: () => void; onApply: () => void }) {
+function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply, onSendAgain }: { item: StudioItem; project: StudioProject; onAnswer: (allow: boolean) => void; onOpen: (f: OpenFile) => void; onUndo: () => void; onApply: () => void; onSendAgain?: () => void }) {
   const agent = project.agent === 'claude' ? 'Claude Code' : 'Codex'
   switch (i.kind) {
     case 'user':
       return (
         <div className="ml-auto max-w-[85%] rounded-2xl rounded-br-md bg-accent-soft px-4 py-2.5 text-sm">
           {i.tags.length > 0 && <div className="mb-1.5 flex flex-wrap gap-1">{i.tags.map((t) => <span key={t.key} className="inline-flex items-center gap-0.5 rounded bg-surface/70 px-1.5 py-0.5 text-[11px] font-medium text-accent"><AtSign className="size-3" />{t.name}</span>)}</div>}
-          <div className="whitespace-pre-wrap">{i.text}</div>
+          {!!i.images?.length && (
+            <div className="mb-1.5 flex flex-wrap gap-1.5">
+              {i.images.map((m) => <button key={m.file} title={m.name} onClick={() => onOpen({ path: m.file, after: 'image' })}><img src={studioUrl(project.id, 'image', m.file)} alt={m.name} className="max-h-40 max-w-full rounded-lg object-contain" /></button>)}
+            </div>
+          )}
+          {i.text && <div className="whitespace-pre-wrap">{i.text}</div>}
         </div>
       )
     case 'assistant':
@@ -587,9 +686,10 @@ function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply }: { ite
         <div className={cx('rounded-xl border border-line px-3 py-2.5', i.undone && 'opacity-60')}>
           <div className="flex items-center gap-2 text-sm">
             <FileText className="size-4 text-faint" />
-            <span className="font-medium">{i.undone ? 'Undone: ' : ''}Changed {i.files.length} file{i.files.length === 1 ? '' : 's'}</span>
-            {!i.undone && <button className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-text" onClick={onUndo} disabled={project.running}><Undo2 className="size-3.5" />Undo</button>}
+            <span className="font-medium">{i.undone ? 'Undone: ' : ''}{i.undoneBefore ? 'Undo put back' : 'Changed'} {i.files.length} file{i.files.length === 1 ? '' : 's'}</span>
+            {!i.undone && <button className="ml-auto inline-flex items-center gap-1 text-xs text-muted hover:text-text" onClick={onUndo} disabled={project.running}><Undo2 className="size-3.5" />{i.undoneBefore ? 'Undo This Undo' : 'Undo'}</button>}
           </div>
+          {i.summary && <p className="mt-1 text-xs text-muted">{i.summary}</p>}
           <Thumbnails project={project} files={i.files.filter((f) => f.change !== 'removed').map((f) => f.path)} rev={i.after} onOpen={(path) => onOpen({ path, before: i.before, after: i.after, change: i.files.find((f) => f.path === path)?.change })} />
           <div className="mt-1.5 flex flex-col gap-0.5">
             {i.files.slice(0, 8).map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: i.before, after: i.after, change: f.change })} />)}
@@ -597,7 +697,7 @@ function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply }: { ite
           </div>
           {i.held && !i.undone && (
             <div className="mt-2 flex items-center gap-2 rounded-lg bg-surface-2 px-2.5 py-1.5 text-xs">
-              <span className="min-w-0 flex-1 text-muted">Not in the game yet: made without asking, so look it over first.</span>
+              <span className="min-w-0 flex-1 text-muted">Not in the game yet. Look it over first.</span>
               <Button size="sm" variant="primary" disabled={project.running} onClick={onApply}>Put in Game</Button>
             </div>
           )}
@@ -618,13 +718,13 @@ function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply }: { ite
         </div>
       )
     case 'note':
-      return <div className={cx('flex items-start justify-center gap-1.5 text-center text-xs', i.tone === 'error' ? 'text-danger' : 'text-faint')}>{i.tone === 'error' && <CircleAlert className="mt-px size-3.5 shrink-0" />}<span className="whitespace-pre-wrap">{i.text}</span></div>
+      return <div className={cx('flex items-start justify-center gap-1.5 text-center text-xs', i.tone === 'error' ? 'text-danger' : 'text-faint')}>{i.tone === 'error' && <CircleAlert className="mt-px size-3.5 shrink-0" />}<span className="whitespace-pre-wrap">{i.text}{onSendAgain && <button className="ml-2 font-medium text-accent hover:underline" onClick={onSendAgain}>Send Again</button>}</span></div>
   }
 }
 
 function AssistantText({ text }: { text: string }) {
-  // Sanitised in descriptionHtml (DOMPurify).
-  const html = useMemo(() => descriptionHtml(text, 'markdown'), [text])
+  // Sanitised in chatHtml (DOMPurify), and loading nothing from the web by itself.
+  const html = useMemo(() => chatHtml(text), [text])
   return <div className="prose-mod max-w-none text-sm" dangerouslySetInnerHTML={{ __html: html }} />
 }
 
@@ -718,8 +818,9 @@ function SidePanel({ project, onOpen }: { project: StudioProject; onOpen: (f: Op
             ? <p className="px-1 text-xs text-muted">Nothing yet. Each time the agent changes the mod, it’s listed here, to look at or undo.</p>
             : changes.map((c) => (
               <div key={c.id} className={cx('mb-3', c.undone && 'opacity-50')}>
-                <div className="mb-1 px-1 text-[11px] text-faint">{ago(c.at)}{c.undone ? ' · undone' : ''}</div>
-                {c.files.map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: c.before, after: c.after, change: f.change })} />)}
+                <div className="mb-1 px-1 text-[11px] text-faint">{ago(c.at)}{c.undoneBefore ? ' · Undo' : ''}{c.undone ? ' · undone' : ''}</div>
+                {c.files.slice(0, 200).map((f) => <FileRow key={f.path} file={f} onClick={() => onOpen({ path: f.path, before: c.before, after: c.after, change: f.change })} />)}
+                {c.files.length > 200 && <span className="px-1 text-xs text-faint">and {c.files.length - 200} more</span>}
               </div>
             ))}
       </div>

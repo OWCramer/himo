@@ -90,6 +90,21 @@ describe('layout', () => {
     expect(map('textures/a.dds')).toBe('Data/textures/a.dds')
   })
 
+  it('keeps a lone folder that says where its files go', () => {
+    const { install } = makeGame()
+    const place = (name: string, files: string[], profile: object): string[] => {
+      const u = join(root, name)
+      write(u, Object.fromEntries(files.map((f) => [f, 'x'])))
+      const { root: start, map } = planLayout(u, install, profile, { source: 'nexus' })
+      const skipped = start.slice(u.length + 1).replaceAll('\\', '/')
+      return files.map((f) => map(skipped ? f.slice(skipped.length + 1) : f)!)
+    }
+    expect(place('k1', ['SKSE/Plugins/Fix.dll'], { modRoot: 'Data' })).toEqual(['Data/SKSE/Plugins/Fix.dll'])
+    expect(place('k2', ['Iron v2/textures/armor/a.dds'], { modRoot: 'Data' })).toEqual(['Data/textures/armor/a.dds'])
+    expect(place('k3', ['CJBCheats/manifest.json', 'CJBCheats/CJB.dll'], { modRoot: 'Mods' })).toEqual(['Mods/CJBCheats/manifest.json', 'Mods/CJBCheats/CJB.dll'])
+    expect(place('k4', ['patchers/P.dll'], { loader: 'bepinex' })).toEqual(['BepInEx/patchers/mod/P.dll'])
+  })
+
   it('gives BepInEx plugins their own folder, and BepInExPack the root', () => {
     const { install } = makeGame({ 'Game.exe': 'MZ' })
     const plugin = join(root, 'p')
@@ -344,6 +359,25 @@ describe('Unreal Engine games', () => {
     const { map } = planLayout(u, install, {}, { source: 'nexus' })
     expect(map('Characters_P.pak')).toBe('DS/Content/Paks/~mods/Characters_P.pak')
     expect(map('Story/Story_P.pak')).toBe('DS/Content/Paks/~mods/Story/Story_P.pak')
+  })
+  it('puts a mod the game loads as a .dll beside the real .exe, not the launcher', () => {
+    // FINAL FANTASY VII REMAKE and its ultrawide fix: ff7remake.exe only starts End/Binaries/Win64's.
+    const { install } = makeGame({ 'ff7remake.exe': 'MZ', 'Engine/x': '', 'End/Binaries/Win64/ff7remake_.exe': 'MZ', 'End/Content/Paks/pakchunk0.pak': '' })
+    const place = (name: string, files: Record<string, string>, rel: string): string | null => {
+      write(join(root, name), files)
+      return planLayout(join(root, name), install, {}, { source: 'nexus' }).map(rel)
+    }
+    const fix = { 'xinput1_3.dll': 'MZ', 'FF7R_UltrawideFix.ini': '', 'THIRD-PARTY-LICENSE.txt': '' }
+    expect(place('fix', fix, 'xinput1_3.dll')).toBe('End/Binaries/Win64/xinput1_3.dll')
+    expect(place('fix', fix, 'FF7R_UltrawideFix.ini')).toBe('End/Binaries/Win64/FF7R_UltrawideFix.ini')
+    expect(place('asi', { 'dxgi.dll': 'MZ', 'scripts/fix.asi': '' }, 'scripts/fix.asi')).toBe('End/Binaries/Win64/scripts/fix.asi')
+    // One laid out as the game is goes where it says.
+    expect(place('whole', { 'End/Binaries/Win64/dxgi.dll': 'MZ', 'readme.txt': '' }, 'End/Binaries/Win64/dxgi.dll')).toBe('End/Binaries/Win64/dxgi.dll')
+  })
+  it('leaves a .dll in the game’s folder when there’s no other .exe', () => {
+    const { install } = makeGame(ue)
+    write(join(root, 'd'), { 'dxgi.dll': 'MZ' })
+    expect(planLayout(join(root, 'd'), install, {}, { source: 'nexus' }).map('dxgi.dll')).toBe('dxgi.dll')
   })
   it('follows an archive that brings its own ~mods or Content folder', () => {
     const { install } = makeGame(ue)

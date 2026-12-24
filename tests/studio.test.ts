@@ -35,6 +35,7 @@ describe('AI Studio', () => {
     paths.data = mkdtempSync(join(tmpdir(), 'himo-data-'))
     execFileSync(process.execPath, ['scripts/fake-steam.mjs', steam])
     process.env.HIMO_STEAM_ROOT = steam
+    process.env.LOCALAPPDATA = paths.data // Skyrim's plugins.txt is written under it
     process.env.HIMO_AGENT_CLAUDE = fakeAgent()
     const games = await import('../src/main/games')
     const studio = await import('../src/main/studio/studio')

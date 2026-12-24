@@ -21,7 +21,9 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
 - **Stages, then deploys with hardlinks.** Each mod is a plain folder beside the game (the same drive, which hardlinks need). Deploying links the enabled mods’ files into the game; game files they replace are moved to a backup first. Drives that can’t hardlink (FAT, exFAT) get copies.
 - **Settles conflicts by order.** Drag mods up and down; the higher one wins a file both have. Each mod shows what it overrides.
 - **Notices Steam.** If an update or Verify Files replaces a mod’s file, the game’s page says so and Deploy puts it back. Purge returns the game to Steam’s files.
-- **Forks.** Make an editable copy of any mod, turned on in place of the original; the start of the [AI Modder](ROADMAP.md).
+- **Forks.** Make an editable copy of any mod, turned on in place of the original.
+- **AI Studio.** Change a mod, combine two, or make a new one by describing it, with your own Claude Code or Codex. Add pictures to show what you mean, look over and undo each change, and export the result with a readme that credits the original ([more](ROADMAP.md)).
+- **Works with your own AI agents.** Turn on *Let AI agents use Himo* in Settings, and Claude Code, Codex, Cursor and others on the same PC can find, install, update and remove mods for your games through Himo, asking you first or on their own ([how](docs/agents.md)).
 - **Accounts.** Sign in with Steam to keep each game’s setup (which mods, from where, on or off, in what order) and your settings. On another PC, *Restore* installs the same mods. Mod files and API keys never leave the PC.
 - **Updates itself** from GitHub: the Windows installer and the Linux AppImage in place. The macOS build isn’t signed yet, so it opens the release page instead. Settings → Updates picks the channel: **Release** follows GitHub releases; **Dev** gets a build of every change pushed to `main` (a pre-release numbered after the last release, so the next release still replaces it).
 
@@ -58,7 +60,7 @@ Accounts need a Supabase project; see [docs/accounts.md](docs/accounts.md). With
 ```
 src/main/        Electron main process: everything that touches disk or network
   steam/         Steam libraries and app manifests (KeyValues), bottles, Proton
-  sources/       Nexus Mods (GraphQL + REST), GameBanana (apiv11), Thunderstore, Shiori
+  sources/       Nexus Mods (v3 REST, v2 GraphQL, v1 for downloads), GameBanana (apiv11), Thunderstore, Shiori
   download/      Resumable downloads; Google Drive, MEGA (decrypted, MAC-checked), WeTransfer
   mods/          layout.ts (where an archive's files go), staging.ts, deploy.ts (hardlinks)
   account.ts     Supabase sign-in and sync     updates.ts   electron-updater

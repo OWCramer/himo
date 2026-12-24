@@ -57,6 +57,8 @@ export class History {
   restore(id: string): Snapshot {
     const snapshot = this.load(id)
     if (!snapshot) throw new Error('That point in the history is gone.')
+    // Everything it needs is there before anything in the mod is touched.
+    if (Object.values(snapshot.files).some((f) => !existsSync(this.object(f.hash)))) throw new Error('Some of that point’s files are missing from Himo’s history, so it can’t be brought back. The mod is as it was.')
     const keep = new Set(Object.keys(snapshot.files))
     for (const path of walk(this.modDir)) if (!keep.has(path)) rmSync(join(this.modDir, ...path.split('/')), { force: true })
     for (const [path, f] of Object.entries(snapshot.files)) {
@@ -127,7 +129,7 @@ export function walk(root: string): string[] {
   return out.sort()
 }
 
-function hashFile(path: string): Promise<string> {
+export function hashFile(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const h = createHash('sha256')
     createReadStream(path).on('data', (c) => h.update(c)).on('error', reject).on('end', () => resolve(h.digest('hex')))

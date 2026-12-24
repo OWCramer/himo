@@ -20,6 +20,8 @@ export interface LocalGame {
   bottle?: string
   /** Steam games: the Steam install it's in (for Steam's artwork cache). */
   steamRoot?: string
+  /** Steam games: the Steam library it's in (where Proton keeps the game's Windows folders). */
+  library?: string
   /** Where Himo keeps the game's mods (state.json, mods/, backup/). */
   stagingRoot: string
   /** A link that starts the game in its launcher. */

@@ -59,8 +59,10 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
   function drop(target: string) {
     if (!dragging || dragging === target) return
     const keys = shown.map((m) => m.key)
+    // Into the target's place: above it going up, below it going down.
+    const to = keys.indexOf(target)
     keys.splice(keys.indexOf(dragging), 1)
-    keys.splice(keys.indexOf(target), 0, dragging)
+    keys.splice(to, 0, dragging)
     setOrder(keys)
   }
 
@@ -153,7 +155,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
               {detail.misplaced[m.key] && (
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
-                  <span className="truncate">.pak mods belong in {detail.misplaced[m.key]}</span>
+                  <span className="truncate">{/~mods$/i.test(detail.misplaced[m.key]!) ? '.pak mods belong' : 'The game only loads this mod’s .dll from'}{/~mods$/i.test(detail.misplaced[m.key]!) ? ' in ' : ' '}{detail.misplaced[m.key]}</span>
                   <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
                 </div>
               )}
@@ -209,7 +211,7 @@ function DeployBar({ detail, busy, onDeploy, onPurge, onInstallFile, onInstallLi
   const state = deploy.replaced > 0
     ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: `Steam replaced ${plural(deploy.replaced, 'mod file')}. Deploy to restore them.` }
     : !deploy.inSync
-      ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: 'Not deployed yet.' }
+      ? { tone: 'warn' as const, icon: <AlertTriangle className="size-4" />, text: deploy.deployedFiles > 0 ? 'Changed since the last deploy.' : 'Not deployed yet.' }
       : deploy.deployedFiles > 0
         ? { tone: 'ok' as const, icon: <CheckCircle2 className="size-4" />, text: `${plural(deploy.deployedFiles, 'file')} deployed${deploy.method === 'copy' ? ' (copied)' : ''}${deploy.conflicts.length ? ` · ${plural(deploy.conflicts.length, 'conflict')}` : ''}` }
         : { tone: 'neutral' as const, icon: <CheckCircle2 className="size-4" />, text: 'Nothing deployed.' }

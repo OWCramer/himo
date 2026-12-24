@@ -2,19 +2,18 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { app, BrowserWindow, clipboard, desktopCapturer, dialog, ipcMain, Menu, nativeTheme, net, protocol, safeStorage, session, shell } from 'electron'
-import { API_METHODS, SOURCE_NAMES, type HimoApi, type HimoEvents } from '@shared/types'
+import { API_METHODS, type AgentRequest, type HimoApi, type HimoEvents } from '@shared/types'
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
 import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, enableMappingsDump, jobs, mappingsDump, onJobs, retryMappingsDump, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
 import { checkUpdates } from './modUpdates'
-import { loaderNamed, loaderRequirement, withStatus } from './loaders'
+import { modDetail, siteOn } from './modDetail'
 import { resolveModLink } from './links'
 import { nexusKey, nexusSignIn, nexusStatus, parseNxm, setNexusAppVersion } from './sources/nexus'
 import { parseGameBananaLink } from './sources/gamebanana'
@@ -24,9 +23,9 @@ import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
+import { agentAccess, agentRequests, agentSetup, answerAgent, initAgentAccess, newAgentKey, setAgentAccess, stopAgentAccess } from './agentAccess'
 import { devTools, installDevTool } from './studio/devtools'
 import { AES, detectEngine, ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
-import { sevenZip } from './archive'
 
 // The smoke test keeps its settings and cache apart from the user's.
 runtime.packaged = app.isPackaged
@@ -74,6 +73,18 @@ function send<K extends keyof HimoEvents>(event: K, payload: HimoEvents[K]): voi
   window?.webContents.send(`event:${event}`, payload)
 }
 
+/** Installs agents asked for, in the window; the taskbar (or the Dock) says there's one, as the user is likely in the agent's. */
+let askedBefore = 0
+function showAgentRequests(list: AgentRequest[]): void {
+  send('agent-requests', list)
+  if (list.length > askedBefore && window && !window.isFocused()) {
+    if (process.platform === 'darwin') app.dock?.bounce()
+    else window.flashFrame(true)
+  }
+  if (!list.length) window?.flashFrame(false)
+  askedBefore = list.length
+}
+
 function openUrl(url: string): void {
   // Web pages, and steam:// to start a game. Nothing else leaves the app.
   // Web pages, and the links that start a game in its launcher. Nothing else leaves the app.
@@ -81,6 +92,8 @@ function openUrl(url: string): void {
 }
 
 function registerProtocols(): void {
+  // The smoke test mustn't take these links from the user's own Himo.
+  if (devEnv('HIMO_DATA')) return
   const register = (scheme: string): void => {
     if (process.defaultApp && process.argv[1]) app.setAsDefaultProtocolClient(scheme, process.execPath, [resolve(process.argv[1])])
     else app.setAsDefaultProtocolClient(scheme)
@@ -93,11 +106,6 @@ function registerProtocols(): void {
 
 function wantsNxm(): boolean {
   return sourceOn('nexus') && settings().handleNxm !== false
-}
-
-/** A mod site the user turned off: not shown, not asked, nothing installed from it. */
-function siteOn(source: string): void {
-  if (!sourceOn(source)) throw new Error(`${SOURCE_NAMES[source as keyof typeof SOURCE_NAMES] ?? source} is turned off. Turn it on in Settings → Mod sites to use it.`)
 }
 
 async function handleLink(url: string): Promise<void> {
@@ -197,14 +205,12 @@ function previewType(path: string): string {
 
 async function exportStudioMod(projectId: string): Promise<string | null> {
   const p = studio.project(projectId)
-  const modDir = gamesApi.folderOf(p.gameId).modDir(p.modKey)
+  if (p.running) throw new Error('Wait for the agent to finish, or stop it.')
+  if (!studio.files(projectId).length) throw new Error('The mod has no files yet, so there’s nothing to export.')
   const picked = await dialog.showSaveDialog(window!, { title: 'Export the mod', defaultPath: join(app.getPath('downloads'), `${p.name.replace(/[^\w .()-]+/g, '').trim() || 'mod'}.zip`), filters: [{ name: 'Zip', extensions: ['zip'] }] })
   if (picked.canceled || !picked.filePath) return null
   const out = picked.filePath.toLowerCase().endsWith('.zip') ? picked.filePath : `${picked.filePath}.zip`
-  rmSync(out, { force: true })
-  await new Promise<void>((resolveIt, reject) => {
-    execFile(sevenZip(), ['a', '-tzip', '-y', out, join(modDir, '*')], { windowsHide: true, maxBuffer: 16 << 20 }, (err, _o, stderr) => (err ? reject(new Error(`Couldn’t make the zip: ${stderr.trim().split('\n').pop() ?? err.message}`)) : resolveIt()))
-  })
+  await studio.exportMod(projectId, out)
   shell.showItemInFolder(out)
   return out
 }
@@ -342,6 +348,19 @@ async function screenshots(dir: string): Promise<void> {
       await wait(1200)
       writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    }
+    if (name === 'settings') {
+      // The user's own agents let in, and one asking to install something.
+      const js = (code: string) => window!.webContents.executeJavaScript(code)
+      await js(`document.querySelector('[aria-label="Let AI agents use Himo"]')?.click()`)
+      await wait(1200)
+      await js(`document.querySelector('[aria-label="Let AI agents use Himo"]')?.scrollIntoView({ block: 'center' })`)
+      await wait(400)
+      writeFileSync(join(dir, 'agents.png'), (await capture()).toPNG())
+      send('agent-requests', [{ id: 'smoke', kind: 'install', client: 'Claude Code', gameId: '1966720', gameName: 'Lethal Company', site: 'Thunderstore', name: 'More Company', author: 'notnotnotswipez', url: 'https://thunderstore.io/c/lethal-company/p/notnotnotswipez/MoreCompany/', requirements: ['BepInExPack'] }, { id: 'smoke2', kind: 'install', client: 'Claude Code', gameId: '1966720', gameName: 'Lethal Company', site: 'Thunderstore', name: 'Ship Loot', author: 'tinyhoot', url: '', requirements: [] }])
+      await wait(1200)
+      writeFileSync(join(dir, 'agent-asks.png'), (await capture()).toPNG())
+      await js(`[...document.querySelectorAll('dialog[open] button')].find((b) => b.textContent === 'Don’t Allow')?.click()`)
     }
     if (name === 'game') {
       // The profile menu, open.
@@ -490,29 +509,7 @@ const api: HimoApi = {
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
   findSiteGames: async (id, source, query) => { siteOn(source); return SOURCES[source].findGames!(gamesApi.toGame(id).name, query) },
   browse: async (id, source, query) => { siteOn(source); return SOURCES[source].browse(gamesApi.toGame(id), query) },
-  modDetail: async (id, source, modId) => {
-    siteOn(source)
-    const detail = await SOURCES[source].detail(gamesApi.toGame(id), modId)
-    const here = gamesApi.detail(id)
-    // A loader named as a plain requirement ("BepInEx", from another site) becomes one Himo
-    // installs; for Unity games whose mods list nothing, the loader the page names.
-    // A GameBanana mod named as a requirement may be for another game: then it's a link (opened in
-    // its own game, or the browser), never something to install into this one.
-    const own = await Promise.all(detail.requirements.map(async (r) => {
-      if (r.source !== 'gamebanana' || !r.modId || !r.url) return r
-      const target = await resolveModLink(r.url, gamesApi.games(), id).catch(() => null)
-      return target?.gameId === id ? r : { name: r.name, url: r.url, notes: r.notes }
-    }))
-    let requirements = own.map((r) => {
-      const named = !r.source && !r.loader ? loaderNamed(`${r.name} ${r.url ?? ''}`, here.engine) : null
-      return named ? { ...r, ...loaderRequirement(named), notes: r.notes } : r
-    })
-    // The same loader listed twice (by the author and again by another name) is one requirement.
-    requirements = requirements.filter((r, i) => !r.loader || requirements.findIndex((q) => q.loader === r.loader) === i)
-    const named = source === 'thunderstore' ? null : loaderNamed(`${detail.summary}\n${detail.description}`, here.engine)
-    if (named && !requirements.some((r) => r.loader || r.source === 'thunderstore')) requirements = [loaderRequirement(named), ...requirements]
-    return { ...detail, requirements: withStatus(requirements, here.mods, here.engine) }
-  },
+  modDetail: (id, source, modId) => modDetail(id, source, modId),
   install: async (id, source, modId, fileId, requirements, separate, runProgram) => {
     const extra: Record<string, string> = { ...(separate ? { separate: '1' } : {}), ...(runProgram === true ? { runProgram: '1' } : {}) }
     return requirements?.length ? installWithRequirements(id, source, modId, fileId, requirements, extra) : installMod(id, source, modId, fileId, extra)
@@ -589,7 +586,7 @@ const api: HimoApi = {
   studioAgents: () => studio.studioAgents(),
   studioProjects: async () => studio.projects(),
   studioProject: async (id) => studio.project(id),
-  studioCreate: (gameId, name, agent, fromMod, newCopy) => studio.create(gameId, name, agent, fromMod, newCopy === true),
+  studioCreate: (gameId, name, agent, fromMod, newCopy, withMod) => studio.create(gameId, name, agent, fromMod, newCopy === true, withMod || undefined),
   studioSetPermission: async (id, permission) => studio.setPermission(id, permission),
   studioSuggestion: (id, itemId, accept) => studio.suggestion(id, itemId, accept),
   studioFiles: async (id) => studio.files(id),
@@ -617,7 +614,8 @@ const api: HimoApi = {
     const r = await dialog.showOpenDialog(window!, { title: 'Pick the game’s mappings file', properties: ['openFile'], filters: [{ name: 'Mappings', extensions: ['usmap'] }] })
     return r.canceled ? null : r.filePaths[0] ?? null
   },
-  studioSend: (id, text, tags) => studio.send(id, text, tags),
+  studioSend: (id, text, tags, images) => studio.send(id, text, tags, Array.isArray(images) ? images.map(String) : []),
+  studioAddImage: async (id, name, bytes) => studio.addImage(id, String(name), bytes),
   studioStop: async (id) => studio.stop(id),
   studioAnswer: async (id, approvalId, allow) => studio.answer(id, approvalId, allow),
   studioUndo: (id, changesId) => studio.undo(id, changesId),
@@ -664,7 +662,7 @@ const api: HimoApi = {
     if ('updateChannel' in patch) void updates.changeChannel()
     if ('handleNxm' in patch || 'sources' in patch || 'onboarded' in patch) {
       if (wantsNxm()) registerProtocols()
-      else app.removeAsDefaultProtocolClient('nxm')
+      else if (!devEnv('HIMO_DATA')) app.removeAsDefaultProtocolClient('nxm')
       if (process.platform === 'linux' && process.env.APPIMAGE) registerAppImage(process.env.APPIMAGE, wantsNxm())
     }
     // Just answered, or a site turned on: find the games' pages on the sites now on.
@@ -687,7 +685,14 @@ const api: HimoApi = {
   syncNow: () => account.syncNow(),
   deleteSyncedData: () => account.deleteSyncedData(),
   restorePlan: () => account.restorePlan(),
+  keepLocalSetup: (appId) => account.keepLocalSetup(appId),
   restore: (appIds) => account.restore(appIds),
+  agentAccess: async () => agentAccess(),
+  setAgentAccess: (patch) => setAgentAccess(patch ?? {}),
+  copyAgentSetup: async (id) => clipboard.writeText(agentSetup(String(id))),
+  newAgentKey: () => newAgentKey(),
+  agentRequests: async () => agentRequests(),
+  answerAgent: async (id, allow) => answerAgent(String(id), allow === true),
   version: async () => app.getVersion(),
   checkForUpdates: () => updates.check(),
   installUpdate: async () => updates.installNow(),
@@ -747,12 +752,14 @@ void app.whenReady().then(async () => {
     else send('games-changed', undefined)
   })
   studio.onStudio((p) => send('studio', p))
-  account.initAccount((s) => send('account', s), openUrl)
+  account.initAccount((s) => send('account', s), openUrl, () => { nativeTheme.themeSource = settings().theme })
   updates.initUpdates((s) => send('update', s))
   createWindow()
   const first = linkFrom(process.argv)
   if (first) pendingLinks.push(first)
   await gamesApi.scan().catch(log)
+  // The smoke test takes any free address: the usual one is the user's own Himo's.
+  await initAgentAccess(showAgentRequests, devEnv('HIMO_DATA') ? 0 : undefined, (message) => send('toast', { kind: 'info', message })).catch(log)
   for (const g of gamesApi.games()) cleanWork(gamesApi.folderOf(g.id).root)
   // Mod updates: at start, then every six hours.
   const lookForUpdates = (): void => {
@@ -770,5 +777,5 @@ app.on('web-contents-created', (_e, contents) => {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 // Agents AI Studio started stop with Himo.
-app.on('will-quit', () => { studio.stopAll(); stopMcp() })
+app.on('will-quit', () => { studio.stopAll(); stopMcp(); stopAgentAccess() })
 app.on('activate', () => { if (!window) createWindow() })

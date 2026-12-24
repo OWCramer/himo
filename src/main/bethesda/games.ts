@@ -52,7 +52,7 @@ export function bethesdaGame(install: string, appId: number): BethesdaGame | und
 
 /** Where the game keeps the user's files, for this copy of it: Windows' own folders, or the
  *  Proton prefix on Linux. Null where Himo can't tell (a Wine bottle on macOS). */
-export function userFolders(game: { appId: number; library: string; bottle?: string }, documents: string): { local: string; documents: string } | null {
+export function userFolders(game: { appId: number; library?: string }, documents: string): { local: string; documents: string } | null {
   if (process.platform === 'win32') {
     const local = process.env.LOCALAPPDATA
     return local ? { local, documents } : null

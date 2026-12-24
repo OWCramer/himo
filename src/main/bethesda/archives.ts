@@ -29,6 +29,8 @@ export interface BethEntry {
 export interface BethArchive { file: string; kind: 'ba2' | 'bsa'; lz4Blocks: boolean; entries: BethEntry[] }
 
 const MAX_FILES = 1_000_000
+/** The biggest file to unpack, all its pieces together: far more than a mesh or a texture needs. */
+const MAX_FILE = 256 << 20
 
 function reader(file: string) {
   const fd = openSync(file, 'r')
@@ -158,15 +160,18 @@ export function readEntry(archive: BethArchive, entry: BethEntry): Buffer {
   try {
     if (archive.kind === 'bsa') {
       const c = entry.chunks[0]!
+      if (c.packed > MAX_FILE) throw new BethArchiveError('That file is too big to show here.')
       let data = r.read(c.offset, c.packed)
       if (entry.bsa!.embedsName) data = data.subarray(1 + data[0]!) // its own path first
       if (!entry.bsa!.compressed) return data
       const size = data.readUInt32LE(0)
-      if (size > 1 << 30) throw new BethArchiveError('A file in the archive claims to be too big.')
+      if (size > MAX_FILE) throw new BethArchiveError('That file is too big to show here.')
       return entry.bsa!.lz4 ? lz4Frame(data.subarray(4), size) : inflateSync(data.subarray(4), { maxOutputLength: size })
     }
+    // All its pieces together: each could be small enough, and be the same bytes over and over.
+    if (entry.chunks.reduce((sum, c) => sum + c.size, 0) > MAX_FILE) throw new BethArchiveError('That file is too big to show here.')
+    if (entry.chunks.reduce((sum, c) => sum + (c.packed || c.size), 0) > r.size) throw new BethArchiveError('The archive is damaged.')
     const parts = entry.chunks.map((c) => {
-      if (c.size > 1 << 30) throw new BethArchiveError('A file in the archive claims to be too big.')
       if (!c.packed) return r.read(c.offset, c.size)
       const data = r.read(c.offset, c.packed)
       return archive.lz4Blocks ? lz4Block(data, c.size) : inflateSync(data, { maxOutputLength: c.size })

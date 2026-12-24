@@ -2,13 +2,11 @@
 
 ## AI Studio
 
-**Shipped:** an *AI Studio* page: pick a game, start from a copy of a mod or a new one, and describe the change. It runs the user's own `claude` or `codex` in the mod's folder. `@` points the agent at other installed mods (read through Himo's MCP server, which only reads). Claude Code's requests to change files come to the chat as Allow/Don't Allow. Each change is snapshotted, with a diff and Undo, and *Try in Game* deploys it. The agent can search Nexus, GameBanana and Thunderstore, and suggest mods (requirements or helpers) that the user installs from a card in the chat. It can show pictures, textures (DDS incl. BC7, TGA), 3D models and sounds, which have viewers in the chat and in the Files panel, with before and after. For Unreal games it uses repak and retoc (installed on a click from their pinned releases) to unpack and repack .pak and .utoc files in a work folder. Export saves the mod as a zip.
+**Shipped:** an *AI Studio* page: pick a game, start from a copy of a mod or a new one, and describe the change. It runs the user's own `claude` or `codex` in the mod's folder. `@` points the agent at other installed mods (read through Himo's MCP server, which only reads). Claude Code's requests to change files come to the chat as Allow/Don't Allow. Each change is snapshotted, with a diff and Undo, and *Try in Game* deploys it. The agent can search Nexus, GameBanana and Thunderstore, and suggest mods (requirements or helpers) that the user installs from a card in the chat. It can show pictures, textures (DDS incl. BC7, TGA), 3D models and sounds, which have viewers in the chat and in the Files panel, with before and after. For Unreal games it uses repak and retoc (installed on a click from their pinned releases) to unpack and repack .pak and .utoc files in a work folder. Export saves the mod as a zip, with a readme listing the changes and crediting the original mods and authors. Pictures can be pasted, dropped or picked into a message. A mod can start from two at once (a mashup), the agent working out where they overlap.
 
 Next:
-- **More format tools** on the same install-on-a-click footing: `texconv` (DDS) and ImageMagick for textures, and Spriggit or xEdit scripts for Bethesda plugins. (Done: CUE4Parse for Unreal meshes and textures, AssetStudioModCLI for Unity asset bundles on Windows, WolvenKit for Cyberpunk 2077's .archive files, and Himo's own readers for Ren'Py's .rpa, Bethesda's .ba2 and .bsa, and Fallout 4 and Skyrim SE .nif meshes.)
-- **Mashups:** start from two mods at once; the agent resolves where they overlap.
-- **Sharing:** with the export, a readme listing the changes and crediting the original authors. Uploading stays with the user, following each site's rules on derivatives.
-- **Pictures in the chat:** drop a screenshot or reference image into a message.
+- **More format tools** on the same install-on-a-click footing: `texconv` (DDS) and ImageMagick for textures, and Spriggit or xEdit scripts for Bethesda plugins. (Done: CUE4Parse for Unreal meshes and textures, AssetStudioModCLI for Unity asset bundles on Windows, WolvenKit for Cyberpunk 2077's .archive files, and Himo's own readers for Ren'Py's .rpa, Unity's asset bundles, Bethesda's .ba2 and .bsa, and .nif meshes from Oblivion to Fallout 4.)
+- **Uploading** an exported mod stays with the user, following each site's rules on derivatives.
 
 ## AI install helper
 
@@ -30,14 +28,14 @@ Next:
 ## Next
 
 - **Bethesda load order, further:** sorting with LOOT’s masterlist (Himo sorts masters first and each plugin after what it needs), `loadorder.txt` and file times for the older games' order, and Morrowind. (Done: plugins.txt, missing masters, the loose-files .ini lines, script extender detection.)
-- **Bethesda meshes, further:** older games' `NiTriShape` meshes (Oblivion, Fallout 3/New Vegas, Skyrim LE), Starfield's external `.mesh` files, and normal maps.
+- **Bethesda meshes, further:** Starfield's external `.mesh` files, Morrowind's meshes, and the normal maps of Skyrim's bodies (`_msn`, in the model's own directions). (Done: Oblivion, Fallout 3/New Vegas and Skyrim LE, and normal maps.)
 - **Sharing profiles:** a link to a profile that someone else can open to install the same mods (a small public read through the account backend).
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.
 - **Mod loaders as dependencies:** offer SMAPI, Script Extender, Mod Engine 2 and BepInEx when a game’s mods need them.
 - **Windows patch installers on Linux and macOS:** run Shiori’s `.exe` patches in the game’s Proton prefix or Wine bottle.
 - **Retiring Shiori Patches for Windows:** import its `shiori-patches/<appid>/record.json` installs so existing users move over.
 
-- **Himo's own Unity bundle reader**, like its .rpa reader: UnityFS (LZ4, then LZMA), serialized files by their type trees, Texture2D (the BC formats Himo already decodes), Mesh with its submeshes, and the materials' main textures, so bundles preview without AssetStudioModCLI, which Windows 11's Smart App Control blocks (it's unsigned), and on Mac and Linux too.
+- **Himo's own Unity bundle reader, further:** what still goes to AssetStudioModCLI: sounds, Crunch and phone (ASTC, ETC) textures, compressed meshes, sprites cut from their picture, bundles without type trees, `SerializeReference` data, and Unity 6.5's newer files. (Done: UnityFS bundles from Unity 5.3 to 6.0, textures, meshes, whole models with their main textures, text and data.)
 - **Deploys off the main thread**, so a big one doesn't freeze the window (the deploy journal already makes a killed deploy safe).
 - **Codex in AI Studio** can read the whole disk in its `workspace-write` sandbox and never asks; its changes are held out of the game until Put in Game. A tighter sandbox when Codex offers one.
 - **Himo's own Cyberpunk .archive lister**, so listing works without WolvenKit (which Smart App Control may block, being unsigned). Previews would still need WolvenKit: the archives are Oodle-compressed.

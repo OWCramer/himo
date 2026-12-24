@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type { ArchiveListing, AssetPreview } from '@shared/types'
-import { MissingTool, runDevTool, ToolBlocked } from './studio/devtools'
+import { MissingTool, runDevTool, runDevToolOutput, ToolBlocked } from './studio/devtools'
 import { walk } from './studio/snapshots'
 
 /**
@@ -46,8 +46,9 @@ export function redEntries(output: string): string[] {
 
 export async function listRed(file: string): Promise<ArchiveListing> {
   try {
-    const out = await runDevTool('wolvenkit', ['archive', file, '-l'], dirname(file), 3 * 60_000)
-    return { entries: redEntries(out) }
+    // All it printed (runDevTool keeps only the end, enough for an error but not for a list).
+    const { stdout } = await runDevToolOutput('wolvenkit', ['archive', file, '-l'], dirname(file), 3 * 60_000)
+    return { entries: redEntries(stdout) }
   } catch (e) {
     if (e instanceof MissingTool) return { entries: [], missing: e.tool }
     if (e instanceof ToolBlocked) return { entries: [], error: e.message }

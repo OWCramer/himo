@@ -15,11 +15,21 @@ const TextureView = lazy(() => import('./three').then((m) => ({ default: m.Textu
 export function FileView({ url, path, className = 'h-80', textures, game, pictures, onDressed }: { url: string; path: string; className?: string; textures?: Record<string, { color?: string; normal?: string }>; game?: boolean; pictures?: Record<string, string>; onDressed?: (pairs: Array<[string, string]>) => void }) {
   const kind = previewKind(path)
   const fallback = <div className={cx('flex items-center justify-center rounded-lg bg-surface-2', className)}><Spinner /></div>
-  if (kind === 'image') return <div className={cx('checker flex items-center justify-center overflow-hidden rounded-lg', className)}><img src={url} alt={path} className="max-h-full max-w-full object-contain" /></div>
+  if (kind === 'image') return <Picture key={url} url={url} path={path} className={className} />
   if (kind === 'texture') return <Suspense fallback={fallback}><TextureView url={url} path={path} className={className} /></Suspense>
   if (kind === 'model') return <Suspense fallback={fallback}><ModelView url={url} path={path} className={className} textures={textures} game={game} pictures={pictures} onDressed={onDressed} /></Suspense>
   if (kind === 'audio') return <div className="rounded-lg bg-surface-2 p-3"><audio controls src={url} className="w-full" /></div>
   return <div className={cx('flex items-center justify-center rounded-lg bg-surface-2 text-sm text-muted', className)}>Himo can’t show this kind of file.</div>
+}
+
+function Picture({ url, path, className }: { url: string; path: string; className: string }) {
+  const [failed, setFailed] = useState(false)
+  return (
+    <div className={cx('checker flex items-center justify-center overflow-hidden rounded-lg', className)}>
+      {failed ? <p className="p-4 text-center text-xs text-danger">This picture couldn’t be opened: it may be damaged, or not really a picture.</p>
+        : <img src={url} alt={path} onError={() => setFailed(true)} className="max-h-full max-w-full object-contain" />}
+    </div>
+  )
 }
 
 export interface OpenFile {
