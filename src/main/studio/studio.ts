@@ -2,11 +2,9 @@
 // If a copy of the MPL was not distributed with this file, You can obtain one at
 // https://mozilla.org/MPL/2.0/.
 
-import { execFile, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, extname, join, relative, resolve, sep } from 'node:path'
-import { createInterface } from 'node:readline'
 import type { InstalledMod, RemoteSource, StudioAgentId, StudioFile, StudioImage, StudioItem, StudioPermission, StudioProject, StudioSuggestedMod, StudioSummary, StudioToolId } from '@shared/types'
 import { addRequirement, detail, editEnds, editStarts, folderOf, games, localGame, modEdited, studioMod, toGame } from '../games'
 import { SOURCES, trackedInstall, trackedLink } from '../jobs'
@@ -14,8 +12,9 @@ import { resolveModLink } from '../links'
 import { friendlyError } from '../errors'
 import { engineOf } from '../loaders'
 import { paths, readJson, settings, windowsProgram, writeJson } from '../store'
-import { agents, chatTooLong, explainFailure, findAgent, NAMES, notInstalled, sessionGone, startAgent } from './agents'
+import { agents, chatTooLong, explainFailure, findAgent, NAMES, notInstalled, sessionGone } from './agents'
 import { ATTACHED, giveImages, imagePath, MAX_IMAGES, saveImage } from './images'
+import { claudeEvents, codexEvents, item, runProcess, stopChild, toolName, type Run } from './run'
 import { openRun, type McpContent, type McpTool } from './mcp'
 import { plainText, untrusted } from '../webText'
 import { compareFolders, creditsOf, readme, zipMod } from './share'
@@ -46,15 +45,11 @@ const historyOf = (p: StudioProject): History => new History(join(dir(), 'histor
 const imagesOf = (id: string): string => { projectFile(id); return join(dir(), 'images', id) }
 
 /** A turn: the agent at work, and questions waiting for the user. */
-interface Turn {
+interface Turn extends Run {
   project: StudioProject
   approvals: Map<string, (allow: boolean) => void>
-  child?: ChildProcess
-  stopped?: boolean
   /** The agent asks before each change (as it was set when the turn started). */
   asks: boolean
-  /** What the agent said went wrong. */
-  error?: string
   /** What its change does, for the readme. */
   summary?: string
   done?: Promise<void>
@@ -154,8 +149,6 @@ function modOf(p: StudioProject): InstalledMod {
   return mod
 }
 
-const item = <T extends StudioItem['kind']>(kind: T, fields: Omit<Extract<StudioItem, { kind: T }>, 'kind' | 'id' | 'at'>): Extract<StudioItem, { kind: T }> =>
-  ({ kind, id: randomUUID().slice(0, 12), at: new Date().toISOString(), ...fields }) as Extract<StudioItem, { kind: T }>
 
 export async function studioAgents() { return agents(true) }
 
@@ -295,13 +288,7 @@ export function stop(id: string): void {
   if (!l) return
   l.stopped = true
   for (const resolveIt of l.approvals.values()) resolveIt(false)
-  const pid = l.child?.pid
-  if (pid && process.platform === 'win32') execFile(windowsProgram('taskkill.exe'), ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {})
-  else if (l.child) {
-    const { child } = l
-    child.kill('SIGTERM')
-    setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') }, 5000).unref()
-  }
+  stopChild(l)
 }
 
 /** Himo is closing: the chats are written down as they are. */
@@ -604,45 +591,7 @@ function runClaude(p: StudioProject, l: Turn, program: string, prompt: string, m
     '--add-dir', workDir(p),
     ...(p.sessionId ? ['--resume', p.sessionId] : []),
   ]
-  let current: Extract<StudioItem, { kind: 'assistant' }> | null = null
-  const toolItems = new Map<string, Extract<StudioItem, { kind: 'tool' }>>()
-  return runProcess(p, l, program, args, prompt, (event) => {
-    const e = event as { type?: string; subtype?: string; session_id?: string; event?: { type?: string; delta?: { type?: string; text?: string } }; message?: { content?: Array<Record<string, unknown>> }; is_error?: boolean; result?: string; errors?: string[] }
-    if (e.session_id && !p.sessionId) p.sessionId = e.session_id
-    if (e.type === 'stream_event') {
-      if (e.event?.type === 'message_start') current = null
-      if (e.event?.type === 'content_block_delta' && e.event.delta?.type === 'text_delta' && e.event.delta.text) {
-        if (!current) { current = item('assistant', { text: '' }); p.items.push(current) }
-        current.text += e.event.delta.text
-        publish(p, true)
-      }
-    } else if (e.type === 'assistant') {
-      const content = e.message?.content ?? []
-      const text = content.filter((c) => c.type === 'text').map((c) => String(c.text ?? '')).join('')
-      if (text) {
-        if (current) current.text = text
-        else { current = item('assistant', { text }); p.items.push(current) }
-      }
-      for (const c of content.filter((x) => x.type === 'tool_use' && !HIDDEN_TOOLS.has(String(x.name)))) {
-        const t = item('tool', { name: toolName(String(c.name)), detail: toolDetail(c.input, cwdOf(p)), status: 'running' })
-        toolItems.set(String(c.id), t)
-        p.items.push(t)
-      }
-      current = null
-      publish(p, true)
-    } else if (e.type === 'user') {
-      for (const c of (e.message?.content ?? []).filter((x) => x.type === 'tool_result')) {
-        const t = toolItems.get(String(c.tool_use_id))
-        if (t) t.status = c.is_error ? 'failed' : 'done'
-      }
-      publish(p, true)
-    } else if (e.type === 'result' && (e.is_error || e.subtype?.startsWith('error'))) {
-      l.error = e.result || e.errors?.join('\n') || 'Claude Code stopped before it finished. Send a message to carry on.'
-      // It says some errors in the chat as well; the note says it better.
-      const last = p.items.at(-1)
-      if (last?.kind === 'assistant' && last.text.trim() === l.error.trim()) p.items.pop()
-    }
-  })
+  return runProcess(p, l, cwdOf(p), program, args, prompt, claudeEvents(p, l, { publish: () => publish(p, true), detail: (input) => toolDetail(input, cwdOf(p)) }))
 }
 
 // Codex: `codex exec --json`, sandboxed to the mod's folder (it doesn't ask before each edit;
@@ -652,81 +601,15 @@ function runCodex(p: StudioProject, l: Turn, program: string, prompt: string, mc
   const config = ['--add-dir', workDir(p), '-c', `mcp_servers.himo.url=${mcp.url}`, '-c', 'mcp_servers.himo.bearer_token_env_var=HIMO_MCP_TOKEN', '-c', 'mcp_servers.himo.default_tools_approval_mode=approve', '-c', 'mcp_servers.himo.tool_timeout_sec=1800', '-c', 'sandbox_mode=workspace-write']
   // The options come before "resume", which doesn't take --add-dir itself.
   const args = ['exec', ...config, '--json', '--skip-git-repo-check', ...(p.sessionId ? ['resume', p.sessionId] : []), '-']
-  const toolItems = new Map<string, Extract<StudioItem, { kind: 'tool' }>>()
-  return runProcess(p, l, program, args, prompt, (event) => {
-    const e = event as { type?: string; thread_id?: string; item?: { id?: string; type?: string; text?: string; command?: string; status?: string; exit_code?: number; changes?: Array<{ path?: string }>; tool?: string; server?: string }; error?: { message?: string }; message?: string }
-    if (e.type === 'thread.started' && e.thread_id) p.sessionId = e.thread_id
-    const it = e.item
-    if (it && (e.type === 'item.started' || e.type === 'item.completed' || e.type === 'item.updated')) {
-      if (it.type === 'agent_message' && e.type === 'item.completed' && it.text) p.items.push(item('assistant', { text: it.text }))
-      else if (it.type === 'command_execution' || it.type === 'file_change' || it.type === 'mcp_tool_call') {
-        const key = String(it.id)
-        let t = toolItems.get(key)
-        if (!t) {
-          const name = it.type === 'command_execution' ? 'Run' : it.type === 'file_change' ? 'Edit' : toolName(`mcp__${it.server}__${it.tool}`)
-          const detailText = it.type === 'command_execution' ? it.command : it.type === 'file_change' ? (it.changes ?? []).map((c) => shortPath(cwdOf(p), c.path)).join(', ') : undefined
-          t = item('tool', { name, detail: detailText?.slice(0, 200), status: 'running' })
-          toolItems.set(key, t)
-          p.items.push(t)
-        }
-        if (e.type === 'item.completed') t.status = it.status === 'failed' || (it.exit_code !== undefined && it.exit_code !== 0) ? 'failed' : 'done'
-      }
-      publish(p, true)
-    } else if (e.type === 'turn.failed' || e.type === 'error') {
-      // Said only if the turn doesn't get past it: Codex also reports each try to reconnect.
-      l.error = e.error?.message ?? e.message ?? 'Codex stopped with an error. Send your message again.'
-    } else if (e.type === 'turn.completed') l.error = undefined
-  }, { HIMO_MCP_TOKEN: mcp.token })
+  return runProcess(p, l, cwdOf(p), program, args, prompt, codexEvents(p, l, { publish: () => publish(p, true), path: (f) => shortPath(cwdOf(p), f) }), { HIMO_MCP_TOKEN: mcp.token })
 }
 
-/** Runs the agent in the mod's folder, the prompt on stdin, a JSON event per line of output. */
-function runProcess(p: StudioProject, l: Turn, program: string, args: string[], prompt: string, onEvent: (e: unknown) => void, env: Record<string, string> = {}): Promise<void> {
-  return new Promise((done, fail) => {
-    l.error = undefined
-    if (l.stopped) return done() // Stop, before the agent had even started
-    const cwd = folderOf(p.gameId).modDir(p.modKey)
-    const child = startAgent(program, args, { cwd, env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] })
-    l.child = child
-    let errors = ''
-    let ended = false
-    child.stderr?.on('data', (d) => { errors = (errors + d).slice(-4000) })
-    createInterface({ input: child.stdout! }).on('line', (line) => {
-      if (ended || !line.startsWith('{')) return
-      try { onEvent(JSON.parse(line)) } catch { /* not an event */ }
-    })
-    child.on('error', (e) => fail(new Error(`Couldn’t start the agent: ${e.message}`)))
-    const end = (code: number | null): void => {
-      if (ended) return
-      ended = true
-      if (l.stopped) done()
-      else if (l.error) fail(new Error(l.error))
-      else if (code === 0) done()
-      else fail(new Error(errors.trim().split('\n').slice(-3).join('\n') || `${NAMES[p.agent]} stopped without saying why (exit code ${code}). Send your message again; if it keeps happening, run it once in a terminal to see what it says.`))
-    }
-    child.on('close', end)
-    // Something the agent started and left running can hold its output open for good.
-    child.on('exit', (code) => setTimeout(() => end(code), 5000).unref())
-    // It may end before reading the message (signed out, say): how it ended says why.
-    child.stdin?.on('error', () => {})
-    child.stdin?.end(prompt)
-  })
-}
-
-const FRIENDLY: Record<string, string> = { Read: 'Read', Write: 'Write', Edit: 'Edit', MultiEdit: 'Edit', Bash: 'Run', Glob: 'Find files', Grep: 'Search', LS: 'List', WebFetch: 'Fetch', WebSearch: 'Search the web', TodoWrite: 'Plan', NotebookEdit: 'Edit' }
-function toolName(name: string): string {
-  const himo = /^mcp__himo__(\w+)$/.exec(name)
-  if (himo) return { game_info: 'Look at the game', list_mods: 'List mods', list_files: 'List files', read_file: 'Read', mod_page: 'Read the mod page', search_mods: 'Search mods', suggest_mod: 'Suggest a mod', show_file: 'Show', describe_change: 'Describe the change', pak_list: 'List .pak', pak_unpack: 'Unpack .pak', pak_pack: 'Pack .pak', rpa_list: 'List .rpa', rpa_extract: 'Unpack .rpa', iostore_list: 'List IoStore', iostore_unpack: 'Unpack IoStore', iostore_pack: 'Pack IoStore' }[himo[1]!] ?? himo[1]!
-  return FRIENDLY[name] ?? name.replace(/^mcp__\w+__/, '')
-}
 function toolDetail(input: unknown, modDir: string): string | undefined {
   const i = (input ?? {}) as Record<string, unknown>
   const file = i.file_path ?? i.path
   const v = typeof file === 'string' ? shortPath(modDir, file) : (i.command ?? i.pattern ?? i.mod ?? i.url)
   return typeof v === 'string' ? v.slice(0, 200) : undefined
 }
-
-/** Claude Code's own bookkeeping, not worth a line in the chat. */
-const HIDDEN_TOOLS = new Set(['ToolSearch'])
 
 // Himo's tools for the agent.
 

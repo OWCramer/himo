@@ -260,6 +260,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     update(r.job, { status: 'installing', message: 'Deploying' })
     await addMod(gameId, mod, replacing, resolved.older, (old) => {
       r.job.modKey = key
+      r.job.placed = [...(r.job.placed ?? []), { key, replaced: old?.key }]
       r.job.replaced = old && { key: old.key, name: old.modName ?? old.name, fileId: old.fileId, fileName: old.fileName, version: old.version }
     })
   } finally {

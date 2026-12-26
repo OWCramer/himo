@@ -131,6 +131,22 @@ describe('several files of one mod', () => {
     expect(files()).toEqual(['6486', '6487', '6491'])
   }, 20_000)
 
+  it('asked for while another is installing get requests of their own, and are installed', async () => {
+    const wait = agents.waits.answer
+    agents.waits.answer = 1
+    try {
+      const first = await add(6486)
+      expect(first.status).toBe('installing')
+      // The same file again is the same request; other files aren't.
+      const [again, two, three] = await Promise.all([add(6486), add(6487), add(6491)])
+      expect(again.request).toBe(first.request)
+      expect(new Set([first, two, three].map((r) => r.request)).size).toBe(3)
+      const { requests } = await run('request_status', { requests: [first, two, three].map((r) => r.request), wait: 15 })
+      expect(requests.map((r: any) => [r.status, r.file])).toEqual([['installed', '6486'], ['installed', '6487'], ['installed', '6491']])
+      expect(files()).toEqual(['6486', '6487', '6491'])
+    } finally { agents.waits.answer = wait }
+  }, 20_000)
+
   it('can be asked for in one call, each with its own answer', async () => {
     const r = await run('install_mod', { site: 'nexus', id: '1977', files: ['6486', '6491'] })
     expect(r.requests.map((x: any) => [x.status, x.file])).toEqual([['installed', '6486'], ['installed', '6491']])

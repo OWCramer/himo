@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ExternalLink, FolderOpen, ImageIcon, Info, Link2, Play, Trash2 } from 'lucide-react'
+import { ArrowLeft, ExternalLink, FolderOpen, ImageIcon, Info, Link2, Loader2, Play, Trash2, Wand2 } from 'lucide-react'
 import type { Game, RemoteSource } from '@shared/types'
 import { errorText, himo, useGame } from '../lib/api'
 import { toast } from '../App'
@@ -41,6 +41,7 @@ export function GamePage() {
 
   const navigate = useNavigate()
   const client = useQueryClient()
+  const forMe = useQuery({ queryKey: ['mod-for-me', id], queryFn: () => himo.modForMe(id) })
   async function removeGame() {
     try {
       await himo.removeCustomGame(id)
@@ -81,6 +82,7 @@ export function GamePage() {
             </div>
           </div>
           <div className="flex shrink-0 gap-2">
+            <Button icon={forMe.data?.status === 'working' ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />} title="Your Claude Code or Codex finds mods to your taste, and installs the ones you tick" onClick={() => navigate(`/game/${encodeURIComponent(game.id)}/for-me`)}>{forMe.data?.status === 'plan' ? 'See Its Picks' : forMe.data?.status === 'working' ? 'Modding…' : 'Mod It for Me'}</Button>
             <Button icon={<FolderOpen className="size-4" />} onClick={() => void himo.openFolder(game.id, 'game')}>Game Folder</Button>
             {game.store === 'custom' && <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => void removeGame()}>Remove</Button>}
             {game.launch && <Button variant="primary" icon={<Play className="size-4" />} onClick={() => void himo.openUrl(game.launch!)}>Play</Button>}

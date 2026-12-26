@@ -131,6 +131,22 @@ interface Asked extends AgentRequest {
   over: Promise<void>
 }
 
+/** Whose agent is asking, and what it may do: the user's own outside Himo go by Settings; the one Himo
+ *  starts for "Mod It for Me" by what the user chose there (modForMe.ts). */
+export interface Access {
+  /** Each install, update and removal waits for a yes in Himo's window. */
+  ask(): boolean
+  tell(message: string): void
+  /** 18+ mods may be installed (never when Settings has them off). */
+  adult?(): boolean
+  /** The user has stopped it: nothing new begins. */
+  stopped?(): boolean
+  onJob?(job: Job): void
+  /** A request is over, whichever way, with the jobs it had. */
+  settled?(jobs: Job[]): void
+}
+const OUTSIDE: Access = { ask: () => options().ask, tell: (m) => tell(m) }
+
 const DONE = { install: 'installed', link: 'installed', update: 'updated', remove: 'removed' } as const
 const DOING = { install: 'installing', link: 'installing', update: 'updating', remove: 'removing' } as const
 
@@ -147,16 +163,17 @@ export function answerAgent(id: string, yes: boolean): void {
 
 const going = (what: string): Asked | undefined => [...requests.values()].find((r) => r.what === what && ['asking', 'working'].includes(r.state))
 
-function begin(r: Omit<Asked, 'id' | 'state' | 'jobs' | 'over'>): Asked {
+function begin(who: Access, r: Omit<Asked, 'id' | 'state' | 'jobs' | 'over'>): Asked {
   const already = going(r.what)
   if (already) return already
-  if (options().ask && agentRequests().length >= 30) throw new Error('Thirty things already wait for the user’s answer in Himo. Wait until they’ve answered.')
+  if (who.stopped?.()) throw new Error('The user pressed Stop.')
+  if (who.ask() && agentRequests().length >= 30) throw new Error('Thirty things already wait for the user’s answer in Himo. Wait until they’ve answered.')
   // Only the ones that are over make room.
   for (const old of requests.values()) { if (requests.size < 100) break; if (old.state !== 'asking' && old.state !== 'working') requests.delete(old.id) }
   const asked: Asked = { ...r, id: randomUUID().slice(0, 8), state: 'working', jobs: [], over: Promise.resolve() }
   requests.set(asked.id, asked)
   asked.over = (async () => {
-    const ask = options().ask
+    const ask = who.ask()
     if (ask) {
       asked.state = 'asking'
       const yes = await new Promise<boolean>((resolve) => {
@@ -172,9 +189,9 @@ function begin(r: Omit<Asked, 'id' | 'state' | 'jobs' | 'over'>): Asked {
       if (!yes) return
     }
     try {
-      asked.state = (await asked.work((job) => { asked.jobs.push(job) })) ? 'done' : 'failed'
-      if (!ask && asked.state === 'done') tell(`${asked.client ?? 'An AI agent'} ${DONE[asked.kind]} ${asked.name || asked.jobs.at(-1)?.title || 'a mod'} (${asked.gameName}).`)
-    } catch (e) { asked.state = 'failed'; asked.error = friendlyError(e) }
+      asked.state = (await asked.work((job) => { asked.jobs.push(job); who.onJob?.(job) })) ? 'done' : 'failed'
+      if (!ask && asked.state === 'done') who.tell(`${asked.client ?? 'An AI agent'} ${DONE[asked.kind]} ${asked.name || asked.jobs.at(-1)?.title || 'a mod'} (${asked.gameName}).`)
+    } catch (e) { asked.state = 'failed'; asked.error = friendlyError(e) } finally { who.settled?.(asked.jobs) }
   })()
   return asked
 }
@@ -291,7 +308,7 @@ function siteOf(v: unknown): RemoteSource {
 }
 
 /** An installed mod by its key or name. */
-function modIn(mods: InstalledMod[], asked: unknown): InstalledMod {
+export function modIn(mods: InstalledMod[], asked: unknown): InstalledMod {
   const want = String(asked ?? '').trim()
   const byKey = mods.find((m) => m.key === want)
   if (byKey) return byKey
@@ -302,8 +319,8 @@ function modIn(mods: InstalledMod[], asked: unknown): InstalledMod {
 }
 
 /** In auto mode: what the agent has to settle with the user itself before Himo does it. */
-const askFirst = (a: Record<string, unknown>, about: Record<string, unknown>, next: string): string | null =>
-  options().ask || a.user_agreed === true ? null : JSON.stringify({ ...about, status: 'ask_the_user_first', next: `${next} If they say yes, call this again with user_agreed: true. Never set it without their answer.` }, null, 2)
+const askFirst = (who: Access, a: Record<string, unknown>, about: Record<string, unknown>, next: string): string | null =>
+  who.ask() || a.user_agreed === true ? null : JSON.stringify({ ...about, status: 'ask_the_user_first', next: `${next} If they say yes, call this again with user_agreed: true. Never set it without their answer.` }, null, 2)
 
 const sitesOf = (g: Game): string[] => SITES.filter((s) => g.links[s] && sourceOn(s))
 const setUp = (): void => { if (!settings().onboarded) throw new Error('Himo isn’t set up yet. Ask the user to open Himo and choose their mod sites.') }
@@ -366,7 +383,7 @@ function clashList(d: GameDetail, list: Clash[]): unknown[] | undefined {
   return some(list.slice(0, 100).map((c) => ({ kind: c.kind, mods: c.mods.map(name), in_game: c.winner && name(c.winner).name, count: c.count, examples: c.examples })))
 }
 
-export function tools(): McpTool[] {
+export function tools(who: Access = OUTSIDE): McpTool[] {
   return [
     {
       name: 'list_games',
@@ -474,13 +491,13 @@ export function tools(): McpTool[] {
       async run(a, client) {
         const { game, source, modId } = await whichMod(a)
         const d = await modDetail(game.id, source, modId)
-        if (d.adult && !settings().showAdult) throw new Error('That’s an 18+ mod, and 18+ content is off in Himo’s Settings.')
+        if (d.adult && !(settings().showAdult && (who.adult?.() ?? true))) throw new Error('That’s an 18+ mod, and 18+ content is off in Himo’s Settings or not wanted here.')
         if (d.runs) throw new Error(`${d.name} runs its own installer, so only the user can install it, from its page in Himo.`)
         const many = Array.isArray(a.files) && a.files.length ? [...new Set(a.files.map(String))] : undefined
         const one = a.file === undefined || a.file === '' ? undefined : String(a.file)
         if (many && (one !== undefined || a.replace || a.version_choice)) throw new Error('With files, leave out file, replace and version_choice: use install_mod once for each instead.')
         if (many && many.length > 30) throw new Error('Thirty files at a time at most.')
-        if (many && options().ask && agentRequests().length + many.length > 30) throw new Error('That would be more than thirty things waiting for the user’s answer in Himo. Ask for fewer, or wait until they’ve answered.')
+        if (many && who.ask() && agentRequests().length + many.length > 30) throw new Error('That would be more than thirty things waiting for the user’s answer in Himo. Ask for fewer, or wait until they’ve answered.')
         const wanted = (many ?? [one]).map((id) => {
           const file = id === undefined ? undefined : d.files.find((f) => f.id === id)
           if (id !== undefined && !file) throw new Error(`The mod has no such file (${id.slice(0, 40)}). get_mod lists them.`)
@@ -507,10 +524,11 @@ export function tools(): McpTool[] {
           // The mod's requirements come with the first file; the rest wait their turn.
           const before = started.at(-1)
           const also = i === 0 ? needs : []
-          started.push(begin({
+          started.push(begin(who, {
             kind: 'install', what: [game.id, source, modId.toLowerCase(), target?.id ?? '', swap?.key ?? '', choice ?? ''].join('|'), client, gameId: game.id, gameName: game.name, site: SOURCE_NAMES[source],
             work: async (onJob) => {
               await before?.over
+              if (who.stopped?.()) throw new Error('The user pressed Stop.')
               // The first one refused by the user doesn't take what the others need with it.
               const first = started[0]!
               const needed = i > 0 && ['refused', 'expired'].includes(first.state) ? needs : also
@@ -538,9 +556,9 @@ export function tools(): McpTool[] {
         const already = going(what)
         if (already) return progress(already)
         if (await resolveModLink(url, games(), game.id)) throw new Error('That’s a mod’s page: use install_mod with this url.')
-        const first = askFirst(a, { game: game.name, from: link.hostname, url }, `This download is from ${link.hostname}, not a mod site. Ask the user whether to install it, telling them where it’s from and why it’s needed.`)
+        const first = askFirst(who, a, { game: game.name, from: link.hostname, url }, `This download is from ${link.hostname}, not a mod site. Ask the user whether to install it, telling them where it’s from and why it’s needed.`)
         if (first) return first
-        return progress(begin({
+        return progress(begin(who, {
           kind: 'link', what, client, gameId: game.id, gameName: game.name, site: link.hostname, name: decoded(link.pathname.split('/').filter(Boolean).slice(link.hostname === 'github.com' ? 0 : -1).slice(0, 2).join('/')).slice(0, 120), author: '', url, requirements: [],
           work: (onJob) => followed(trackedLink(game.id, url), onJob),
         }))
@@ -555,7 +573,7 @@ export function tools(): McpTool[] {
         const game = findGame(a.game, games())
         const mod = modIn(folderOf(game.id).load().mods, a.mod)
         const d = mod.enabled === a.on ? detail(game.id) : await setEnabled(game.id, mod.key, a.on)
-        if (mod.enabled !== a.on) tell(`${client ?? 'An AI agent'} turned ${mod.name} ${a.on ? 'on' : 'off'} (${game.name}).`)
+        if (mod.enabled !== a.on) who.tell(`${client ?? 'An AI agent'} turned ${mod.name} ${a.on ? 'on' : 'off'} (${game.name}).`)
         const unmet = missing(d)
         return JSON.stringify({ mod: mod.name, game: game.name, on: a.on, in_game: d.deploy.inSync ? undefined : NOT_DEPLOYED, ...(unmet.length ? { mods_missing_something: unmet } : {}) }, null, 2)
       },
@@ -572,7 +590,7 @@ export function tools(): McpTool[] {
         const d = detail(game.id)
         const newer = d.mods.filter((m) => d.updates[m.key] && (!only || only.includes(m.key)))
         if (!newer.length) return JSON.stringify({ game: game.name, status: 'up_to_date' }, null, 2)
-        return progress(begin({
+        return progress(begin(who, {
           kind: 'update', what: `${game.id}|update|${newer.map((m) => m.key).sort().join()}`, client, gameId: game.id, gameName: game.name, site: '', author: '', url: '',
           name: newer.length === 1 ? newer[0]!.name : `${newer.length} mods`,
           requirements: newer.map((m) => `${m.name}${d.updates[m.key]!.version ? ` (${m.version ? `${m.version} → ` : ''}${d.updates[m.key]!.version})` : ''}`),
@@ -594,9 +612,9 @@ export function tools(): McpTool[] {
         const mod = modIn(folderOf(game.id).load().mods, a.mod)
         // The user's own files, or a copy they (or AI Studio) changed: nowhere to get it from again.
         const forGood = mod.source === 'local' || mod.source === 'fork'
-        const first = forGood ? askFirst(a, { game: game.name, mod: mod.name }, `${mod.name} ${mod.source === 'fork' ? 'is the user’s own edited copy' : 'was installed from the user’s own file'}, so Himo can’t download it again. Ask the user whether to delete it for good, or turn it off instead.`) : null
+        const first = forGood ? askFirst(who, a, { game: game.name, mod: mod.name }, `${mod.name} ${mod.source === 'fork' ? 'is the user’s own edited copy' : 'was installed from the user’s own file'}, so Himo can’t download it again. Ask the user whether to delete it for good, or turn it off instead.`) : null
         if (first) return first
-        return progress(begin({
+        return progress(begin(who, {
           kind: 'remove', what: `${game.id}|remove|${mod.key}`, client, gameId: game.id, gameName: game.name, site: SOURCE_NAMES[mod.source], name: mod.name, author: mod.author ?? '', url: '', requirements: [], forGood,
           work: async () => { await uninstall(game.id, mod.key); return true },
         }))
@@ -624,7 +642,7 @@ export function tools(): McpTool[] {
           await setFilesOff(game.id, mod.key, [...others, ...(mod.off ?? []).filter((f) => untouched.has(f)), ...out], false)
         }
         const d = detail(game.id)
-        tell(`${client ?? 'An AI agent'} chose ${a.all === true ? 'every version' : String(a.version).trim().slice(0, 60)} of ${named(mod).name} (${game.name}).`)
+        who.tell(`${client ?? 'An AI agent'} chose ${a.all === true ? 'every version' : String(a.version).trim().slice(0, 60)} of ${named(mod).name} (${game.name}).`)
         return JSON.stringify({ key: mod.key, ...named(mod), game: game.name, using: a.all === true ? 'all' : String(a.version).trim(), choose_one: versions(d, mod.key), in_game: d.deploy.inSync ? undefined : NOT_DEPLOYED }, null, 2)
       },
     },

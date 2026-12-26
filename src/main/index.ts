@@ -23,6 +23,7 @@ import { friendlyError } from './errors'
 import { registerAppImage } from './linux'
 import * as studio from './studio/studio'
 import { stopMcp } from './studio/mcp'
+import * as modForMe from './modForMe'
 import { agentAccess, agentRequests, agentSetup, answerAgent, initAgentAccess, newAgentKey, setAgentAccess, stopAgentAccess } from './agentAccess'
 import { devTools, installDevTool } from './studio/devtools'
 import { AES, detectEngine, ENGINES, exportFilePath, gameMappings, listArchive, modFilePath, modFiles, previewAsset, pruneExports } from './inspect'
@@ -300,6 +301,20 @@ function createWindow(): void {
 }
 
 /** The smoke test: opens each page, saves a picture of it, and quits (with code 1 if the app logged an error). */
+/** This computer in a line, for "Mod It for Me" to pick mods it can run: no names, only what's in it. */
+async function pcSummary(): Promise<string> {
+  const { screen } = await import('electron')
+  const { cpus, totalmem } = await import('node:os')
+  const info = await Promise.race([app.getGPUInfo('complete'), new Promise((r) => setTimeout(() => r(null), 5000))]).catch(() => null) as { auxAttributes?: { glRenderer?: string } } | null
+  // "ANGLE (NVIDIA, NVIDIA GeForce RTX 4080 (0x00002704) Direct3D11 vs_5_0 ps_5_0, D3D11)"
+  const raw = info?.auxAttributes?.glRenderer ?? ''
+  const gpu = (/^ANGLE \([^,]*, ([^,]*)/.exec(raw)?.[1] ?? raw).replace(/\s*\(0x[\da-f]+\).*| Direct3D.*|ANGLE Metal Renderer: /gi, '').trim()
+  const d = screen.getPrimaryDisplay()
+  const [w, h] = [Math.round(d.size.width * d.scaleFactor), Math.round(d.size.height * d.scaleFactor)]
+  const shape = w / h > 3 ? ' super-ultrawide' : w / h > 2 ? ' ultrawide' : ''
+  return [gpu, cpus()[0]?.model.replace(/\s+/g, ' ').trim(), `${Math.round(totalmem() / 2 ** 30)} GB of memory`, `${w}×${h}${shape} screen${d.displayFrequency ? ` at ${Math.round(d.displayFrequency)} Hz` : ''}`].filter(Boolean).join(', ')
+}
+
 async function screenshots(dir: string): Promise<void> {
   mkdirSync(dir, { recursive: true })
   const wait = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -458,6 +473,21 @@ async function studioSmoke(dir: string, script: string, wait: (ms: number) => Pr
   process.env.HIMO_AGENT_CLAUDE = launcher
   const js = (code: string) => window!.webContents.executeJavaScript(code)
   const shot = async (name: string) => writeFileSync(join(dir, `${name}.png`), (await capture()).toPNG())
+  // "Mod It for Me": its questions, then the list (looked up on Thunderstore, so it needs the internet).
+  const forMe = gamesApi.games().find((g) => g.links.thunderstore)
+  if (forMe) {
+    const id = JSON.stringify(forMe.id)
+    send('agent-requests', []) // the made-up question from before
+    await js(`location.hash = "#/game/${encodeURIComponent(forMe.id)}/for-me"`)
+    await wait(2500)
+    await shot('for-me')
+    await js(`window.himo.modForMeStart(${id}, { want: ['graphics', 'content'], amount: 'few', firstTime: true, noCheats: true, adult: 'none', notes: '', plan: true }, 'claude')`)
+    for (let i = 0; i < 100 && await js(`window.himo.modForMe(${id}).then((m) => m.status === 'working')`); i++) await wait(300)
+    await wait(1500)
+    await shot('for-me-list')
+    if (!(await js(`window.himo.modForMe(${id}).then((m) => m.status === 'plan' && m.picks.length > 0)`))) log(new Error('Mod It for Me: the stand-in agent’s list didn’t show up.'))
+    await js(`window.himo.modForMeClose(${id})`)
+  }
   await js('location.hash = "#/studio"')
   await wait(2500)
   await shot('studio')
@@ -692,6 +722,14 @@ const api: HimoApi = {
   copyAgentSetup: async (id) => clipboard.writeText(agentSetup(String(id))),
   newAgentKey: () => newAgentKey(),
   agentRequests: async () => agentRequests(),
+  modForMe: async (gameId) => modForMe.modForMe(gameId),
+  modForMeStart: (gameId, answers, agent) => modForMe.start(gameId, answers, agent),
+  modForMeInstall: (gameId, picks) => modForMe.install(gameId, Array.isArray(picks) ? picks.map(String) : []),
+  modForMeSay: (gameId, text) => modForMe.say(gameId, text),
+  modForMeStop: async (gameId) => modForMe.stop(gameId),
+  modForMeUndo: (gameId) => modForMe.undo(gameId),
+  modForMeClose: async (gameId) => modForMe.close(gameId),
+  pcSummary: () => pcSummary(),
   answerAgent: async (id, allow) => answerAgent(String(id), allow === true),
   version: async () => app.getVersion(),
   checkForUpdates: () => updates.check(),
@@ -755,6 +793,7 @@ void app.whenReady().then(async () => {
     else send('games-changed', undefined)
   })
   studio.onStudio((p) => send('studio', p))
+  modForMe.initModForMe((m) => send('mod-for-me', m), pcSummary)
   account.initAccount((s) => send('account', s), openUrl, () => { nativeTheme.themeSource = settings().theme })
   updates.initUpdates((s) => send('update', s))
   createWindow()
@@ -780,5 +819,5 @@ app.on('web-contents-created', (_e, contents) => {
 
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
 // Agents AI Studio started stop with Himo.
-app.on('will-quit', () => { studio.stopAll(); stopMcp(); stopAgentAccess() })
+app.on('will-quit', () => { studio.stopAll(); modForMe.stopModForMe(); stopMcp(); stopAgentAccess() })
 app.on('activate', () => { if (!window) createWindow() })

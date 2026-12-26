@@ -60,10 +60,10 @@ export function stopMcp(): void {
 }
 
 /** Lets one agent run use the server; returns its URL and token, and a function that ends it. */
-export async function openRun(tools: McpTool[]): Promise<{ url: string; token: string; close: () => void }> {
+export async function openRun(tools: McpTool[], instructions?: string): Promise<{ url: string; token: string; close: () => void }> {
   const p = await startMcp()
   const token = randomBytes(32).toString('hex')
-  runs.set(token, { tools })
+  runs.set(token, { tools, instructions })
   return { url: `http://127.0.0.1:${p}/mcp`, token, close: () => runs.delete(token) }
 }
 

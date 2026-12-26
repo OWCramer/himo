@@ -3,7 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { execFile, spawn, type ChildProcess, type SpawnOptions } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { delimiter, join } from 'node:path'
 import type { StudioAgent, StudioAgentId } from '@shared/types'
@@ -72,6 +72,14 @@ export function findProgram(name: string): string | undefined {
     }
   }
   return undefined
+}
+
+/** The names of the MCP servers in the user's own Codex settings. */
+export function codexServers(): string[] {
+  try {
+    const text = readFileSync(join(process.env.CODEX_HOME || join(homedir(), '.codex'), 'config.toml'), 'utf8')
+    return [...new Set([...text.matchAll(/^\s*\[\s*mcp_servers\s*\.\s*["']?([\w-]+)["']?\s*[.\]]/gm)].map((m) => m[1]!))]
+  } catch { return [] }
 }
 
 let cache: { at: number; agents: StudioAgent[] } | null = null

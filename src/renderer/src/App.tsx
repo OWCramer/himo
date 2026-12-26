@@ -8,6 +8,7 @@ import { GameArt } from './components/GameArt'
 import { Button, cx, Dialog, IconButton, Ribbon } from './components/ui'
 import { LibraryPage } from './pages/Library'
 import { GamePage } from './pages/Game'
+import { ModForMePage } from './pages/ModForMe'
 import { DownloadsPage } from './pages/Downloads'
 import { StudioHome, StudioProjectPage } from './pages/Studio'
 import { AccountPage } from './pages/Account'
@@ -36,6 +37,7 @@ export function App() {
           <Routes>
             <Route path="/" element={<LibraryPage />} />
             <Route path="/game/:id" element={<GamePage />} />
+            <Route path="/game/:id/for-me" element={<ModForMePage />} />
             <Route path="/downloads" element={<DownloadsPage />} />
             <Route path="/studio" element={<StudioHome />} />
             <Route path="/studio/:id" element={<StudioProjectPage />} />

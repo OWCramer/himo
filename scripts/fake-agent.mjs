@@ -33,6 +33,33 @@ async function codex() {
   process.exit(0)
 }
 
+// "Mod It for Me" (its own tools): puts the first mods a search finds on the list; once told what's
+// ticked, installs those, and tries one that isn't, and one the player had, to see it refused.
+async function modForMe() {
+  const say = (text) => { out({ type: 'assistant', message: { content: [{ type: 'text', text }] } }); out({ type: 'result', subtype: 'success', is_error: false, session_id: 'fake-session', result: text }) }
+  const parse = (t) => { try { return JSON.parse(t.slice(t.indexOf('{'))) } catch { return { error: t } } }
+  let tool = 0
+  const use = async (name, input) => { const id = `t${++tool}`; out({ type: 'assistant', message: { content: [{ type: 'tool_use', id, name: `mcp__himo__${name}`, input }] } }); const text = await call(name, input); out({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: id }] } }); return parse(text) }
+  const ticked = [...prompt.matchAll(/^- site (\w+), id ([^,\s]+)(?:, file ([^,\s]+))?/gm)]
+  const straight = !prompt.includes('propose_mods')
+  if (ticked.length || straight) {
+    const list = straight ? (await use('search_mods', {})).results.flatMap((r) => (r.mods ?? []).slice(0, 2).map((m) => ['', r.site, m.id])) : ticked
+    const results = []
+    for (const [, site, id, file] of list) results.push(await use('install_mod', { site, id, ...(file ? { file } : {}) }))
+    const refused = await use('install_mod', { site: 'thunderstore', id: 'Not-Ticked' })
+    const mine = (await use('list_installed_mods', {})).mods.find((m) => /Users/.test(m.name))
+    const kept = mine ? await use('remove_mod', { mod: mine.key }) : {}
+    say(`Installed ${results.filter((r) => r.status === 'installed').length}. ${refused.error ?? ''} ${kept.error ?? ''}`)
+    process.exit(0)
+  }
+  if (prompt.includes('[wait]')) await new Promise((r) => setTimeout(r, 60_000))
+  await use('list_installed_mods', {})
+  const found = (await use('search_mods', { sort: 'popular' })).results.flatMap((r) => (r.mods ?? []).slice(0, 5).map((m) => ({ site: r.site, id: m.id, why: `Players like ${m.name}.`, group: 'Worth having' })))
+  const shown = await use('propose_mods', { mods: found })
+  say(shown.status === 'shown' ? 'These go well together. Tick the ones you’d like.' : JSON.stringify(shown))
+  process.exit(0)
+}
+
 const said = prompt.split("(The user's new message:)").pop()
 if (resumed === 'gone') { process.stderr.write('No conversation found with session ID: gone\n'); process.exit(1) }
 if (said.includes('[signed out]')) {
@@ -51,6 +78,7 @@ async function call(name, args) {
 }
 
 out({ type: 'system', subtype: 'init', session_id: resumed ?? 'fake-session' })
+if (args.includes('--tools')) await modForMe()
 const mods = JSON.parse(await call('list_mods', {}))
 const tagged = /key (\w+)/.exec(prompt)?.[1]
 const peek = tagged ? (await call('list_files', { mod: tagged })).split('\n')[0] : ''

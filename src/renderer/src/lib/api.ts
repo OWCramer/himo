@@ -40,6 +40,7 @@ export function useLiveUpdates(): void {
         void client.invalidateQueries({ queryKey: ['mod-files', id] })
         void client.invalidateQueries({ queryKey: ['games'] })
       }),
+      himo.on('mod-for-me', (m) => client.setQueryData(['mod-for-me', m.gameId], m)),
       himo.on('games-changed', () => void client.invalidateQueries({ queryKey: ['games'] })),
       himo.on('studio', (p) => {
         client.setQueryData(['studio', p.id], p)

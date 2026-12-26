@@ -18,7 +18,7 @@ const AGENT_SITES: Record<StudioAgentId, string> = { claude: 'https://claude.com
 /** A first message that couldn't be sent, for its project's page to show (the project is made by then). */
 let unsent: { id: string; text: string; tags: InstalledMod[]; pictures: Picture[] } | null = null
 
-function useAgents() {
+export function useAgents() {
   return useQuery({ queryKey: ['studio-agents'], queryFn: () => himo.studioAgents(), staleTime: 60_000 })
 }
 
@@ -349,11 +349,11 @@ function Step({ n, title, children }: { n: number; title: string; children: Reac
   )
 }
 
-function NoAgent({ agents, onCheck, checking }: { agents: StudioAgent[]; onCheck: () => void; checking: boolean }) {
+export function NoAgent({ agents, onCheck, checking, what = 'AI Studio' }: { agents: StudioAgent[]; onCheck: () => void; checking: boolean; what?: string }) {
   return (
     <Card>
       <Empty icon={<Sparkles className="size-10" />} title="Install Claude Code or Codex" action={<Button busy={checking} onClick={onCheck}>Check Again</Button>}>
-        <span className="block max-w-md">AI Studio uses a coding agent installed on this computer, signed in with your own account. Himo doesn’t send anything anywhere itself.</span>
+        <span className="block max-w-md">{what} uses a coding agent installed on this computer, signed in with your own account. Himo doesn’t send anything anywhere itself.</span>
         <span className="mt-3 flex justify-center gap-3">
           {agents.map((a) => <button key={a.id} className="text-accent hover:underline" onClick={() => void himo.openUrl(AGENT_SITES[a.id])}>Get {a.name}</button>)}
         </span>
@@ -722,7 +722,7 @@ function ChatItem({ item: i, project, onAnswer, onOpen, onUndo, onApply, onSendA
   }
 }
 
-function AssistantText({ text }: { text: string }) {
+export function AssistantText({ text }: { text: string }) {
   // Sanitised in chatHtml (DOMPurify), and loading nothing from the web by itself.
   const html = useMemo(() => chatHtml(text), [text])
   return <div className="prose-mod max-w-none text-sm" dangerouslySetInnerHTML={{ __html: html }} />
@@ -758,7 +758,7 @@ function Thumbnails({ project, files, rev, onOpen }: { project: StudioProject; f
   )
 }
 
-const SITES: Record<string, string> = { nexus: 'Nexus Mods', gamebanana: 'GameBanana', thunderstore: 'Thunderstore', shiori: 'Shiori' }
+export const SITES: Record<string, string> = { nexus: 'Nexus Mods', gamebanana: 'GameBanana', thunderstore: 'Thunderstore', shiori: 'Shiori' }
 
 function SuggestionCard({ item: i, onAnswer }: { item: Extract<StudioItem, { kind: 'suggestion' }>; onAnswer: (accept: boolean) => void }) {
   const m = i.mod

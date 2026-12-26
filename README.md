@@ -22,6 +22,7 @@ One mod manager for your Steam games, on Windows, macOS and Linux. Himo browses 
 - **Settles conflicts by order.** Drag mods up and down; the higher one wins a file both have. Each mod shows what it overrides.
 - **Notices Steam.** If an update or Verify Files replaces a mod’s file, the game’s page says so and Deploy puts it back. Purge returns the game to Steam’s files.
 - **Forks.** Make an editable copy of any mod, turned on in place of the original.
+- **Mod It for Me.** Answer a few questions on a game’s page, and your own Claude Code or Codex finds mods that fit your taste and your PC, reads their pages, and shows you a list. It installs the ones you tick, and one click takes them all out again.
 - **AI Studio.** Change a mod, combine two, or make a new one by describing it, with your own Claude Code or Codex. Add pictures to show what you mean, look over and undo each change, and export the result with a readme that credits the original ([more](ROADMAP.md)).
 - **Works with your own AI agents.** Turn on *Let AI agents use Himo* in Settings, and Claude Code, Codex, Cursor and others on the same PC can find, install, update and remove mods for your games through Himo, asking you first or on their own ([how](docs/agents.md)).
 - **Accounts.** Sign in with Steam to keep each game’s setup (which mods, from where, on or off, in what order) and your settings. On another PC, *Restore* installs the same mods. Mod files and API keys never leave the PC.

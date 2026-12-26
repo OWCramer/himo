@@ -327,6 +327,8 @@ export interface Job {
   /** Once it's installed: its key, and what it took the place of. */
   modKey?: string
   replaced?: { key: string; name: string; fileId?: string; fileName?: string; version?: string }
+  /** Everything it put in the game, the mods it needed included, and what each took the place of. */
+  placed?: Array<{ key: string; replaced?: string }>
   /** What the user has to do for a waiting job (click "Slow download" on Nexus). */
   message?: string
   error?: string
@@ -609,6 +611,19 @@ export interface HimoApi {
   /** Replaces the key: agents that have the old one have to be set up again. */
   newAgentKey(): Promise<AgentAccess>
   agentRequests(): Promise<AgentRequest[]>
+  /** "Mod It for Me" for a game, as it stands (null when it hasn't been started). */
+  modForMe(gameId: string): Promise<ModForMe | null>
+  modForMeStart(gameId: string, answers: ModForMeAnswers, agent: StudioAgentId): Promise<ModForMe>
+  /** Installs the ones the user ticked, by ModPick.id. */
+  modForMeInstall(gameId: string, picks: string[]): Promise<ModForMe>
+  modForMeSay(gameId: string, text: string): Promise<ModForMe>
+  modForMeStop(gameId: string): Promise<void>
+  /** Uninstalls what it added. */
+  modForMeUndo(gameId: string): Promise<ModForMe>
+  /** Forgets it, to start over; its mods stay. */
+  modForMeClose(gameId: string): Promise<void>
+  /** This computer as the agent is told of it: graphics card, screen, memory. */
+  pcSummary(): Promise<string>
   answerAgent(id: string, allow: boolean): Promise<void>
   checkForUpdates(): Promise<UpdateState>
   installUpdate(): Promise<void>
@@ -619,7 +634,7 @@ export const API_METHODS = [
   'listGames', 'getGame', 'setLinks', 'findSiteGames', 'browse', 'modDetail', 'install', 'installFromFile', 'setEnabled',
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan', 'keepLocalSetup',
-  'agentAccess', 'setAgentAccess', 'copyAgentSetup', 'newAgentKey', 'agentRequests', 'answerAgent',
+  'agentAccess', 'setAgentAccess', 'copyAgentSetup', 'newAgentKey', 'agentRequests', 'answerAgent', 'modForMe', 'modForMeStart', 'modForMeInstall', 'modForMeSay', 'modForMeStop', 'modForMeUndo', 'modForMeClose', 'pcSummary',
   'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
@@ -636,6 +651,64 @@ export interface UpdateState {
   /** Himo restarted to install this version but is still the old one: the installer didn't run
    *  (Windows can block an unsigned installer). */
   installFailed?: string
+}
+
+// "Mod It for Me": the user's agent looks for mods to the user's taste, and installs the ones they tick.
+
+export type ModForMeWant = 'graphics' | 'performance' | 'motion' | 'looks' | 'sound' | 'interface' | 'content' | 'gameplay'
+
+export interface ModForMeAnswers {
+  want: ModForMeWant[]
+  amount: 'few' | 'good' | 'lots'
+  /** Playing it for the first time: nothing that changes or spoils the story. */
+  firstTime: boolean
+  /** Nothing that makes it easier or gives things away. */
+  noCheats: boolean
+  adult: 'none' | 'some' | 'more'
+  notes: string
+  /** Shows what it found first; otherwise it installs as it goes. */
+  plan: boolean
+}
+
+/** A mod it found, for the user to tick. */
+export interface ModPick {
+  id: string
+  site: RemoteSource
+  modId: string
+  file?: string
+  fileName?: string
+  /** For a file that comes in versions: the one it would use. */
+  version?: string
+  name: string
+  author: string
+  why: string
+  group: string
+  url: string
+  thumbnail?: string
+  adult?: boolean
+  size?: number
+  /** What it needs that isn't installed; byHand: Himo can't install that one. */
+  needs: Array<{ name: string; source?: RemoteSource; modId?: string; url?: string; byHand?: boolean }>
+  on: boolean
+}
+
+export interface ModForMe {
+  gameId: string
+  agent: StudioAgentId
+  sessionId?: string
+  answers: ModForMeAnswers
+  /** plan: its list waits for the user. */
+  status: 'working' | 'plan' | 'done' | 'stopped' | 'failed'
+  phase: 'look' | 'install'
+  items: StudioItem[]
+  picks: ModPick[]
+  /** The list is up to date and hasn't been answered. */
+  open: boolean
+  /** What the user said yes to: site|mod id|file (no file: any of the mod's). */
+  approved: string[]
+  /** Keys of the mods it added, for taking them out again. */
+  added: string[]
+  updatedAt: string
 }
 
 // AI Studio
@@ -764,6 +837,7 @@ export interface HimoEvents {
   jobs: Job[]
   /** What agents asked for that waits for the user's answer. */
   'agent-requests': AgentRequest[]
+  'mod-for-me': ModForMe
   'game-changed': string
   'games-changed': void
   account: AccountState
