@@ -150,6 +150,6 @@ it('puts mods an older Himo laid out wrong where they belong, once', async () =>
   expect(has(`${MODS}/More.pak`)).toBe(false)
   expect(readdirSync(hand).sort()).toEqual(['Own.pak', 'Renamed.dekcns.json'])
   expect(f.load().deployment!.backups).toEqual([])
-  expect(f.files('toolxx')).toEqual(['config.txt', 'Tool.exe'].sort((a, b) => a.localeCompare(b)))
+  expect(f.files('toolxx').sort()).toEqual(['Tool.exe', 'config.txt'])
   expect(await games.layAgain(id)).toBe(0)
 }, 20_000)
