@@ -20,6 +20,19 @@ export function findVariants(files: string[]): VariantGroup[] {
   return [...siblingPaks(files), ...siblingFolders(files)]
 }
 
+/** A pak the others need, not a version of them (Kaine_CNS_P and Master_P). */
+const SHARED_PART = /\b(master|shared|core|common|required?)\b/i
+
+/**
+ * Whether what looks like versions are parts that go together: Custom Nanosuit System lists every outfit by
+ * its id, so paks whose .json files have ids of their own can all be used at once (a body, hair and a head;
+ * eight masks). `ids` has the ids of each such file beside them.
+ */
+export function goTogether(ids: string[][]): boolean {
+  const all = ids.filter((l) => l.length).map((l) => [...new Set(l.map((x) => x.toLowerCase()))])
+  return all.length > 1 && new Set(all.flat()).size === all.flat().length
+}
+
 /** The versions a mod comes in, whichever are on. */
 export function variantsOf(mod: InstalledMod, files: string[]): VariantGroup[] {
   // A loader's builds for different runtimes (MelonLoader's net35, net6…) are all needed.
@@ -95,7 +108,8 @@ function siblingPaks(files: string[]): VariantGroup[] {
       if (bases.length < 2) continue
       const labels = differences(bases)
       if (!labels) continue
-      out.push({ folder: dir, options: bases.map((b, i) => ({ label: labels[i]!, files: bundles.get(b)! })) })
+      const options = bases.map((b, i) => ({ label: labels[i]!, files: bundles.get(b)! })).filter((o) => !SHARED_PART.test(o.label))
+      if (options.length > 1) out.push({ folder: dir, options })
     }
   }
   return out
@@ -164,7 +178,8 @@ function siblingFolders(files: string[]): VariantGroup[] {
 }
 
 function overlap(a: Set<string>, b: Set<string>): number {
-  const content = (s: Set<string>): string[] => [...s].filter((x) => !PROGRAM_FILE.test(x))
+  // Every UE4SS script mod has a Scripts/main.lua: that says nothing.
+  const content = (s: Set<string>): string[] => [...s].filter((x) => !PROGRAM_FILE.test(x) && !/(^|\/)scripts\/main\.lua$/.test(x))
   const ca = content(a)
   const cb = new Set(content(b))
   if (!ca.length || !cb.size) return 0

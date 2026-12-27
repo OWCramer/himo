@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GameProfile, SourceId } from '@shared/types'
+import { isBlueprintMod, isScriptMod, placeUnreal, type UnrealGame } from './unreal'
 
 /** What the source says about where a mod's files go. */
 export interface LayoutHints {
@@ -16,6 +17,11 @@ export interface LayoutHints {
   strip?: string
   /** Everything goes under this folder of the game (UE4SS: <Project>/Binaries/Win64). */
   prefix?: string
+  /** An Unreal game's script mods get a folder named after the mod, unless another mod (`takenScripts`, in lower case) has that. */
+  modName?: string
+  takenScripts?: Set<string>
+  /** UE4SS's Mods folder, when a mod Himo has says where (it may not be in the game just now). */
+  scripts?: string
 }
 
 /** Maps a file's path inside the unpacked archive to its path under the game's root (or null to skip). */
@@ -44,14 +50,18 @@ function isDir(path: string): boolean {
   try { return statSync(path).isDirectory() } catch { return false }
 }
 
+/** Folders that say where an Unreal mod's files go. */
+const UNREAL_DIRS = ['Engine', 'Content', 'Binaries', 'Paks', '~mods', 'LogicMods', 'Win64', 'WinGDK', 'ue4ss', 'CPS']
 const PAK = /\.(pak|utoc|ucas|sig)$/i
 const DOCS = /\.(txt|md|pdf|png|jpe?g|webp|url|html?)$/i
 
 /** A .pak mod's readme and pictures, which only say something to people: Unreal reads nothing but paks there.
  *  None when the mod has anything else (it might read a .txt itself). */
 export function pakDocs(files: string[]): string[] {
-  if (!files.length || !files.every((f) => /(^|\/)content\/paks\//i.test(f) && (PAK.test(f) || DOCS.test(f))) || !files.some((f) => PAK.test(f))) return []
-  return files.filter((f) => DOCS.test(f))
+  if (!files.length || !files.every((f) => /(^|\/)content\/paks\//i.test(f) && (PAK.test(f) || DOCS.test(f) || /\.json$/i.test(f))) || !files.some((f) => PAK.test(f))) return []
+  // Custom Nanosuit System's .json files can name a picture; nothing reads a readme.
+  const outfits = files.some((f) => /\.json$/i.test(f))
+  return files.filter((f) => (outfits ? /\.(txt|md|pdf|url|html?)$/i : DOCS).test(f))
 }
 
 /** An Unreal Engine game's project folder: the one with Content/Paks (not Engine/). */
@@ -67,6 +77,17 @@ export function unrealExeFolder(install: string): string | undefined {
   const project = unrealProject(install)
   return project && ['Win64', 'WinGDK'].map((b) => `${project}/Binaries/${b}`)
     .find((dir) => children(resolveCaseInsensitive(install, dir)).some((n) => /\.exe$/i.test(n)))
+}
+
+/** An Unreal game's folders for mods (see unreal.ts); undefined for other games, and where the user chose a folder that isn't for paks. */
+export function unrealGame(install: string, profile: GameProfile = {}, scripts?: string): UnrealGame | undefined {
+  if (profile.modRoot && !/(^|\/)content\/paks(\/|$)/i.test(profile.modRoot)) return undefined
+  const project = unrealProject(install)
+  if (!project) return undefined
+  const there = (dir: string): boolean => existsSync(resolveCaseInsensitive(install, dir))
+  const exe = unrealExeFolder(install) ?? (there(`${project}/Binaries/WinGDK`) && !there(`${project}/Binaries/Win64`) ? `${project}/Binaries/WinGDK` : `${project}/Binaries/Win64`)
+  const found = scripts ?? (there(`${exe}/ue4ss/UE4SS.dll`) ? `${exe}/ue4ss/Mods` : there(`${exe}/UE4SS.dll`) ? `${exe}/Mods` : undefined)
+  return { project, exe, scripts: found ?? `${exe}/ue4ss/Mods`, scriptsKnown: !!found, paks: profile.modRoot || `${project}/Content/Paks/~mods` }
 }
 
 /** Whether a mod is one the game loads as a .dll beside its .exe (xinput1_3.dll, dxgi.dll, an ASI
@@ -87,13 +108,15 @@ function allFiles(dir: string, prefix = ''): string[] {
 
 /** Steps into lone wrapper folders (MyMod-v2/), but not into one that says where its files go:
  *  one the game (or its mod folder) has, one that's known, or a mod's own folder. */
-function contentRoot(unpacked: string, install: string, keep: string[], modRoot?: string): string {
+function contentRoot(unpacked: string, install: string, keep: string[], modRoot?: string, unreal?: UnrealGame): string {
   let root = unpacked
   while (true) {
     const items = children(root)
     if (items.length !== 1 || !isDir(join(root, items[0]!))) return root
     const name = items[0]!
-    if (has(install, name) || keep.some((k) => k.toLowerCase() === name.toLowerCase())) return root
+    // A script mod's folder is its name, and a pak's place isn't told by a folder the game happens to have.
+    if (unreal && (isScriptMod(allFiles(root)) || isScriptMod(allFiles(join(root, name))))) return root
+    if ((has(install, name) && !(unreal && allFiles(root).some((f) => PAK.test(f)))) || keep.some((k) => k.toLowerCase() === name.toLowerCase())) return root
     if (modRoot && (has(join(install, modRoot), name) || children(join(root, name)).some((n) => MOD_MARKER.test(n)))) return root
     root = join(root, name)
   }
@@ -108,8 +131,9 @@ function contentRoot(unpacked: string, install: string, keep: string[], modRoot?
  */
 export function planLayout(unpacked: string, install: string, profile: GameProfile, hints: LayoutHints): { root: string; map: Layout } {
   const bepinex = profile.loader === 'bepinex' || hints.source === 'thunderstore'
-  const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : []), ...(profile.modRoot?.toLowerCase() === 'data' ? DATA_DIRS : []), ...(bepinex ? BEPINEX_DIRS : [])]
-  let root = contentRoot(unpacked, install, keep, bepinex ? undefined : profile.modRoot)
+  const unreal = bepinex || hints.source === 'shiori' ? undefined : unrealGame(install, profile, hints.scripts)
+  const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : []), ...(profile.modRoot?.toLowerCase() === 'data' ? DATA_DIRS : []), ...(bepinex ? BEPINEX_DIRS : []), ...(unreal ? [unreal.project, ...UNREAL_DIRS] : [])]
+  let root = contentRoot(unpacked, install, keep, bepinex ? undefined : profile.modRoot, unreal)
   if (hints.strip) {
     const inner = has(root, hints.strip)
     if (inner && isDir(join(root, inner))) root = join(root, inner)
@@ -164,21 +188,14 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
     return { root, map: (rel) => (skip(rel) ? null : rel) }
   }
 
-  // Unreal Engine games load .pak mods from <Project>/Content/Paks/~mods/ (and its subfolders).
-  const unreal = profile.modRoot ? undefined : unrealProject(install)
+  // Unreal Engine games: each kind of file has a place of its own (unreal.ts).
   if (unreal) {
-    const paks = `${unreal}/Content/Paks`
-    const lower = top.map((n) => n.toLowerCase())
-    const under = (prefix: string): { root: string; map: Layout } => ({ root, map: (rel) => (skip(rel) ? null : `${prefix}/${rel}`) })
-    if (lower.includes('~mods')) return under(paks)
-    if (lower.includes('paks')) return under(`${unreal}/Content`)
-    if (lower.includes('content')) return under(unreal)
-    const files = allFiles(root)
-    if (!lower.includes(unreal.toLowerCase()) && files.some((f) => PAK.test(f)) && files.every((f) => PAK.test(f) || DOCS.test(f))) {
-      return under(`${paks}/~mods`)
-    }
+    const from = root
+    const files = allFiles(from)
+    const to = placeUnreal(files.filter((f) => !skip(f)), unreal, { name: hints.modName ?? '', taken: hints.takenScripts, blueprint: (f) => isBlueprintMod(join(from, f)) })
+    if (to) return { root, map: (rel) => to.get(rel) ?? null }
     const exe = unrealExeFolder(install)
-    if (exe && besideExe(files, install)) return under(exe)
+    if (exe && besideExe(files, install)) return { root, map: (rel) => (skip(rel) ? null : `${exe}/${rel}`) }
   }
 
   // A script extender: beside the game's .exe, without its source code.

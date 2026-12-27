@@ -290,6 +290,8 @@ export interface GameDetail {
   /** Mods in a folder the game won't load them from, and where they should go, by key
    *  (an Unreal game's .pak mods outside Content/Paks, or .dll ones not beside its real .exe). */
   misplaced: Record<string, string>
+  /** Files of an Unreal game's mods that are on, where neither the game nor a loader reads them, and where that kind belongs, by key. */
+  notLoaded: Record<string, Array<{ files: string[]; belongs: string }>>
   /** Newer versions found for its mods, by key. */
   updates: Record<string, ModUpdate>
   /** Mods that come with look-alike versions of the same thing side by side (white and black

@@ -95,9 +95,18 @@ function loaderPresent(loader: Loader, engine: GameEngine, mods: InstalledMod[])
 /** Of a mod's files, one that's on: with several installed, one being off doesn't mean the mod is. */
 const onFirst = (mods: InstalledMod[]): InstalledMod | undefined => mods.find((m) => m.enabled) ?? mods[0]
 
+/** Whether a requirement is UE4SS itself, whichever page or build of it a mod links to: "UE4SS 4.0.0 for StellarBlade",
+ *  "Stellar Blade UE4SS", but not a mod for it ("Mod menu for UE4SS", "UE4SS Keybinds"). */
+export const isUe4ss = (r: { name: string; url?: string }): boolean =>
+  /^(re-?)?ue4ss(\s*(v?\d[\w.]*|r\d+|for\b.*|\(.*\)|-?\s*(experimental|latest|stable)\b.*))*$/i.test(r.name.trim())
+  || /^(?!.*\b(for|with|using|menu|mod)\b).*\bue4ss(\s*v?\d[\w.]*)?$/i.test(r.name.trim())
+  || /github\.com\/[\w.-]+\/re-ue4ss(\/releases.*)?\/?$/i.test(r.url ?? '')
+
 /** Marks each requirement installed, turned off, or missing, for a game's mods. */
 export function withStatus(requirements: Requirement[], mods: InstalledMod[], engine: GameEngine): Requirement[] {
   return requirements.map((r) => {
+    // There are several builds of UE4SS, each on a page of its own: with one in the game, that's it.
+    if (!r.loader && engine.unreal && isUe4ss(r) && loaderPresent('ue4ss', engine, mods) === 'installed') return { ...r, status: 'installed' }
     if (r.loader) return { ...r, status: loaderPresent(r.loader, engine, mods) }
     if (!r.source || !r.modId) {
       // Something Himo can't install: installed by hand (or from a file) if a mod has its name.
@@ -120,7 +129,7 @@ export function unmetRequirements(folder: GameFolder, mods: InstalledMod[], engi
   for (const mod of mods.filter((m) => m.enabled && !m.loader)) {
     const needs = [...(mod.requires ?? []).filter((r) => !r.optional)]
     const loader = loaderNeeded(folder.files(mod.key), engine)
-    if (loader && !needs.some((r) => r.loader || /bepinex|melon/i.test(r.name))) needs.push(loaderRequirement(loader))
+    if (loader && !needs.some((r) => r.loader || /bepinex|melon/i.test(r.name) || isUe4ss(r))) needs.push(loaderRequirement(loader))
     const missing = withStatus(needs, mods, engine).filter((r) => r.status === 'missing' || r.status === 'disabled')
     if (missing.length) unmet[mod.key] = missing
   }

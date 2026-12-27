@@ -7,16 +7,19 @@ import { known } from './catalog'
 import { customArtPath } from './art'
 import { engineOf, ue4ssFolder, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
-import { afterDeploy, deploy, deployState, doneEditing, purge, startEditing } from './mods/deploy'
+import { afterDeploy, deploy, deployState, doneEditing, purge, resolveFiles, startEditing } from './mods/deploy'
 import { bethesdaGame, userFolders, type BethesdaGame } from './bethesda/games'
 import { enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
 import { loadMasterlist, masterlist, sortWithLoot } from './bethesda/loot'
 import { around, installerEnv, installerLeft, keepFitting, look, setupInfo } from './bethesda/setup'
 import type { Env } from './mods/fomod'
 import { GameFolder, newKey, type GameState } from './mods/staging'
-import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
+import { couldBeVariants, goTogether, PICK_ONE, variantsToPick } from './mods/variants'
 import { ofPage, onePackage, replacedBy } from './mods/same'
-import { besideExe, unrealExeFolder } from './mods/layout'
+import { besideExe, pakDocs, unrealExeFolder, unrealGame } from './mods/layout'
+import { enabledFiles, isBlueprintMod, outfitIds, placeUnreal, strays } from './mods/unreal'
+import { perFile } from './bethesda/versions'
+import { isRunning, patiently } from './files'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
@@ -29,7 +32,7 @@ import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile
 import type { FoundGame, LocalGame } from './launchers/types'
 import { creditsOf } from './studio/share'
 import { devEnv, readJson, paths, setGameLinks, settings, sourceOn, updateSettings, writeJson } from './store'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmdirSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 
 interface Entry { game: LocalGame; folder: GameFolder }
@@ -144,6 +147,8 @@ export function toGame(id: string): Game {
   }
 }
 
+const idsIn = perFile(outfitIds)
+
 export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
@@ -155,17 +160,21 @@ export function detail(id: string): GameDetail {
   if (engine.unreal) {
     for (const m of state.mods) {
       const files = e.folder.files(m.key)
-      if (files.length && files.every((f) => /\.(pak|utoc|ucas|sig|txt|md)$/i.test(f)) && files.some((f) => /\.pak$/i.test(f)) && !/(^|\/)content\/paks(\/|$)/i.test(locations[m.key] ?? '')) {
+      if (files.length && files.every((f) => /\.(pak|utoc|ucas|sig|txt|md|json)$/i.test(f)) && files.some((f) => /\.pak$/i.test(f)) && !/(^|\/)content\/paks(\/|$)/i.test(locations[m.key] ?? '')) {
         misplaced[m.key] = `${engine.unreal}/Content/Paks/~mods`
       } else if (exeFolder && besideExe(files, e.game.installPath)) misplaced[m.key] = exeFolder
     }
   }
+  const unreal = engine.unreal ? unrealGame(e.game.installPath, toGame(id).profile, e.folder.scripts().scripts) : undefined
+  const notLoaded: GameDetail['notLoaded'] = {}
+  if (unreal) for (const m of state.mods) { const lost = m.enabled ? strays(e.folder.activeFiles(m), unreal) : []; if (lost.length) notLoaded[m.key] = lost }
   const profiles = currentProfiles(state)
   // Counted from the disk: the user may have added or deleted files in a mod's folder.
   const onDisk = new Map(state.mods.map((m) => [m.key, e.folder.files(m.key)]))
   const variants: Record<string, VariantGroup[]> = {}
   for (const m of state.mods) {
-    const groups = variantsToPick(m, onDisk.get(m.key)!)
+    const files = onDisk.get(m.key)!
+    const groups = variantsToPick(m, files).filter((g) => !goTogether(files.filter((f) => /dekcns\.json$/i.test(f) && (!g.folder || f.startsWith(`${g.folder}/`))).map((f) => idsIn(join(e.folder.modDir(m.key), ...f.split('/'))) ?? [])))
     if (groups.length) variants[m.key] = groups
   }
   const b = bethesdaOf(id)
@@ -181,6 +190,7 @@ export function detail(id: string): GameDetail {
     unmet: unmetRequirements(e.folder, state.mods, engine),
     locations,
     misplaced,
+    notLoaded,
     updates: b && bethesda ? keepFitting(updates, state.mods, bethesda, b.game) : updates,
     bethesda,
     notSetUp: Object.fromEntries(state.mods.filter((m) => installerLeft(onDisk.get(m.key)!)).map((m) => [m.key, true])),
@@ -738,6 +748,107 @@ function pruneEmpty(dir: string): void {
       if (readdirSync(path).length === 0) rmdirSync(path)
     }
   }
+}
+
+/** The newest of Himo's ways of laying out an Unreal game's mods. */
+const LAYOUT = 1
+
+/**
+ * Puts an Unreal game's installed mods where they'd go if they were installed now: Himo once left many
+ * where the game doesn't look (paks with a .json beside them, UE4SS scripts, blueprint mods…). Once for
+ * each game. Says how many mods it moved, or 'later' while the game is running.
+ */
+export function layAgain(id: string): Promise<number | 'later'> {
+  return serial(id, () => {
+    const f = folderOf(id)
+    let state = f.load()
+    if ((state.layout ?? 0) >= LAYOUT) return 0
+    const { profile } = toGame(id)
+    const own = f.scripts()
+    const unreal = unrealGame(f.install, profile, own.scripts)
+    if (!unreal || !state.mods.length) return 0
+
+    const taken = own.takenScripts
+    const plan = new Map<string, Map<string, string>>()
+    for (const m of state.mods.filter((x) => !x.loader)) {
+      const files = f.files(m.key)
+      const has = new Set(files.map((x) => x.toLowerCase()))
+      let to: Map<string, string> | null
+      try { to = placeUnreal(files, unreal, { name: m.modName ?? m.name, taken, blueprint: (x) => isBlueprintMod(join(f.modDir(m.key), ...x.split('/'))) }) } catch { continue }
+      const moves = new Map([...(to ?? [])].filter(([a, b]) => a.toLowerCase() !== b.toLowerCase()))
+      // Only a readme would move, or something is in the way: left as it is.
+      if (![...moves.keys()].some((x) => !/\.(txt|md|pdf|url|html?|png|jpe?g|webp)$/i.test(x)) || [...moves.values()].some((x) => has.has(x.toLowerCase()))) continue
+      plan.set(m.key, moves)
+      for (const x of moves.values()) { const s = /\/mods\/([^/]+)\/(?:scripts\/main\.lua|dlls\/main\.dll)$/i.exec(x); if (s) taken.add(s[1]!.toLowerCase()) }
+    }
+    if (!plan.size) { f.save({ ...state, layout: LAYOUT }); return 0 }
+
+    const wasDeployed = !!state.deployment
+    const exes = (() => { try { return readdirSync(join(f.install, ...unreal.exe.split('/'))).filter((n) => /shipping\.exe$/i.test(n)) } catch { return [] } })()
+    if (wasDeployed && exes.some((n) => isRunning(join(f.install, ...unreal.exe.split('/'), n)))) return 'later'
+    if (wasDeployed) state = purge(f, state)
+    for (const [key, moves] of plan) {
+      const dir = f.modDir(key)
+      for (const [from, to] of moves) {
+        const dest = join(dir, ...to.split('/'))
+        mkdirSync(dirname(dest), { recursive: true })
+        patiently(() => renameSync(join(dir, ...from.split('/')), dest))
+      }
+      pruneEmpty(dir)
+      for (const x of enabledFiles(f.files(key), unreal.scripts)) writeFileSync(join(dir, ...x.split('/')), '')
+      const files = f.files(key)
+      // What the user turned off stays off where it is now, and readmes stay out of the game.
+      state = { ...state, mods: state.mods.map((m) => { if (m.key !== key) return m; const off = [...new Set([...(m.off ?? []).map((p) => moves.get(p) ?? p), ...pakDocs(files)])]; return { ...m, files: files.length, off: off.length ? off : undefined } }) }
+      f.save(state)
+    }
+    state = { ...state, layout: LAYOUT }
+    f.save(state)
+    if (wasDeployed) {
+      clearDoubles(f, state, new Set(plan.keys()), [`${unreal.project}/Content/Paks/~mods`, `${unreal.project}/Content/Paks/LogicMods`, unreal.scripts])
+      deploy(f, state)
+    }
+    notify('game-changed', id)
+    return plan.size
+  })
+}
+
+/**
+ * Before mods go in where they belong: what someone put there by hand meanwhile, so nothing is loaded twice
+ * or taken for the game's own. Only a second name for Himo's own copy of a file (a hardlink, the same file
+ * name), or the very same contents at the very same place.
+ */
+function clearDoubles(f: GameFolder, state: GameState, keys: Set<string>, dirs: string[]): void {
+  const idOf = (path: string): string | undefined => { try { const s = statSync(path, { bigint: true }); return s.ino ? `${s.dev}:${s.ino}` : undefined } catch { return undefined } }
+  const mine = new Map<string, string>()
+  const { winners } = resolveFiles(f, state)
+  for (const m of state.mods) {
+    if (!m.enabled || !keys.has(m.key)) continue
+    for (const rel of f.activeFiles(m)) { const i = idOf(join(f.modDir(m.key), ...rel.split('/'))); if (i) mine.set(i, rel.split('/').pop()!.toLowerCase()) }
+  }
+  for (const root of dirs) {
+    const top = join(f.install, ...root.split('/'))
+    // Says whether it took something out, so only folders it emptied go too.
+    const walk = (dir: string): boolean => {
+      let took = false
+      for (const e of readdirSync(dir, { withFileTypes: true })) {
+        const path = join(dir, e.name)
+        if (e.isDirectory()) { if (walk(path)) { took = true; if (!readdirSync(path).length) rmdirSync(path) } continue }
+        if (!e.isFile()) continue
+        const i = idOf(path)
+        const win = winners.get(relative(f.install, path).split(sep).join('/').toLowerCase())
+        const staged = win && keys.has(win.mod) ? join(f.modDir(win.mod), ...win.path.split('/')) : undefined
+        if ((i && mine.get(i) === e.name.toLowerCase()) || (staged && sameContents(path, staged))) { unlinkSync(path); took = true }
+      }
+      return took
+    }
+    if (existsSync(top)) { try { walk(top) } catch (e) { console.warn('Doubles:', (e as Error).message) } }
+  }
+}
+
+function sameContents(a: string, b: string): boolean {
+  const [x, y] = [statSync(a), statSync(b)]
+  // Paks can be huge: those are only known by being one file.
+  return x.size === y.size && x.size < 256 * 1024 * 1024 && readFileSync(a).equals(readFileSync(b))
 }
 
 /** Folders worth offering when moving one of a game's mods. */

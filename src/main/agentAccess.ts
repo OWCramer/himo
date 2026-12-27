@@ -129,6 +129,8 @@ interface Asked extends AgentRequest {
   /** Steps of the mod's installer the agent has been shown, by job. */
   shown?: { job: string; steps: Set<string> }
   answer?: (yes: boolean) => void
+  /** For a removal: the mods that already lacked something, so the answer only names new ones. */
+  lackingBefore?: Set<string>
   /** Settles when it's over, one way or another. */
   over: Promise<void>
 }
@@ -207,12 +209,14 @@ async function settle(rs: Asked[], ms = waits.answer): Promise<void> {
 
 async function progress(r: Asked, ms?: number): Promise<string> {
   await settle([r], ms)
-  return said([report(r)], (l) => l[0])
+  const a = answer()
+  return said([report(r, a)], (l) => ({ ...l[0], ...about(a) }))
 }
 
 async function progressAll(rs: Asked[], ms?: number): Promise<string> {
   await settle(rs, ms)
-  return said(rs.map(report), (l) => ({ requests: l }))
+  const a = answer(rs.length > 1)
+  return said(rs.map((r) => report(r, a)), (l) => ({ requests: l, ...about(a) }))
 }
 
 /** An installer's texts are its mod's author's: marked as such. */
@@ -250,7 +254,7 @@ function toChoose(r: Asked): Record<string, unknown> | null {
 }
 
 /** What a finished install put in the game: the mod's key now, what it replaced, and what the agent should settle. */
-function placed(r: Asked, d: GameDetail): Record<string, unknown> {
+function placed(r: Asked, d: GameDetail, many = false): Record<string, unknown> {
   const j = r.jobs.filter((x) => x.modKey && x.status === 'done').at(-1)
   const m = j && d.mods.find((x) => x.key === j.modKey)
   if (!m) return {}
@@ -259,8 +263,9 @@ function placed(r: Asked, d: GameDetail): Record<string, unknown> {
   return {
     key: m.key, file: m.fileId, ...named(m), version: m.version, on: m.enabled,
     replaced: j.replaced && j.replaced.fileId !== m.fileId ? { key: j.replaced.key, name: j.replaced.fileName ?? j.replaced.name, version: j.replaced.version } : undefined,
+    warning: notLoaded(d, m.key),
     options: optionsOf(m),
-    other_files_of_this_mod: others.length ? others.map((x) => ({ key: x.key, file: x.fileId, ...named(x), version: x.version, on: x.enabled })) : undefined,
+    other_files_of_this_mod: others.length && !many ? others.map((x) => ({ key: x.key, file: x.fileId, ...named(x), version: x.version, on: x.enabled })) : undefined,
     ...(choose ? { choose_one: choose, choose_next: 'This mod comes in versions meant to be used one at a time, and all of them are on now. Pick one with choose_version (ask the user if it’s a matter of taste), or say all: true if its page says they go together.' } : {}),
   }
 }
@@ -268,8 +273,8 @@ function placed(r: Asked, d: GameDetail): Record<string, unknown> {
 /** What was chosen in a mod's installer, a line for each group. */
 const optionsOf = (m: InstalledMod): string[] | undefined => m.choices && some(m.choices.map((c) => `${[c.step, c.group].filter(Boolean).join(' / ')}: ${c.options.join(', ') || 'none'}`))
 
-/** A Bethesda game's problems, for an answer. */
-const setupProblems = (d: GameDetail): unknown[] | undefined => d.bethesda && some(d.bethesda.problems.map((p) => ({ problem: p.title, details: p.text, how_to_fix: FIXES[p.fix ?? ''], mods: p.mods && some(p.mods.map((key) => ({ key, name: d.mods.find((m) => m.key === key)?.name }))) })))
+/** A Bethesda game's problems, for an answer: with `keys`, those about these mods and the game itself. */
+const setupProblems = (d: GameDetail, keys?: Set<string>): unknown[] | undefined => d.bethesda && some(d.bethesda.problems.filter((p) => !keys || !p.mods?.length || p.mods.some((k) => keys.has(k))).map((p) => ({ problem: p.title, details: p.text, how_to_fix: FIXES[p.fix ?? ''], mods: p.mods && some(p.mods.map((key) => ({ key, name: d.mods.find((m) => m.key === key)?.name }))) })))
 const FIXES: Record<string, string> = {
   extender: 'install_mod the script extender’s page (see script_extender): Himo picks the file made for this version of the game.',
   'address-library': 'install_mod Address Library (Nexus Mods; search for it): Himo picks the file made for this version of the game.',
@@ -277,7 +282,42 @@ const FIXES: Record<string, string> = {
   sort: 'change_plugins with sort: true.',
 }
 
-function report(r: Asked): Record<string, unknown> {
+/** Of a mod's files, those the game won't load from where they are. */
+function notLoaded(d: GameDetail, key: string): string | undefined {
+  const lost = d.notLoaded[key]
+  return lost && `The game won’t load some of this mod’s files from where they are: ${lost.map((l) => `${l.files.slice(0, 3).join(', ')}${l.files.length > 3 ? ` and ${l.files.length - 3} more` : ''} (belongs in ${l.belongs})`).join('; ')}. So this mod doesn’t work, or not all of it. Tell the user: they can move it with Move, on the mod in Himo.`
+}
+
+/** What one answer about several requests looks up once. */
+interface Answer { many: boolean; games: Map<string, { d: GameDetail; keys: Set<string>; lacking: Set<string> }> }
+const answer = (many = false): Answer => ({ many, games: new Map() })
+function gameIn(a: Answer, id: string): { d: GameDetail; keys: Set<string>; lacking: Set<string> } {
+  let g = a.games.get(id)
+  if (!g) a.games.set(id, g = { d: detail(id), keys: new Set(), lacking: new Set() })
+  return g
+}
+
+const lacking = (d: GameDetail): Set<string> => new Set(d.mods.filter((m) => d.unmet[m.key]?.length).map((m) => m.key))
+
+/** What's wrong in the games an answer is about, as far as its mods go: said once, however many requests it's for. */
+function about(a: Answer): Record<string, unknown> {
+  const lacking: unknown[] = []
+  const problems: unknown[] = []
+  let others = 0
+  for (const { d, keys, lacking: fresh } of a.games.values()) {
+    const mine = new Set([...keys, ...fresh])
+    lacking.push(...missing(d, mine))
+    others += d.mods.filter((m) => d.unmet[m.key]?.length && !mine.has(m.key)).length
+    problems.push(...(setupProblems(d, keys) ?? []))
+  }
+  return {
+    ...(lacking.length ? { mods_missing_something: lacking } : {}),
+    ...(others && lacking.length ? { other_mods_missing_something: `${others} (list_installed_mods shows them)` } : {}),
+    ...(problems.length ? { game_problems: problems } : {}),
+  }
+}
+
+function report(r: Asked, a: Answer = answer()): Record<string, unknown> {
   const said = { request: r.id, mod: r.name || r.jobs.at(-1)?.title, game: r.gameName }
   const again = `Call request_status with request "${r.id}" to see how it goes.`
   const failed = r.jobs.filter((j) => j.status === 'failed').map((j) => ({ name: j.title, error: j.error }))
@@ -301,23 +341,23 @@ function report(r: Asked): Record<string, unknown> {
       }
     }
     case 'done': {
-      const d = detail(r.gameId)
-      const unmet = missing(d)
+      const g = gameIn(a, r.gameId)
+      const { d } = g
+      for (const j of r.jobs) if (j.status === 'done' && j.modKey) g.keys.add(j.modKey)
+      for (const m of d.mods) if (r.lackingBefore && d.unmet[m.key]?.length && !r.lackingBefore.has(m.key)) g.lacking.add(m.key)
       return {
         ...said, status: DONE[r.kind],
-        ...(r.kind === 'install' || r.kind === 'link' ? placed(r, d) : {}),
+        ...(r.kind === 'install' || r.kind === 'link' ? placed(r, d, a.many) : {}),
         ...(r.kind === 'update' ? { updated: r.jobs.flatMap((j) => { const m = j.status === 'done' && d.mods.find((x) => x.key === j.modKey); return m ? [{ key: m.key, was_key: j.replaced?.key, ...named(m), from: j.replaced?.version, to: m.version }] : [] }) } : {}),
         in_game: d.deploy.inSync ? undefined : NOT_DEPLOYED,
-        ...(unmet.length ? { mods_missing_something: unmet } : {}),
         ...(failed.length ? { failed } : {}),
-        ...(setupProblems(d) ? { game_problems: setupProblems(d) } : {}),
       }
     }
   }
 }
 
-/** The game's mods that lack something they need. */
-const missing = (d: GameDetail): unknown[] => d.mods.filter((m) => d.unmet[m.key]?.length).slice(0, 30).map((m) => ({ mod: fullName(m), needs: d.unmet[m.key]!.map((q) => ({ name: q.name, status: q.status, url: q.url })) }))
+/** The game's mods that lack something they need; with `keys`, only of these. */
+const missing = (d: GameDetail, keys?: Set<string>): unknown[] => d.mods.filter((m) => d.unmet[m.key]?.length && (!keys || keys.has(m.key))).slice(0, 30).map((m) => ({ mod: fullName(m), needs: d.unmet[m.key]!.map((q) => ({ name: q.name, status: q.status, url: q.url })) }))
 
 // The tools.
 
@@ -423,6 +463,9 @@ function fileHere(here: InstalledMod[], source: RemoteSource, modId: string, f: 
   return same ? { installed: true, key: m.key } : { would_replace: { key: m.key, ...named(m), version: m.version } }
 }
 
+/** Paks that each have a Custom Nanosuit System .json: most likely outfits to have together (their ids, read once they're here, say). */
+const outfitsOfTheirOwn = (paths: string[], options: unknown[]): boolean => paths.filter((p) => /dekcns\.json$/i.test(p)).length >= options.length
+
 /** Clashes with the mods' names, for an answer. */
 function clashList(d: GameDetail, list: Clash[]): unknown[] | undefined {
   const name = (key: string): { key: string; name: string } => { const m = d.mods.find((x) => x.key === key); return { key, name: m ? fullName(m) : key } }
@@ -451,7 +494,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
           game: d.game.name, in_game: d.deploy.inSync ? 'up to date' : 'changes not deployed yet',
           mods: d.mods.map((m) => ({
             key: m.key, ...named(m), version: m.version, author: m.author, on: m.enabled, site: m.source, id: m.sourceId, file: m.fileId, url: m.url, files: m.files,
-            update: d.updates[m.key] ? d.updates[m.key]!.version ?? true : undefined, needs: d.unmet[m.key]?.map((r) => `${r.name} (${r.status})`), choose_one: versions(d, m.key),
+            update: d.updates[m.key] ? d.updates[m.key]!.version ?? true : undefined, needs: d.unmet[m.key]?.map((r) => `${r.name} (${r.status})`), choose_one: versions(d, m.key), warning: notLoaded(d, m.key),
             options: optionsOf(m), not_set_up: d.notSetUp[m.key] ? 'This mod’s own installer never ran, so it likely doesn’t work. Run it with choose_options, with game and mod.' : undefined,
           })),
           clashes: clashList(d, fileClashes(d.deploy.conflicts)),
@@ -515,7 +558,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
           requirements: d.requirements.map((r) => ({ name: r.name, status: r.status, optional: r.optional, notes: r.notes, url: r.url })),
           files: d.files.slice(0, 60).map((f) => ({
             file: f.id, name: f.name, version: f.version, category: f.category, size: f.size, uploaded: f.uploaded, description: f.description && plainText(f.description, 300),
-            ...fileHere(here, source, modId, f), choose_one: inside?.[f.id] && some(findVariants(inside[f.id]!).map((g) => ({ versions: g.options.map((o) => o.label) }))),
+            ...fileHere(here, source, modId, f), choose_one: inside?.[f.id] && some(findVariants(inside[f.id]!).filter((g) => !outfitsOfTheirOwn(inside[f.id]!, g.options)).map((g) => ({ versions: g.options.map((o) => o.label) }))),
           })),
           more_files: d.files.length > 60 ? d.files.length - 60 : undefined,
           summary: plainText(d.summary, 500), description: plainText(d.description, 12_000),
@@ -620,9 +663,11 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
         if (typeof a.on !== 'boolean') throw new Error('Say on: true or on: false.')
         const game = findGame(a.game, games())
         const mod = modIn(folderOf(game.id).load().mods, a.mod)
+        const before = lacking(detail(game.id))
         const d = mod.enabled === a.on ? detail(game.id) : await setEnabled(game.id, mod.key, a.on)
         if (mod.enabled !== a.on) who.tell(`${client ?? 'An AI agent'} turned ${mod.name} ${a.on ? 'on' : 'off'} (${game.name}).`)
-        const unmet = missing(d)
+        // This mod, and those that now lack something because of it.
+        const unmet = missing(d, new Set([mod.key, ...[...lacking(d)].filter((k) => !before.has(k))]))
         return JSON.stringify({ mod: mod.name, game: game.name, on: a.on, in_game: d.deploy.inSync ? undefined : NOT_DEPLOYED, ...(unmet.length ? { mods_missing_something: unmet } : {}) }, null, 2)
       },
     },
@@ -663,7 +708,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
         const first = forGood ? askFirst(who, a, { game: game.name, mod: mod.name }, `${mod.name} ${mod.source === 'fork' ? 'is the user’s own edited copy' : 'was installed from the user’s own file'}, so Himo can’t download it again. Ask the user whether to delete it for good, or turn it off instead.`) : null
         if (first) return first
         return progress(begin(who, {
-          kind: 'remove', what: `${game.id}|remove|${mod.key}`, client, gameId: game.id, gameName: game.name, site: SOURCE_NAMES[mod.source], name: mod.name, author: mod.author ?? '', url: '', requirements: [], forGood,
+          kind: 'remove', what: `${game.id}|remove|${mod.key}`, client, gameId: game.id, gameName: game.name, site: SOURCE_NAMES[mod.source], name: mod.name, author: mod.author ?? '', url: '', requirements: [], forGood, lackingBefore: lacking(detail(game.id)),
           work: async () => { await uninstall(game.id, mod.key); return true },
         }))
       },
@@ -823,7 +868,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
           const shown = all.slice(0, Math.max(0, Math.min(left, only ? 1500 : 200)))
           left -= shown.length
           const names = new Map(d.mods.map((x) => [x.key, fullName(x)]))
-          return { key: m.key, ...named(m), on: m.enabled, files: shown.map((f) => (f.state === 'in_game' ? f.path : { path: f.path, state: f.state, by: f.by && names.get(f.by) })), more: all.length - shown.length || undefined }
+          return { key: m.key, ...named(m), on: m.enabled, warning: notLoaded(d, m.key), files: shown.map((f) => (f.state === 'in_game' ? f.path : { path: f.path, state: f.state, by: f.by && names.get(f.by) })), more: all.length - shown.length || undefined }
         })
         return untrusted(JSON.stringify({ game: game.name, mods, clashes: clashList(d, found.clashes.filter((c) => !only || c.mods.includes(only))) ?? [], notes: found.notes.length ? found.notes.slice(0, 20) : undefined }, null, 1))
       },

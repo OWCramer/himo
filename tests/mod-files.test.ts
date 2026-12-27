@@ -108,6 +108,20 @@ beforeEach(async () => {
 afterAll(() => { server.close(); vi.unstubAllGlobals() })
 
 describe('several files of one mod', () => {
+  it('say what’s wrong once, and only about these mods', async () => {
+    const f = games.folderOf(game)
+    const lacks = (key: string): InstalledMod => ({ key, source: 'local', sourceId: key, name: `Old ${key}`, enabled: true, priority: 1, installedAt: '', files: 1, requires: [{ name: 'Thing', source: 'nexus', modId: '99999' }] })
+    mkdirSync(f.modDir('lacks1'), { recursive: true })
+    writeFileSync(join(f.modDir('lacks1'), 'a.txt'), 'a')
+    f.save({ ...f.load(), mods: [lacks('lacks1')] })
+    const r = await run('install_mod', { site: 'nexus', id: '1977', files: ['6486', '6487'] })
+    expect(r.requests.map((x: any) => x.status)).toEqual(['installed', 'installed'])
+    expect(JSON.stringify(r)).not.toMatch(/Old lacks1|other_files_of_this_mod|mods_missing_something/)
+    // Turning something else on or off doesn't bring it up either; asked for, it's there.
+    expect(await run('set_mod_enabled', { mod: r.requests[0].key, on: false })).not.toHaveProperty('mods_missing_something')
+    expect((await run('list_installed_mods')).mods.find((m: any) => m.key === 'lacks1').needs).toEqual(['Thing (missing)'])
+  }, 20_000)
+
   it('stay side by side, and the answer says which is which', async () => {
     const one = await add(6486)
     expect(one).toMatchObject({ status: 'installed', file: '6486', name: 'HD 4K 8K texture collection', file_name: '1) player addons' })

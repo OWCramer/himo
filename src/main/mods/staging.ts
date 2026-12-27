@@ -3,11 +3,13 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { randomUUID } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, copyFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, copyFileSync, writeFileSync } from 'node:fs'
 import { dirname, join, relative, sep } from 'node:path'
 import type { GameProfile, InstalledMod, Profiles } from '@shared/types'
 import { writeJson } from '../store'
-import { planLayout, type LayoutHints } from './layout'
+import { patiently, removeTree } from '../files'
+import { planLayout, unrealGame, unrealProject, type LayoutHints } from './layout'
+import { enabledFiles } from './unreal'
 
 /**
  * A game's Himo folder, on the same drive as the game, which hardlinks need (where exactly:
@@ -47,6 +49,8 @@ export interface GameState {
   /** Set once the user makes a second profile. The mods' enabled and priority are always the
    *  active profile's; its saved copy is brought up to date when switching away. */
   profiles?: Profiles
+  /** Which of Himo's ways of laying out an Unreal game's mods these have been through (games.ts, layAgain). */
+  layout?: number
 }
 
 export class GameFolder {
@@ -73,7 +77,7 @@ export class GameFolder {
     if (!existsSync(this.stateFile)) return { mods: [], deployment: null }
     try {
       const state = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState
-      return { mods: state.mods ?? [], deployment: state.deployment ?? null, ...(state.profiles?.list?.length ? { profiles: state.profiles } : {}) }
+      return { mods: state.mods ?? [], deployment: state.deployment ?? null, ...(state.profiles?.list?.length ? { profiles: state.profiles } : {}), ...(state.layout ? { layout: state.layout } : {}) }
     } catch {
       // Unreadable (a crash mid-write, a bad edit): set it aside rather than lose track of
       // every mod and the game files they replaced.
@@ -123,8 +127,10 @@ export class GameFolder {
    * Moves an unpacked archive's files into a new mod folder, placed as they go in the game.
    * Returns the new folder's key and the number of files.
    */
-  stage(unpacked: string, profile: GameProfile, hints: LayoutHints, key = newKey()): { key: string; files: number } {
-    const { root, map } = planLayout(unpacked, this.install, profile, hints)
+  stage(unpacked: string, profile: GameProfile, hints: LayoutHints, key = newKey(), replacing?: string): { key: string; files: number } {
+    const own: { scripts?: string; takenScripts?: Set<string> } = unrealProject(this.install) ? this.scripts(replacing) : {}
+    const { root, map } = planLayout(unpacked, this.install, profile, { ...own, ...hints })
+    const placed: string[] = []
     const target = this.modDir(key)
     const temp = target + '.incoming'
     rmSync(temp, { recursive: true, force: true })
@@ -140,6 +146,7 @@ export class GameFolder {
         const dest = join(temp, ...to.split('/'))
         mkdirSync(dirname(dest), { recursive: true })
         try { renameSync(path, dest) } catch { copyFileSync(path, dest) }
+        placed.push(to)
         count++
       }
     }
@@ -148,9 +155,28 @@ export class GameFolder {
       rmSync(temp, { recursive: true, force: true })
       throw new Error('The download had no files to install.')
     }
-    rmSync(target, { recursive: true, force: true })
-    renameSync(temp, target)
+    // The prefix is UE4SS's own release, which has a list of the mods it starts.
+    const unreal = hints.prefix ? undefined : unrealGame(this.install, profile, own.scripts)
+    if (unreal) for (const f of enabledFiles(placed, unreal.scripts)) { writeFileSync(join(temp, ...f.split('/')), ''); count++ }
+    removeTree(target)
+    // A virus scanner may still be looking at what was just unpacked.
+    patiently(() => renameSync(temp, target))
     return { key, files: count }
+  }
+
+  /** Where the UE4SS among the mods reads scripts from, and the script folders mods other than `but` have. */
+  scripts(but?: string): { scripts?: string; takenScripts: Set<string> } {
+    const takenScripts = new Set<string>()
+    let scripts: string | undefined
+    for (const m of this.load().mods) {
+      for (const f of this.files(m.key)) {
+        const mod = /\/mods\/([^/]+)\/(?:scripts\/main\.lua|dlls\/main\.dll)$/i.exec(f)
+        if (mod && m.key !== but) takenScripts.add(mod[1]!.toLowerCase())
+        const loader = /^(.+\/binaries\/[^/]+)\/(ue4ss\/)?ue4ss\.dll$/i.exec(f)
+        if (loader && (m.enabled || !scripts)) scripts = `${loader[1]}/${loader[2] ?? ''}Mods`
+      }
+    }
+    return { scripts, takenScripts }
   }
 
   /** A new mod folder filled by `fill`, which says how many files it put in (a mod's own installer's choices). */
@@ -161,8 +187,8 @@ export class GameFolder {
     mkdirSync(temp, { recursive: true })
     try {
       const files = fill(temp)
-      rmSync(target, { recursive: true, force: true })
-      renameSync(temp, target)
+      removeTree(target)
+      patiently(() => renameSync(temp, target))
       return { key, files }
     } catch (e) { rmSync(temp, { recursive: true, force: true }); throw e }
   }
@@ -175,7 +201,7 @@ export class GameFolder {
   }
 
   removeMod(key: string): void {
-    rmSync(this.modDir(key), { recursive: true, force: true })
+    removeTree(this.modDir(key))
   }
 
   size(key: string): number {

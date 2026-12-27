@@ -830,6 +830,19 @@ void app.whenReady().then(async () => {
   // The smoke test takes any free address: the usual one is the user's own Himo's.
   await initAgentAccess(showAgentRequests, devEnv('HIMO_DATA') ? 0 : undefined, (message) => send('toast', { kind: 'info', message })).catch(log)
   for (const g of gamesApi.games()) cleanWork(gamesApi.folderOf(g.id).root)
+  // Unreal mods an older Himo put where the game doesn't look; again in a while for a game that's running.
+  const layMods = async (ids: string[]): Promise<void> => {
+    const later: string[] = []
+    for (const id of ids) {
+      try {
+        const n = await gamesApi.layAgain(id)
+        if (n === 'later') later.push(id)
+        else if (n) send('toast', { kind: 'info', message: `Moved ${n === 1 ? 'a mod' : `${n} mods`} of ${gamesApi.toGame(id).name} to where the game loads ${n === 1 ? 'it' : 'them'}.` })
+      } catch (e) { log(e) }
+    }
+    if (later.length) setTimeout(() => void layMods(later), 2 * 60_000).unref()
+  }
+  void layMods(gamesApi.games().map((g) => g.id))
   // Mod updates: at start, then every six hours.
   const lookForUpdates = (): void => {
     void checkUpdates().then(() => { for (const g of gamesApi.games()) if (g.mods > 0) send('game-changed', g.id) }).catch(log)

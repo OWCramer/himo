@@ -383,11 +383,10 @@ describe('Unreal Engine games', () => {
     const { install } = makeGame(ue)
     const a = join(root, 'a')
     write(a, { '~mods/x.pak': '' })
-    // A lone ~mods folder is stepped into: what's in it is loose .pak files.
-    expect(planLayout(a, install, {}, { source: 'nexus' }).map('x.pak')).toBe('DS/Content/Paks/~mods/x.pak')
+    expect(planLayout(a, install, {}, { source: 'nexus' }).map('~mods/x.pak')).toBe('DS/Content/Paks/~mods/x.pak')
     const b = join(root, 'b')
     write(b, { 'Content/Paks/~mods/y.pak': '', 'Content/Movies/z.mp4': '' })
-    expect(planLayout(b, install, {}, { source: 'nexus' }).map('Movies/z.mp4')).toBe('DS/Content/Movies/z.mp4')
+    expect(planLayout(b, install, {}, { source: 'nexus' }).map('Content/Movies/z.mp4')).toBe('DS/Content/Movies/z.mp4')
   })
 })
 

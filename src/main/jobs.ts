@@ -11,6 +11,7 @@ import { fileVersion, madeFor } from './bethesda/versions'
 import { LOADER_RELEASES, ue4ssFolder } from './loaders'
 import { sourceOn } from './store'
 import { friendlyError } from './errors'
+import { removeTree } from './files'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
 import { addMod, bethesdaHere, envFor, folderOf, localGame, modEdited, serial, toGame } from './games'
@@ -351,6 +352,8 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       if (from) cpSync(from, unpacked, { recursive: true })
       update(r.job, { status: 'installing' })
       const { modRoot } = game.profile
+      const hints = { ...resolved.hints, source, modName: resolved.modName ?? resolved.name }
+      const old = replacing ?? replacedBy(folder.load().mods, { source, sourceId: resolved.sourceId, fileId: resolved.fileId }, resolved.older)?.key
       const plan = loader || source === 'thunderstore' || source === 'shiori' ? null : findInstaller(unpacked, modRoot?.toLowerCase() === 'data')
       if (plan) {
         const out = await choose(r, gameId, resolved.modName ?? resolved.name, plan, replacing, extra)
@@ -362,9 +365,9 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
         else {
           const chosen = join(work, 'chosen')
           lay(plan, out.files, chosen, '')
-          files = folder.stage(chosen, game.profile, { ...resolved.hints, source }, key).files
+          files = folder.stage(chosen, game.profile, hints, key, old).files
         }
-      } else files = folder.stage(unpacked, game.profile, { ...resolved.hints, source }, key).files
+      } else files = folder.stage(unpacked, game.profile, hints, key, old).files
     }
     // A readme beside .pak files stays in the mod's own folder: the game has no use for it. With one
     // of the mod's versions chosen, the others stay out as well.
@@ -404,7 +407,8 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     })
   } finally {
     for (const p of partials) writing.delete(p)
-    rmSync(work, { recursive: true, force: true })
+    // What's left of it goes at the next start, if it can't now: the mod is in (or its own error matters more).
+    try { removeTree(work) } catch (e) { console.warn('Work folder:', (e as Error).message) }
   }
 }
 
@@ -706,5 +710,7 @@ export function handleNxm(link: { domain: string; modId: string; fileId: string;
 }
 
 export function cleanWork(root: string): void {
-  try { for (const n of readdirSync(root)) if (n.startsWith('.work-')) rmSync(join(root, n), { recursive: true, force: true }) } catch { /* no folder yet */ }
+  let names: string[]
+  try { names = readdirSync(root) } catch { return } // no folder yet
+  for (const n of names) if (n.startsWith('.work-')) { try { removeTree(join(root, n)) } catch { /* the next start */ } }
 }

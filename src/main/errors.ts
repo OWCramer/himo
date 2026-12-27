@@ -10,7 +10,9 @@ export function friendlyError(e: unknown): string {
     case 'EBUSY':
     case 'EPERM':
     case 'EACCES':
-      return `A file is in use or read-only${path}. Close the game and try again.`
+      // Files Himo was just unpacking: nothing to do with the game.
+      if (/[\\/]\.work-|\.incoming([\\/]|$)/.test(err.path ?? '')) return `Another program was using a file Himo had just unpacked${path}. That’s often a virus scanner having a look: try again.`
+      return `A file is in use or read-only${path}. If the game is running, close it, then try again.`
     case 'ENOSPC':
       return 'The drive is full.'
     case 'ENOENT':

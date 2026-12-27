@@ -7,6 +7,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, rmSync } from
 import { join, relative, resolve, sep } from 'node:path'
 import { path7za } from '7zip-bin'
 import { createExtractorFromFile } from 'node-unrar-js'
+import { makeWritable } from './files'
 
 export class ArchiveError extends Error {}
 
@@ -61,6 +62,7 @@ export async function extract(source: string, target: string, progress?: (fracti
     if (bad.length) throw new ArchiveError(`This archive has ${bad.length === 1 ? 'an entry' : 'entries'} that would land outside its folder or link elsewhere (${bad.slice(0, 2).join(', ')}), so Himo won’t unpack it.`)
     await run7z(source, target, progress, signal)
   }
+  makeWritable(target)
   return sanitize(target)
 }
 

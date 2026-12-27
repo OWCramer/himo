@@ -26,7 +26,7 @@ Then ask it something like “find an ultrawide fix for FF7 Remake and install i
 | `choose_options` | For a mod whose own installer asks what to put in: answers it, or runs it again to choose differently |
 | `check_game` | Bethesda's games: the game's version, script extender, plugin count and load order, LOOT's notes, and what would stop mods from working |
 | `change_plugins` | Bethesda's games: sorts the load order by LOOT's rules, turns plugins on or off, moves one, allows loose files |
-| `list_mod_files` | The files each mod puts in the game, and where two mods clash |
+| `list_mod_files` | The files each mod puts in the game, where two mods clash, and a warning for files the game won’t load from where they are |
 | `remove_mod` | Uninstalls a mod |
 | `request_status` | How installs, updates and removals are going, with progress and speed; it can wait for them to finish |
 

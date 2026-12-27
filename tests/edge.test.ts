@@ -192,7 +192,9 @@ describe('errors', async () => {
   const { friendlyError } = await import('../src/main/errors')
   it('says what to do about locked and missing files', () => {
     const busy = Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY', path: 'C:\\Games\\Skyrim\\Data\\SkyUI.esp' })
-    expect(friendlyError(busy)).toBe('A file is in use or read-only (Data/SkyUI.esp). Close the game and try again.')
+    expect(friendlyError(busy)).toBe('A file is in use or read-only (Data/SkyUI.esp). If the game is running, close it, then try again.')
+    // A file of Himo's own, just unpacked: the game has nothing to do with it.
+    expect(friendlyError(Object.assign(new Error('x'), { code: 'EPERM', path: 'C:\\Himo\\1\\.work-94aff863' }))).toMatch(/virus scanner/)
     expect(friendlyError(Object.assign(new Error('x'), { code: 'ENOSPC' }))).toBe('The drive is full.')
     expect(friendlyError(new Error('Plain message'))).toBe('Plain message')
   })

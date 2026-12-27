@@ -177,6 +177,12 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                   <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
                 </div>
               )}
+              {!detail.misplaced[m.key] && detail.notLoaded[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn" title={detail.notLoaded[m.key]!.flatMap((l) => l.files).slice(0, 20).join('\n')}>
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">The game won’t load {plural(detail.notLoaded[m.key]!.reduce((n, l) => n + l.files.length, 0), 'file')} from where {detail.notLoaded[m.key]!.reduce((n, l) => n + l.files.length, 0) === 1 ? 'it is' : 'they are'}. Belongs in {detail.notLoaded[m.key]!.map((l) => l.belongs).join(', ')}</span>
+                </div>
+              )}
               {detail.notSetUp?.[m.key] && (
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
