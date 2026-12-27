@@ -3,17 +3,20 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { LOADER_NAMES, SOURCE_NAMES, type InstalledMod, type Job, type Loader, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
+import { LOADER_NAMES, SOURCE_NAMES, type InstalledMod, type InstallerChoices, type Job, type Loader, type ModInstaller, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
+import { installerLeft } from './bethesda/setup'
+import { fileVersion, madeFor } from './bethesda/versions'
 import { LOADER_RELEASES, ue4ssFolder } from './loaders'
 import { sourceOn } from './store'
 import { friendlyError } from './errors'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
-import { addMod, folderOf, localGame, modEdited, serial, toGame } from './games'
+import { addMod, bethesdaHere, envFor, folderOf, localGame, modEdited, serial, toGame } from './games'
 import { deploy } from './mods/deploy'
-import { pakDocs } from './mods/layout'
+import { decide, findInstaller, lay, optionImage, recall, type Env, type Given, type Installer } from './mods/fomod'
+import { pakDocs, resolveCaseInsensitive } from './mods/layout'
 import { ofPage, othersOf, replacedBy } from './mods/same'
 import { newKey } from './mods/staging'
 import { othersOff, versionsIn } from './mods/variants'
@@ -32,6 +35,10 @@ interface Running { job: Job; abort: AbortController; done?: Promise<boolean>; w
 const running = new Map<string, Running>()
 /** Jobs waiting for the user to click something in the browser, by what they're waiting for. */
 const waiting = new Map<string, { id: string; resume: (extra: Record<string, string>) => void }>()
+
+/** Mods whose own installer waits for choices, by job. */
+interface Choosing { mod: string; gameId: string; plan: Installer; env: Env; given: Given; done: (given: Given) => void }
+const choosing = new Map<string, Choosing>()
 
 let publish: (jobs: Job[]) => void = () => {}
 let openUrl: (url: string) => void = () => {}
@@ -82,7 +89,7 @@ export function trackedInstall(gameId: string, source: RemoteSource, modId: stri
   const what = `${gameId}|${source}|${modId}|${fileId ?? ''}|${extra.replace ?? ''}|${extra.variant ?? ''}`
   const same = already(what)
   if (same) return same
-  const r = start(gameId, `Installing ${modId}`)
+  const r = start(gameId, `Installing ${modId}`, extra.agent === '1')
   r.what = what
   // Its name, once the site says (the job starts before Himo knows it).
   void SOURCES[source].detail(toGame(gameId), modId).then((d) => { if (d.name && r.job.title === `Installing ${modId}`) update(r.job, { title: d.name }) }).catch(() => {})
@@ -106,8 +113,8 @@ function already(what: string): { id: string; done: Promise<boolean> } | undefin
   return r && { id: r.job.id, done: r.done! }
 }
 
-function start(gameId: string, title: string): Running {
-  const job: Job = { id: randomUUID(), gameId, title, status: 'queued', written: 0, total: 0, startedAt: new Date().toISOString() }
+function start(gameId: string, title: string, byAgent = false): Running {
+  const job: Job = { id: randomUUID(), gameId, title, status: 'queued', written: 0, total: 0, startedAt: new Date().toISOString(), byAgent: byAgent || undefined }
   const r = { job, abort: new AbortController() }
   running.set(job.id, r)
   publish(jobs())
@@ -122,6 +129,10 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
   const game = toGame(gameId)
   const adapter = SOURCES[source]
   if (!sourceOn(source)) throw new Error(`${SOURCE_NAMES[source]} is turned off. Turn it on in Settings → Mod sites to install from it.`)
+  if (source === 'nexus' && !fileId) {
+    const fits = await forThisVersion(gameId, modId)
+    if (fits) { fileId = fits; extra = { ...extra, replace: extra.replace ?? ofPage(folderOf(gameId).load().mods, 'nexus', modId)[0]?.key ?? '' } }
+  }
   let resolved: ResolvedInstall
   try {
     resolved = await adapter.resolve(game, modId, fileId, extra)
@@ -147,7 +158,7 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
     for (const dep of resolved.dependencies ?? []) {
       const have = ofPage(folderOf(gameId).load().mods, source, dep.modId).length > 0
       if (have || seen.has(`${source}|${dep.modId.toLowerCase()}`)) continue
-      await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, {}, true, seen)
+      await installInner({ job: r.job, abort: r.abort }, gameId, source, dep.modId, undefined, extra.agent ? { agent: extra.agent } : {}, true, seen)
       update(r.job, { title: resolved.name })
     }
   }
@@ -166,7 +177,117 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
   const named = extra.replace ? mods.find((m) => m.key === extra.replace) : undefined
   if (extra.replace && !named) throw new Error('The mod this was to replace isn’t installed any more, so nothing was changed.')
   const existing = named ?? replacedBy(mods, { source, sourceId: resolved.sourceId, fileId: resolved.fileId }, resolved.older)
-  await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency, undefined, undefined, extra.variant)
+  await stageDownloads(r, gameId, source, resolved, existing?.key, dependency && !existing ? true : existing?.dependency, undefined, undefined, extra)
+}
+
+/** For a game's script extender and Address Library, the file made for the game's version (their main
+ *  one is for the newest game). Undefined for any other mod, or when Himo can't tell the version. */
+async function forThisVersion(gameId: string, modId: string): Promise<string | undefined> {
+  const game = bethesdaHere(gameId)
+  if (!game || (modId !== game.extenderMod && modId !== game.library?.mod)) return undefined
+  const version = fileVersion(resolveCaseInsensitive(localGame(gameId).installPath, game.exe))
+  if (!version) return undefined
+  const files = (await nexus.detail(toGame(gameId), modId)).files
+  const fits = madeFor(files, version)
+  if (fits) return fits.id
+  // An All in One has every version up to its own; an extender is for one only.
+  if (modId === game.library?.mod) return undefined
+  const says = files.some((f) => /\d+\.\d+\.\d+/.test(f.description ?? ''))
+  if (says) throw new Error(`There’s no ${game.extender!.name} for version ${version.split('.').slice(0, 3).join('.')} of the game on its page yet. After a game update it can take some days.`)
+  return undefined
+}
+
+/** Installs what a Bethesda game's setup lacks, in the version made for this game. */
+export function installSetup(gameId: string, what: 'extender' | 'address-library', agent = false): { id: string; done: Promise<boolean> } {
+  const game = bethesdaHere(gameId)
+  const id = what === 'extender' ? game?.extenderMod : game?.library?.mod
+  if (!id) throw new Error('Himo can’t install that for this game.')
+  return trackedInstall(gameId, 'nexus', id, undefined, agent ? { agent: '1' } : {})
+}
+
+// Mods' own installers (FOMOD): see mods/fomod.ts.
+
+/**
+ * What a mod's installer puts in, chosen: as before when it's an update that asks nothing new, by
+ * its author's defaults when there's nothing to choose, else by the user (or the agent that asked for it).
+ */
+async function choose(r: Running, gameId: string, name: string, plan: Installer, replacing: string | undefined, extra: Record<string, string>): Promise<ReturnType<typeof decide>> {
+  const env = envFor(gameId, replacing)
+  let saved = folderOf(gameId).load().mods.find((m) => m.key === replacing)?.choices
+  if (extra.choices) { try { saved = JSON.parse(extra.choices) as InstallerChoices } catch { /* asked instead */ } }
+  const before = saved ? recall(plan, env, saved) : undefined
+  const now = decide(plan, env, before?.given ?? {})
+  if (!now.asks || (before?.whole && extra.reconfigure !== '1')) return now
+  const given = await new Promise<Given>((done, fail) => {
+    choosing.set(r.job.id, { mod: name, gameId, plan, env, given: before?.given ?? {}, done })
+    r.abort.signal.addEventListener('abort', () => fail(new Error('Cancelled')))
+    update(r.job, { status: 'choosing', message: 'Choose what to install', written: 0, total: 0 })
+  }).finally(() => choosing.delete(r.job.id))
+  update(r.job, { status: 'installing', message: undefined })
+  return decide(plan, env, given)
+}
+
+/** Only ids the installer could have: they come from the window, or an agent. */
+const cleanGiven = (g: unknown): Given => Object.fromEntries(Object.entries((g ?? {}) as Record<string, unknown>).slice(0, 5000).flatMap(([k, v]) => (Array.isArray(v) ? [[k, v.map(String).slice(0, 2000)]] : [])))
+
+export function modInstaller(jobId: string, given?: Given): ModInstaller | null {
+  const c = choosing.get(jobId)
+  if (!c) return null
+  if (given) c.given = cleanGiven(given)
+  const { steps, problems } = decide(c.plan, c.env, c.given)
+  return { jobId, gameId: c.gameId, mod: c.mod, steps, problems }
+}
+
+export function answerInstaller(jobId: string, given: Given): void {
+  const c = choosing.get(jobId)
+  if (!c) throw new Error('That mod isn’t waiting for choices any more.')
+  const clean = cleanGiven(given)
+  const { problems } = decide(c.plan, c.env, clean)
+  if (problems.length) throw new Error(problems[0])
+  c.done(clean)
+}
+
+export function installerImage(jobId: string, optionId: string): string | null {
+  const c = choosing.get(jobId)
+  const path = c && optionImage(c.plan, optionId)
+  const type = path && { png: 'png', jpg: 'jpeg', jpeg: 'jpeg', gif: 'gif', webp: 'webp', bmp: 'bmp' }[path.split('.').pop()!.toLowerCase()]
+  if (!path || !type || statSync(path).size > 30 * 1024 * 1024) return null
+  return `data:image/${type};base64,${readFileSync(path).toString('base64')}`
+}
+
+/** Runs an installed mod's installer again: from its own folder when Himo put that in without running it, else from a new download. */
+export function chooseAgain(gameId: string, key: string, agent = false): { id: string; done: Promise<boolean> } {
+  const folder = folderOf(gameId)
+  const mods = folder.load().mods
+  const mod = mods.find((m) => m.key === key)
+  if (!mod) throw new Error('That mod isn’t installed.')
+  const extra = { replace: key, reconfigure: '1', ...(agent ? { agent: '1' } : {}) }
+  const left = installerLeft(folder.files(key))
+  if (left) {
+    const what = `${gameId}|again|${key}`
+    const same = already(what)
+    if (same) return same
+    const r = start(gameId, mod.name, agent)
+    r.what = what
+    const from = join(folder.modDir(key), ...left.split('/').slice(0, -2))
+    const done = (async () => {
+      try {
+        const { source, sourceId, fileId, part, file, name, modName, fileName, version, author, url, requires } = mod
+        await stageDownloads(r, gameId, source, { sourceId, fileId, part, file, name, modName, fileName, version, author, url, requirements: requires, downloads: [], hints: {} }, key, mod.dependency, undefined, undefined, extra, from)
+        finish(r, { status: 'done' })
+        return true
+      } catch (e) {
+        finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
+        return false
+      }
+    })()
+    r.done = done
+    return { id: r.job.id, done }
+  }
+  if (!mod.choices) throw new Error('This mod had nothing to choose when it was installed.')
+  if (mod.source === 'link') return trackedLink(gameId, mod.sourceId, extra)
+  if (mod.source === 'local' || mod.source === 'fork') throw new Error('Himo doesn’t have this mod’s file any more. Install it from the file again to choose differently.')
+  return trackedInstall(gameId, mod.source, mod.sourceId, mod.fileId, { ...extra, ...(mod.part ? { part: mod.part } : {}) })
 }
 
 /** Where a download is kept until it's whole, so trying again carries on from there: named after what
@@ -182,7 +303,8 @@ function partialFile(dir: string, what: string): string {
 }
 
 /** Downloads `resolved`'s files, unpacks them and adds the mod. */
-async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[], loader?: Loader, variant?: string): Promise<void> {
+async function stageDownloads(r: Running, gameId: string, source: SourceId, resolved: ResolvedInstall, replacing: string | undefined, dependency: boolean | undefined, localFiles?: string[], loader?: Loader, extra: Record<string, string> = {}, from?: string): Promise<void> {
+  const { variant } = extra
   const folder = folderOf(gameId)
   const game = toGame(gameId)
   const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
@@ -217,6 +339,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     update(r.job, { status: 'extracting', message: undefined, written: 0, total: 1 })
     const key = newKey()
     let files: number
+    let choices: InstallerChoices | undefined
 
     if (resolved.installer && process.platform === 'win32') {
       files = await runWindowsInstaller(r, gameId, got, key, replacing)
@@ -225,8 +348,23 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
         if (isArchive(basename(path))) await extract(path, unpacked, (f) => update(r.job, { written: f, total: 1 }, false), r.abort.signal)
         else renameSync(path, join(unpacked, basename(path))) // A loose .esp, .pak, .dll or .rpa.
       }
+      if (from) cpSync(from, unpacked, { recursive: true })
       update(r.job, { status: 'installing' })
-      files = folder.stage(unpacked, game.profile, { ...resolved.hints, source }, key).files
+      const { modRoot } = game.profile
+      const plan = loader || source === 'thunderstore' || source === 'shiori' ? null : findInstaller(unpacked, modRoot?.toLowerCase() === 'data')
+      if (plan) {
+        const out = await choose(r, gameId, resolved.modName ?? resolved.name, plan, replacing, extra)
+        if (out.problems.length && !out.asks) throw new Error(out.problems[0])
+        r.abort.signal.throwIfAborted()
+        if (out.choices.length) choices = out.choices
+        // Without a mod folder (Data), the chosen files find their place as any mod's do.
+        if (modRoot) files = folder.stageWith((target) => lay(plan, out.files, target, modRoot), key).files
+        else {
+          const chosen = join(work, 'chosen')
+          lay(plan, out.files, chosen, '')
+          files = folder.stage(chosen, game.profile, { ...resolved.hints, source }, key).files
+        }
+      } else files = folder.stage(unpacked, game.profile, { ...resolved.hints, source }, key).files
     }
     // A readme beside .pak files stays in the mod's own folder: the game has no use for it. With one
     // of the mod's versions chosen, the others stay out as well.
@@ -256,6 +394,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       requires: resolved.requirements?.length ? resolved.requirements.map(({ status: _s, ...r }) => r) : undefined,
       loader,
       off: off.length ? off : undefined,
+      choices,
     }
     update(r.job, { status: 'installing', message: 'Deploying' })
     await addMod(gameId, mod, replacing, resolved.older, (old) => {
@@ -343,18 +482,18 @@ async function runWindowsInstaller(r: Running, gameId: string, got: string[], ke
 
 /** Installs from a link the user pasted (a file, Drive, MEGA, Dropbox, WeTransfer, a GitHub
  *  release). The same link again updates that mod. */
-export function trackedLink(gameId: string, url: string): { id: string; done: Promise<boolean> } {
+export function trackedLink(gameId: string, url: string, extra: Record<string, string> = {}): { id: string; done: Promise<boolean> } {
   const what = `${gameId}|link|${url}`
   const same = already(what)
   if (same) return same
-  const r = start(gameId, 'Installing from a link')
+  const r = start(gameId, 'Installing from a link', extra.agent === '1')
   r.what = what
   const done = (async () => {
     try {
       const resolved = await resolveLink(url)
       if (resolved.name) update(r.job, { title: resolved.name })
       const existing = folderOf(gameId).load().mods.find((m) => m.source === 'link' && m.sourceId === resolved.sourceId)
-      await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined)
+      await stageDownloads(r, gameId, 'link', resolved, existing?.key, undefined, undefined, undefined, extra)
       finish(r, { status: 'done' })
       return true
     } catch (e) {
@@ -516,24 +655,25 @@ export async function trackedWithRequirements(gameId: string, source: RemoteSour
     if (r) onJob(r.job)
     return t.done
   }
+  const agent: Record<string, string> = extra.agent ? { agent: extra.agent } : {}
   for (const q of requirements.filter(canInstall)) {
     if (q.loader) await follow(trackedLoader(gameId, q.loader))
-    else if (q.source && q.modId) await follow(trackedInstall(gameId, q.source, q.modId))
-    else if (q.url) await follow(trackedLink(gameId, q.url))
+    else if (q.source && q.modId) await follow(trackedInstall(gameId, q.source, q.modId, undefined, agent))
+    else if (q.url) await follow(trackedLink(gameId, q.url, agent))
   }
   return follow(trackedInstall(gameId, source, modId, fileId, extra))
 }
 
 /** Updates an installed mod to its newest version, in place (order and on/off kept). */
-export function updateMod(gameId: string, key: string): { id: string; done: Promise<boolean> } {
+export function updateMod(gameId: string, key: string, agent = false): { id: string; done: Promise<boolean> } {
   const mods = folderOf(gameId).load().mods
   const mod = mods.find((m) => m.key === key)
   if (!mod) throw new Error('That mod isn’t installed.')
   if (mod.loader) return trackedLoader(gameId, mod.loader)
-  if (mod.source === 'link') return trackedLink(gameId, mod.sourceId)
+  if (mod.source === 'link') return trackedLink(gameId, mod.sourceId, agent ? { agent: '1' } : {})
   if (mod.source === 'local' || mod.source === 'fork') throw new Error('Local files and forks have no updates.')
   const others = othersOf(mods, mod)
-  return trackedInstall(gameId, mod.source, mod.sourceId, undefined, { replace: key, ...(mod.part ? { part: mod.part } : {}), ...(mod.file ? { file: mod.file } : {}), ...(mod.fileId ? { from: mod.fileId } : {}), ...(others.length ? { others: others.join() } : {}) })
+  return trackedInstall(gameId, mod.source, mod.sourceId, undefined, { replace: key, ...(agent ? { agent: '1' } : {}), ...(mod.part ? { part: mod.part } : {}), ...(mod.file ? { file: mod.file } : {}), ...(mod.fileId ? { from: mod.fileId } : {}), ...(others.length ? { others: others.join() } : {}) })
 }
 
 /** Installs files the user picked (an archive, or a mod's loose files). */
@@ -547,7 +687,7 @@ export function installFiles(gameId: string, files: string[]): string {
       await stageDownloads(r, gameId, 'local', { sourceId: name, name, downloads: [], hints: {} }, undefined, undefined, files)
       finish(r, { status: 'done' })
     } catch (e) {
-      finish(r, { status: 'failed', error: friendlyError(e) })
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
     }
   })()
   return r.job.id

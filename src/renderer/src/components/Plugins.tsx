@@ -1,25 +1,32 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowDownUp, ExternalLink, GripVertical, Play } from 'lucide-react'
-import type { BethesdaInfo, GameDetail } from '@shared/types'
+import { AlertTriangle, ArrowDownUp, Copy, ExternalLink, GripVertical, Info, Play } from 'lucide-react'
+import type { BethesdaInfo, GameDetail, SetupProblem } from '@shared/types'
 import { errorText, himo } from '../lib/api'
 import { toast } from '../App'
 import { Badge, Button, cx } from './ui'
 
+/** Makes a change to a game and shows how it is after it. */
+function useChange(gameId: string): (work: () => Promise<GameDetail>) => Promise<void> {
+  const client = useQueryClient()
+  return async (work) => { try { client.setQueryData(['game', gameId], await work()) } catch (e) { toast('error', errorText(e)) } }
+}
+
 /**
  * A Bethesda game's plugins (Fallout 4, Skyrim, Starfield…): which load and in what order, kept
- * in the game's plugins.txt; and what the game needs set up for its mods (loose files, the script
- * extender).
+ * in the game's plugins.txt.
  */
 export function Plugins({ detail }: { detail: GameDetail }) {
   const info = detail.bethesda!
-  const client = useQueryClient()
   const [dragging, setDragging] = useState<string | null>(null)
   const [over, setOver] = useState<string | null>(null)
   const gameId = detail.game.id
+  const change = useChange(gameId)
   const deployed = detail.deploy.deployedFiles > 0
-  async function change(work: () => Promise<GameDetail>) {
-    try { client.setQueryData(['game', gameId], await work()) } catch (e) { toast('error', errorText(e)) }
+  const [sorting, setSorting] = useState(false)
+  async function sort() {
+    setSorting(true)
+    try { await change(() => himo.changePlugins(gameId, { sort: true })) } finally { setSorting(false) }
   }
   function drop(target: string) {
     if (!dragging || dragging === target) return
@@ -32,23 +39,23 @@ export function Plugins({ detail }: { detail: GameDetail }) {
 
   return (
     <section className="mt-8">
-      <Setup info={info} gameId={gameId} onChange={change} />
+      <Extender info={info} detail={detail} />
       <div className="mb-2 flex items-center gap-3">
         <h2 className="text-sm font-semibold">Plugins</h2>
-        <span className="text-xs text-muted">{info.plugins.length ? `${info.plugins.length} from your mods · load order, top first` : 'None of your mods have plugins.'}</span>
-        {info.plugins.length > 1 && <Button size="sm" variant="ghost" className="ml-auto" icon={<ArrowDownUp className="size-3.5" />} onClick={() => void change(() => himo.changePlugins(gameId, { sort: true }))}>Sort</Button>}
+        <span className="text-xs text-muted">{info.plugins.length ? `${info.plugins.length} from your mods · load order, top first` : 'None of your mods have plugins.'}{info.counts && ` · ${info.counts.full} of ${info.counts.fullMax} loaded${info.counts.light ? `, and ${info.counts.light} light` : ''}`}{info.version && ` · game version ${info.version}`}</span>
+        {info.plugins.length > 1 && <Button size="sm" variant="ghost" className="ml-auto" icon={<ArrowDownUp className="size-3.5" />} busy={sorting} title={info.loot ? 'By LOOT’s rules for this game' : 'Masters first'} onClick={() => void sort()}>Sort</Button>}
       </div>
       {info.plugins.length > 0 && (
         <div className="rounded-xl border border-line">
           {info.plugins.map((p, i) => (
+           <div key={p.name} className="border-b border-line last:border-b-0">
             <div
-              key={p.name}
               draggable
               onDragStart={(e) => { setDragging(p.name); e.dataTransfer.effectAllowed = 'move' }}
               onDragEnd={() => { setDragging(null); setOver(null) }}
               onDragOver={(e) => { e.preventDefault(); setOver(p.name) }}
               onDrop={(e) => { e.preventDefault(); drop(p.name); setOver(null) }}
-              className={cx('flex items-center gap-3 border-b border-line px-3 py-2 text-sm last:border-b-0', over === p.name && dragging !== p.name && 'bg-accent-soft/40', dragging === p.name && 'opacity-50')}
+              className={cx('flex items-center gap-3 px-3 py-2 text-sm', over === p.name && dragging !== p.name && 'bg-accent-soft/40', dragging === p.name && 'opacity-50')}
             >
               <GripVertical className="size-4 shrink-0 cursor-grab text-faint" />
               <span className="w-6 shrink-0 text-right font-mono text-[11px] text-faint">{i + 1}</span>
@@ -64,13 +71,19 @@ export function Plugins({ detail }: { detail: GameDetail }) {
                 </span>
               )}
             </div>
+            {p.notes.map((n) => (
+              <div key={n.text} className={cx('flex gap-2 pr-3 pb-1.5 pl-[84px] text-xs', n.level === 'say' ? 'text-muted' : n.level === 'warn' ? 'text-warn' : 'text-danger')}>
+                {n.level === 'say' ? <Info className="mt-0.5 size-3 shrink-0" /> : <AlertTriangle className="mt-0.5 size-3 shrink-0" />}<span className="selectable">{n.text}</span>
+              </div>
+            ))}
+           </div>
           ))}
         </div>
       )}
       {info.plugins.length > 0 && (
         <p className="mt-1.5 px-1 text-[11px] text-faint">
           {info.pluginsFile
-            ? `${deployed ? 'Kept' : 'Written'} in the game’s plugins.txt ${deployed ? '' : 'when the mods are deployed '}(only your mods’ lines; the game’s and others’ stay as they are). Plugins lower down win where two change the same thing; Sort puts each after the plugins it needs.`
+            ? `${deployed ? 'Kept' : 'Written'} in the game’s plugins.txt ${deployed ? '' : 'when the mods are deployed '}(only your mods’ lines; the game’s and others’ stay as they are). Plugins lower down win where two change the same thing; Sort orders them by ${info.loot ? 'LOOT’s rules for the game' : 'what each needs'}.`
             : 'Himo can’t find this copy’s plugins.txt (a Wine bottle?): turn the plugins on in the game’s own launcher.'}
         </p>
       )}
@@ -78,44 +91,55 @@ export function Plugins({ detail }: { detail: GameDetail }) {
   )
 }
 
-function Setup({ info, gameId, onChange }: { info: BethesdaInfo; gameId: string; onChange: (work: () => Promise<GameDetail>) => Promise<void> }) {
-  const loose = info.looseFiles
+const FIX: Record<NonNullable<SetupProblem['fix']>, (info: BethesdaInfo) => string> = {
+  extender: (i) => `Install ${i.extender?.name ?? 'It'}`, 'address-library': () => 'Install It', 'loose-files': () => 'Add Them', sort: () => 'Sort',
+}
+
+/** What stands between the game and its mods, each with what Himo can do about it. */
+export function Setup({ info, detail }: { info: BethesdaInfo; detail: GameDetail }) {
+  const change = useChange(detail.game.id)
+  const gameId = detail.game.id
   const ext = info.extender
-  const cards: React.ReactNode[] = []
-  if (loose?.needed && !loose.ready) {
-    cards.push(
-      <div key="loose" className="flex items-center gap-3 rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-sm">
-        <AlertTriangle className="size-4 shrink-0 text-warn" />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Some mods replace {info.game}’s files with loose ones</div>
-          <div className="text-xs text-muted">{info.game} ignores those unless its {loose.ini?.split(/[\\/]/).pop() ?? 'custom .ini'} says otherwise: two lines under [Archive] (bInvalidateOlderFiles=1, sResourceDataDirsFinal=). Himo keeps a copy of the file first.</div>
-        </div>
-        <Button size="sm" variant="primary" disabled={!loose.ini} onClick={() => void onChange(() => himo.allowLooseFiles(gameId))}>Add Them</Button>
-      </div>,
-    )
+  const [busy, setBusy] = useState<string | null>(null)
+  async function fix(p: SetupProblem) {
+    setBusy(p.kind)
+    try {
+      if (p.fix === 'loose-files') await change(() => himo.allowLooseFiles(gameId))
+      else if (p.fix === 'sort') await change(() => himo.changePlugins(gameId, { sort: true }))
+      else if (p.fix) { await himo.installSetup(gameId, p.fix); toast('info', 'Installing it. See Downloads.') }
+    } catch (e) { toast('error', errorText(e)) } finally { setBusy(null) }
   }
-  if (ext?.needed && !ext.installed) {
-    cards.push(
-      <div key="ext" className="flex items-center gap-3 rounded-xl border border-warn/40 bg-warn-soft px-4 py-3 text-sm">
-        <AlertTriangle className="size-4 shrink-0 text-warn" />
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">Some mods need {ext.name}, the script extender</div>
-          <div className="text-xs text-muted">It isn’t in the game’s folder. Get it from its page and put its files beside the game’s .exe; then start the game with {ext.loader}.</div>
-        </div>
-        <Button size="sm" icon={<ExternalLink className="size-3.5" />} onClick={() => void himo.openUrl(ext.url)}>Get {ext.name}</Button>
-      </div>,
-    )
-  }
-  if (ext?.installed && himo.platform === 'win32') {
-    cards.push(
-      <div key="play" className="flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-sm">
-        <div className="min-w-0 flex-1">
-          <div className="font-medium">{ext.name} is installed</div>
-          <div className="text-xs text-muted">Mods that use it only work when the game is started through {ext.loader}.</div>
-        </div>
-        <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => void himo.playWithExtender(gameId).catch((e) => toast('error', errorText(e)))}>Play with {ext.name}</Button>
-      </div>,
-    )
-  }
-  return cards.length ? <div className="mb-4 flex flex-col gap-2">{cards}</div> : null
+  if (!info.problems.length) return null
+  return <div className="flex flex-col gap-2">{info.problems.map((p) => (
+    <div key={p.kind + p.title} className={cx('flex items-center gap-3 rounded-xl border px-4 py-3 text-sm', p.level === 'error' ? 'border-danger/40 bg-danger/5' : 'border-warn/40 bg-warn-soft')}>
+      <AlertTriangle className={cx('size-4 shrink-0', p.level === 'error' ? 'text-danger' : 'text-warn')} />
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{p.title}</div>
+        <div className="selectable text-xs break-words text-muted">{p.text}</div>
+      </div>
+      {p.fix ? <Button size="sm" variant="primary" busy={busy === p.kind} onClick={() => void fix(p)}>{FIX[p.fix](info)}</Button>
+        : ext && p.kind.startsWith('extender') ? <Button size="sm" icon={<ExternalLink className="size-3.5" />} onClick={() => void himo.openUrl(ext.url)}>Get {ext.name}</Button> : null}
+    </div>
+  ))}</div>
+}
+
+/** How to start the game with its script extender, once it's there. */
+function Extender({ info, detail }: { info: BethesdaInfo; detail: GameDetail }) {
+  const ext = info.extender
+  if (!ext?.installed || !ext.works) return null
+  const steam = himo.platform === 'linux' && detail.game.store === 'steam' && ext.launcher ? 'bash -c \'exec "${@/' + ext.launcher + '/' + ext.loader + '}"\' -- %command%' : null
+  return (
+    <div className="mb-4 flex items-center gap-3 rounded-xl border border-line px-4 py-3 text-sm">
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{ext.name} is installed</div>
+        {himo.platform === 'win32'
+          ? <div className="text-xs text-muted">Play starts the game with it. Started from Steam, the mods that need it don’t work.</div>
+          : steam
+            ? <div className="text-xs text-muted">To start the game with it, set this in Steam, under the game’s Properties → Launch Options: <code className="selectable break-all text-text">{steam}</code></div>
+            : <div className="text-xs text-muted">Mods that use it only work when the game is started through {ext.loader}.</div>}
+      </div>
+      {himo.platform === 'win32' && detail.game.launch && <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => void himo.openUrl(detail.game.launch!)}>Play Without It</Button>}
+      {steam && <Button size="sm" icon={<Copy className="size-3.5" />} onClick={() => void navigator.clipboard.writeText(steam).then(() => toast('success', 'Copied.'), (e) => toast('error', errorText(e)))}>Copy</Button>}
+    </div>
+  )
 }

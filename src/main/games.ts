@@ -9,7 +9,10 @@ import { engineOf, ue4ssFolder, unmetRequirements } from './loaders'
 import { updatesFor } from './modUpdates'
 import { afterDeploy, deploy, deployState, doneEditing, purge, startEditing } from './mods/deploy'
 import { bethesdaGame, userFolders, type BethesdaGame } from './bethesda/games'
-import { bethesdaInfo, enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
+import { enableLooseFiles, loadSaved, pluginList, pluginsFile, saveSaved, sortPlugins, syncPluginsFile } from './bethesda/plugins'
+import { loadMasterlist, masterlist, sortWithLoot } from './bethesda/loot'
+import { around, installerEnv, installerLeft, keepFitting, look, setupInfo } from './bethesda/setup'
+import type { Env } from './mods/fomod'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, PICK_ONE, variantsToPick } from './mods/variants'
 import { ofPage, onePackage, replacedBy } from './mods/same'
@@ -165,6 +168,9 @@ export function detail(id: string): GameDetail {
     const groups = variantsToPick(m, onDisk.get(m.key)!)
     if (groups.length) variants[m.key] = groups
   }
+  const b = bethesdaOf(id)
+  const bethesda = b ? setupInfo(look(e.folder, state, b.game, b.file), b.file, b.ini) : undefined
+  const updates = updatesFor(id, state.mods)
   return {
     game: toGame(id),
     mods: [...state.mods].map((m) => ({ ...m, files: onDisk.get(m.key)!.filter((f) => !(m.off ?? []).includes(f)).length })).sort((a, b) => b.priority - a.priority),
@@ -175,9 +181,31 @@ export function detail(id: string): GameDetail {
     unmet: unmetRequirements(e.folder, state.mods, engine),
     locations,
     misplaced,
-    updates: updatesFor(id, state.mods),
-    bethesda: (() => { const b = bethesdaOf(id); return b ? bethesdaInfo(e.folder, state, b.game, b.file, b.ini) : undefined })(),
+    updates: b && bethesda ? keepFitting(updates, state.mods, bethesda, b.game) : updates,
+    bethesda,
+    notSetUp: Object.fromEntries(state.mods.filter((m) => installerLeft(onDisk.get(m.key)!)).map((m) => [m.key, true])),
   }
+}
+
+/** The Bethesda game this is, if it is one. */
+export const bethesdaHere = (id: string): BethesdaGame | undefined => bethesdaOf(id)?.game
+
+/** Gets LOOT's list for the game, if it has one and it isn't here yet. */
+export async function readyLoot(id: string): Promise<void> {
+  const game = bethesdaHere(id)
+  if (!game || masterlist(game)) return
+  if (await loadMasterlist(game)) notify('game-changed', id)
+}
+
+/** What a mod's own installer may ask about the game, without the copy it would replace. */
+export function envFor(id: string, replacing?: string): Env {
+  const { folder } = entry(id)
+  const now = folder.load()
+  const state = { ...now, mods: now.mods.filter((m) => m.key !== replacing) }
+  const b = bethesdaOf(id)
+  if (b) return installerEnv(look(folder, state, b.game, b.file))
+  const root = toGame(id).profile.modRoot
+  return { file: (path) => (existsSync(join(folder.install, ...[root, path].filter(Boolean).join('/').split('/').filter((p) => p !== '..'))) ? 'Active' : 'Missing') }
 }
 
 /** The game as a Bethesda game (Fallout 4, Skyrim…), with where its plugins.txt and custom .ini are. */
@@ -204,7 +232,9 @@ afterDeploy.push((folder, state) => {
 })
 
 /** Changes the plugins' load order, on/off or sorts them, then writes plugins.txt if deployed. */
-export function changePlugins(id: string, change: { order?: string[]; on?: { name: string; on: boolean }; sort?: boolean }): Promise<GameDetail> {
+export async function changePlugins(id: string, change: { order?: string[]; on?: { name: string; on: boolean }; sort?: boolean }): Promise<GameDetail> {
+  // Without LOOT's list (offline, say), Sort still puts masters first.
+  if (change.sort) await readyLoot(id).catch(() => {})
   return serial(id, () => {
     const e = entry(id)
     const b = bethesdaOf(id)
@@ -212,7 +242,14 @@ export function changePlugins(id: string, change: { order?: string[]; on?: { nam
     const saved = loadSaved(e.folder)
     const state = e.folder.load()
     if (change.order) saved.order = change.order.map((n) => n.toLowerCase())
-    if (change.sort) saved.order = sortPlugins(pluginList(e.folder, state, b.game)).map((p) => p.name.toLowerCase())
+    if (change.sort) {
+      const list = masterlist(b.game)
+      const view = look(e.folder, state, b.game, b.file)
+      const now = pluginList(e.folder, state, b.game)
+      const sorted = list ? sortWithLoot(now, list, around(view), b.game, (p) => view.find(`Data/${p.name}`) ?? '') : now
+      // What a plugin needs comes before it whatever else is said.
+      saved.order = sortPlugins(sorted).map((p) => p.name.toLowerCase())
+    }
     if (change.on) {
       const key = change.on.name.toLowerCase()
       saved.off = change.on.on ? saved.off.filter((n) => n !== key) : [...new Set([...saved.off, key])]

@@ -4,6 +4,7 @@
 
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { atLeast } from '../mods/fomod'
 import { resolveCaseInsensitive } from '../mods/layout'
 
 /**
@@ -28,12 +29,23 @@ export interface BethesdaGame {
   looseIni?: { dir: string; file: string }
   /** Its script extender: the loader that starts the game with it, and where its plugins go. */
   extender?: { name: string; loader: string; plugins: string; url: string }
+  /** The extender's id on Nexus Mods, for games whose files there say which game version each is for. */
+  extenderMod?: string
+  /** Address Library, which .dll mods find their way around the game with: its id on Nexus Mods,
+   *  and how its files' names start. */
+  library?: { mod: string; file: (version: string) => string }
+  /** Plugins the game loads by itself, listed or not. */
+  dlc?: string[]
+  /** Its list of Creation Club plugins, which it loads as well. */
+  creations?: string
+  /** The program Steam starts. */
+  launcher?: string
 }
 
 export const BETHESDA_GAMES: BethesdaGame[] = [
-  { name: 'Fallout 4', appIds: [377160], master: 'Fallout4.esm', exe: 'Fallout4.exe', localDir: 'Fallout4', stars: true, looseIni: { dir: 'Fallout4', file: 'Fallout4Custom.ini' }, extender: { name: 'F4SE', loader: 'f4se_loader.exe', plugins: 'Data/F4SE/Plugins', url: 'https://www.nexusmods.com/fallout4/mods/42147' } },
-  { name: 'Fallout 4 VR', appIds: [611660], master: 'Fallout4.esm', exe: 'Fallout4VR.exe', localDir: 'Fallout4VR', stars: true, looseIni: { dir: 'Fallout4VR', file: 'Fallout4Custom.ini' }, extender: { name: 'F4SEVR', loader: 'f4sevr_loader.exe', plugins: 'Data/F4SE/Plugins', url: 'https://www.nexusmods.com/fallout4/mods/42159' } },
-  { name: 'Skyrim Special Edition', appIds: [489830], master: 'Skyrim.esm', exe: 'SkyrimSE.exe', localDir: 'Skyrim Special Edition', stars: true, extender: { name: 'SKSE64', loader: 'skse64_loader.exe', plugins: 'Data/SKSE/Plugins', url: 'https://www.nexusmods.com/skyrimspecialedition/mods/30379' } },
+  { name: 'Fallout 4', appIds: [377160], master: 'Fallout4.esm', exe: 'Fallout4.exe', localDir: 'Fallout4', stars: true, looseIni: { dir: 'Fallout4', file: 'Fallout4Custom.ini' }, extender: { name: 'F4SE', loader: 'f4se_loader.exe', plugins: 'Data/F4SE/Plugins', url: 'https://www.nexusmods.com/fallout4/mods/42147' }, extenderMod: '42147', library: { mod: '47327', file: () => 'version' }, dlc: ['DLCRobot.esm', 'DLCworkshop01.esm', 'DLCCoast.esm', 'DLCworkshop02.esm', 'DLCworkshop03.esm', 'DLCNukaWorld.esm', 'DLCUltraHighResolution.esm'], creations: 'Fallout4.ccc', launcher: 'Fallout4Launcher.exe' },
+  { name: 'Fallout 4 VR', appIds: [611660], master: 'Fallout4.esm', exe: 'Fallout4VR.exe', localDir: 'Fallout4VR', stars: true, looseIni: { dir: 'Fallout4VR', file: 'Fallout4Custom.ini' }, extender: { name: 'F4SEVR', loader: 'f4sevr_loader.exe', plugins: 'Data/F4SE/Plugins', url: 'https://www.nexusmods.com/fallout4/mods/42159' }, dlc: ['Fallout4_VR.esm', 'DLCRobot.esm', 'DLCworkshop01.esm', 'DLCCoast.esm', 'DLCworkshop02.esm', 'DLCworkshop03.esm', 'DLCNukaWorld.esm'] },
+  { name: 'Skyrim Special Edition', appIds: [489830], master: 'Skyrim.esm', exe: 'SkyrimSE.exe', localDir: 'Skyrim Special Edition', stars: true, extender: { name: 'SKSE64', loader: 'skse64_loader.exe', plugins: 'Data/SKSE/Plugins', url: 'https://www.nexusmods.com/skyrimspecialedition/mods/30379' }, extenderMod: '30379', library: { mod: '32444', file: (v) => (atLeast(v, '1.6') ? 'versionlib' : 'version') }, dlc: ['Update.esm', 'Dawnguard.esm', 'HearthFires.esm', 'Dragonborn.esm'], creations: 'Skyrim.ccc', launcher: 'SkyrimSELauncher.exe' },
   { name: 'Skyrim VR', appIds: [611670], master: 'Skyrim.esm', exe: 'SkyrimVR.exe', localDir: 'Skyrim VR', stars: true, extender: { name: 'SKSEVR', loader: 'sksevr_loader.exe', plugins: 'Data/SKSE/Plugins', url: 'https://www.nexusmods.com/skyrimspecialedition/mods/30457' } },
   { name: 'Starfield', appIds: [1716740], master: 'Starfield.esm', exe: 'Starfield.exe', localDir: 'Starfield', stars: true, looseIni: { dir: 'Starfield', file: 'StarfieldCustom.ini' }, extender: { name: 'SFSE', loader: 'sfse_loader.exe', plugins: 'Data/SFSE/Plugins', url: 'https://www.nexusmods.com/starfield/mods/106' } },
   { name: 'Skyrim', appIds: [72850], master: 'Skyrim.esm', exe: 'TESV.exe', localDir: 'Skyrim', stars: false, extender: { name: 'SKSE', loader: 'skse_loader.exe', plugins: 'Data/SKSE/Plugins', url: 'https://skse.silverlock.org/' } },

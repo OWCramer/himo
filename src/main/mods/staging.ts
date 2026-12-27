@@ -153,6 +153,20 @@ export class GameFolder {
     return { key, files: count }
   }
 
+  /** A new mod folder filled by `fill`, which says how many files it put in (a mod's own installer's choices). */
+  stageWith(fill: (target: string) => number, key = newKey()): { key: string; files: number } {
+    const target = this.modDir(key)
+    const temp = target + '.incoming'
+    rmSync(temp, { recursive: true, force: true })
+    mkdirSync(temp, { recursive: true })
+    try {
+      const files = fill(temp)
+      rmSync(target, { recursive: true, force: true })
+      renameSync(temp, target)
+      return { key, files }
+    } catch (e) { rmSync(temp, { recursive: true, force: true }); throw e }
+  }
+
   /** A real copy of a mod's folder (not hardlinks: editing the fork mustn't change the original). */
   fork(key: string): string {
     const copy = newKey()

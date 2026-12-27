@@ -4,12 +4,13 @@
 
 import { closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import type { BethesdaInfo, BethesdaPlugin } from '@shared/types'
+import type { BethesdaPlugin } from '@shared/types'
 import { resolveFiles } from '../mods/deploy'
 import { resolveCaseInsensitive } from '../mods/layout'
 import type { GameFolder, GameState } from '../mods/staging'
 import { readJson, writeJson } from '../store'
 import type { BethesdaGame } from './games'
+import { header } from './setup'
 
 /**
  * A Bethesda game's plugins: which of its mods' plugins are on, in what order, kept in the game's
@@ -71,15 +72,14 @@ export function readHeader(file: string, game: BethesdaGame): { masters: string[
 
 /** The plugins the enabled mods bring, in load order: the user's order, then the rest by mod
  *  priority. With what each needs, and which of those aren't there. */
-export function pluginList(folder: GameFolder, state: GameState, game: BethesdaGame): BethesdaPlugin[] {
+export function pluginList(folder: GameFolder, state: GameState, game: BethesdaGame, { winners } = resolveFiles(folder, state)): BethesdaPlugin[] {
   const saved = loadSaved(folder)
-  const { winners } = resolveFiles(folder, state)
   const found: BethesdaPlugin[] = []
   for (const { path, mod } of winners.values()) {
     if (!PLUGIN.test(path)) continue
     const name = path.split('/').pop()!
-    const head = readHeader(join(folder.modDir(mod), ...path.split('/')), game)
-    found.push({ name, mod, modName: state.mods.find((m) => m.key === mod)?.name ?? mod, on: !saved.off.includes(name.toLowerCase()), ...head, missing: [] })
+    const head = header(join(folder.modDir(mod), ...path.split('/')), game)
+    found.push({ name, mod, modName: state.mods.find((m) => m.key === mod)?.name ?? mod, on: !saved.off.includes(name.toLowerCase()), ...head, missing: [], notes: [] })
   }
   const rank = (p: BethesdaPlugin): number => { const i = saved.order.indexOf(p.name.toLowerCase()); return i < 0 ? saved.order.length + found.indexOf(p) : i }
   const ordered = [...found].sort((a, b) => rank(a) - rank(b))
@@ -135,7 +135,7 @@ function inFile(name: string): string {
   }
   return out
 }
-const nameIn = (line: string): string => line.trim().replace(/^\*/, '').toLowerCase()
+export const nameIn = (line: string): string => line.trim().replace(/^\*/, '').toLowerCase()
 
 /**
  * Brings plugins.txt in line with what's deployed: Himo's lines for the plugins now in the game,
@@ -205,23 +205,4 @@ export function enableLooseFiles(ini: string, backupDir: string): void {
   set('sResourceDataDirsFinal', '')
   mkdirSync(dirname(ini), { recursive: true })
   writeFileSync(ini, text)
-}
-
-/** The whole picture for the game page. */
-export function bethesdaInfo(folder: GameFolder, state: GameState, game: BethesdaGame, file: string | null, ini: string | null): BethesdaInfo {
-  const plugins = pluginList(folder, state, game)
-  const { winners } = resolveFiles(folder, state)
-  const paths = [...winners.values()].map((w) => w.path)
-  // Loose files: anything in Data/ that isn't a plugin, an archive or a script extender's own.
-  const loose = paths.some((p) => /^data\//i.test(p) && !PLUGIN.test(p) && !/\.(ba2|bsa)$/i.test(p) && !/^data\/(f4se|skse|sfse|nvse|fose|obse)\//i.test(p))
-  const ext = game.extender
-  const needsExtender = !!ext && paths.some((p) => p.toLowerCase().startsWith(`${ext.plugins.toLowerCase()}/`))
-  return {
-    game: game.name,
-    plugins,
-    pluginsFile: file,
-    stars: game.stars,
-    looseFiles: game.looseIni ? { needed: loose, ready: !!ini && looseFilesReady(ini), ini } : undefined,
-    extender: ext ? { name: ext.name, needed: needsExtender, installed: existsSync(resolveCaseInsensitive(folder.install, ext.loader)), url: ext.url, loader: ext.loader } : undefined,
-  }
 }

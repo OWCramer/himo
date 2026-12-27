@@ -211,6 +211,40 @@ export interface InstalledMod {
   requires?: Requirement[]
   /** The mod loader this is, when Himo installed one. */
   loader?: Loader
+  /** What was chosen in the mod's own installer (FOMOD), by name: kept for updates and other PCs. */
+  choices?: InstallerChoices
+}
+
+/** Choices made in a mod's installer, by the names it shows. */
+export type InstallerChoices = Array<{ step: string; group: string; options: string[] }>
+
+export interface InstallerOption {
+  id: string
+  name: string
+  description?: string
+  image: boolean
+  /** unsure: the author says it might not work here. */
+  state: 'required' | 'recommended' | 'optional' | 'unsure' | 'unusable'
+  on: boolean
+}
+export interface InstallerGroup {
+  id: string
+  name: string
+  pick: 'one' | 'at_most_one' | 'at_least_one' | 'all' | 'any'
+  /** There's something to choose in it. */
+  open: boolean
+  options: InstallerOption[]
+}
+export interface InstallerStep { id: string; name: string; groups: InstallerGroup[] }
+
+/** A mod's installer waiting for choices, as it looks with the ones made so far. */
+export interface ModInstaller {
+  jobId: string
+  gameId: string
+  mod: string
+  steps: InstallerStep[]
+  /** Why it can't install yet. */
+  problems: string[]
 }
 
 export interface Conflict {
@@ -263,6 +297,9 @@ export interface GameDetail {
   variants: Record<string, VariantGroup[]>
   /** A Bethesda game's plugins, load order and setup (Fallout 4, Skyrim, Starfield…). */
   bethesda?: BethesdaInfo
+  /** Mods whose own installer never ran (from before Himo could): every option's files are in the
+   *  game's folder as they came, by key. */
+  notSetUp: Record<string, boolean>
 }
 
 /** A plugin one of the game's mods brings (.esp, .esm, .esl). */
@@ -281,6 +318,22 @@ export interface BethesdaPlugin {
   master: boolean
   /** A light plugin (ESL): it doesn't count toward the 254-plugin limit. */
   light: boolean
+  /** What LOOT's masterlist says about it here. */
+  notes: PluginNote[]
+}
+
+export interface PluginNote { level: 'say' | 'warn' | 'error'; text: string }
+
+/** Something in a Bethesda game that will stop mods from working, or the game from starting. */
+export interface SetupProblem {
+  kind: 'extender-version' | 'extender-missing' | 'address-library' | 'dll' | 'archive' | 'loose-files' | 'limit' | 'masters'
+  level: 'error' | 'warn'
+  title: string
+  text: string
+  /** What Himo can do about it. */
+  fix?: 'extender' | 'address-library' | 'loose-files' | 'sort'
+  /** The mods it's about, by key. */
+  mods?: string[]
 }
 
 export interface BethesdaInfo {
@@ -294,7 +347,20 @@ export interface BethesdaInfo {
   /** Fallout 4 and Starfield: loose files only override the game's archives with two .ini lines. */
   looseFiles?: { needed: boolean; ready: boolean; ini: string | null }
   /** The game's script extender (F4SE, SKSE64…): whether a mod needs it and whether it's here. */
-  extender?: { name: string; needed: boolean; installed: boolean; url: string; loader: string }
+  extender?: {
+    name: string; needed: boolean; installed: boolean; url: string; loader: string
+    /** It's the one for this version of the game, as far as Himo can tell. */
+    works: boolean
+    /** The program Steam starts, to swap for the loader on Linux. */
+    launcher?: string
+  }
+  /** The game's version, from its .exe. */
+  version?: string
+  /** How many plugins the game loads, and how many it can. */
+  counts?: { full: number; fullMax: number; light: number; lightMax: number }
+  problems: SetupProblem[]
+  /** LOOT's masterlist is at hand: Sort and the notes use it. */
+  loot: boolean
 }
 
 /** Versions of the same thing in one mod: each option is a set of its files. */
@@ -313,7 +379,7 @@ export interface ModFolder {
   label: string
 }
 
-export type JobStatus = 'queued' | 'waiting' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed' | 'cancelled'
+export type JobStatus = 'queued' | 'waiting' | 'choosing' | 'downloading' | 'extracting' | 'installing' | 'done' | 'failed' | 'cancelled'
 
 export interface Job {
   id: string
@@ -333,6 +399,8 @@ export interface Job {
   message?: string
   error?: string
   startedAt: string
+  /** An agent asked for it, so it makes the choices in the mod's installer (the user still can, in Downloads). */
+  byAgent?: boolean
 }
 
 export interface BrowseQuery {
@@ -444,7 +512,7 @@ export interface SyncedSetup {
   appId: number
   name: string
   links: GameLinks
-  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'part' | 'file' | 'name' | 'modName' | 'fileName' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency'>>
+  mods: Array<Pick<InstalledMod, 'source' | 'sourceId' | 'fileId' | 'part' | 'file' | 'name' | 'modName' | 'fileName' | 'version' | 'enabled' | 'priority' | 'url' | 'dependency' | 'choices'>>
   /** The game's profiles, when it has more than one; mods by their place in `mods`. */
   profiles?: { active: string; list: Array<{ id: string; name: string; mods: Array<{ i: number; enabled: boolean; priority: number }> }> }
   updatedAt: string
@@ -491,6 +559,15 @@ export interface HimoApi {
   allowLooseFiles(gameId: string): Promise<GameDetail>
   /** Starts the game through its script extender's loader (Windows). */
   playWithExtender(gameId: string): Promise<void>
+  /** Installs the script extender or Address Library made for the game's version. */
+  installSetup(gameId: string, what: 'extender' | 'address-library'): Promise<string>
+  /** A mod's installer that's waiting (null: it isn't any more), with these choices made: option ids by group. */
+  modInstaller(jobId: string, given?: Record<string, string[]>): Promise<ModInstaller | null>
+  answerInstaller(jobId: string, given: Record<string, string[]>): Promise<void>
+  /** An option's picture, as a data: URL. */
+  installerImage(jobId: string, optionId: string): Promise<string | null>
+  /** Runs an installed mod's own installer again, to choose differently. */
+  chooseAgain(gameId: string, key: string): Promise<string>
   deploy(gameId: string): Promise<GameDetail>
   purge(gameId: string): Promise<GameDetail>
   openFolder(gameId: string, which: 'game' | 'staging' | 'mod', key?: string): Promise<void>
@@ -635,7 +712,7 @@ export const API_METHODS = [
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan', 'keepLocalSetup',
   'agentAccess', 'setAgentAccess', 'copyAgentSetup', 'newAgentKey', 'agentRequests', 'answerAgent', 'modForMe', 'modForMeStart', 'modForMeInstall', 'modForMeSay', 'modForMeStop', 'modForMeUndo', 'modForMeClose', 'pcSummary',
-  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'installSetup', 'modInstaller', 'answerInstaller', 'installerImage', 'chooseAgain', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

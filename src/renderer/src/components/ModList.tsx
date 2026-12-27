@@ -1,11 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GripVertical, Layers, Link2, Package, RefreshCw, ScanSearch, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
+import { AlertTriangle, ArrowUpCircle, CheckCircle2, ExternalLink, FileUp, FolderInput, FolderOpen, GripVertical, Layers, Link2, ListChecks, Package, RefreshCw, ScanSearch, Sparkles, Trash2, Undo2, Upload } from 'lucide-react'
 import { SOURCE_NAMES, type GameDetail, type InstalledMod, type Requirement } from '@shared/types'
 import { followLink, viewer } from '../lib/viewer'
 import { errorText, himo } from '../lib/api'
 import { ago, plural } from '../lib/format'
+import { Setup } from './Plugins'
 import { Badge, Button, Card, cx, Dialog, Empty, IconButton, Input, Switch } from './ui'
 import { toast } from '../App'
 import { InspectMod } from './InspectMod'
@@ -99,6 +100,14 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
     } catch (e) { toast('error', errorText(e)) }
   }
 
+  /** The mod's own installer again: from its folder, or a new download. */
+  async function chooseOptions(m: InstalledMod) {
+    try {
+      await himo.chooseAgain(game.id, m.key)
+      if (!detail.notSetUp[m.key]) toast('info', `Getting ${titleOf(m)} again to choose its options.`)
+    } catch (e) { toast('error', errorText(e)) }
+  }
+
   async function installFile() {
     try {
       const job = await himo.installFromFile(game.id)
@@ -126,6 +135,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
       <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'Mods removed from the game.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
       <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
+      {detail.bethesda && <Setup info={detail.bethesda} detail={detail} />}
 
       <Card className="overflow-hidden">
         <div className="grid grid-cols-[28px_44px_1fr_auto] items-center gap-3 border-b border-line px-3 py-2 text-[11px] font-semibold tracking-wider text-faint uppercase">
@@ -167,7 +177,14 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                   <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => run(m.key, () => himo.moveMod(game.id, m.key, detail.misplaced[m.key]!, false), `Moved ${m.name}.`)}>Move there</button>
                 </div>
               )}
-              {detail.variants?.[m.key] && (
+              {detail.notSetUp?.[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">This mod asks what to install, and hasn’t been set up</span>
+                  <button className="shrink-0 font-medium text-accent hover:underline" onClick={() => void chooseOptions(m)}>Choose options</button>
+                </div>
+              )}
+              {detail.variants?.[m.key] && !detail.notSetUp?.[m.key] && (
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />
                   <span className="truncate">Comes in {detail.variants[m.key]![0]!.options.length} versions ({detail.variants[m.key]![0]!.options.map((o) => o.label).join(', ')}), all on</span>
@@ -188,6 +205,7 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
             </div>
             <div className="flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
               {m.url && <IconButton label="Open its page" onClick={() => void himo.openUrl(m.url!)}><ExternalLink className="size-4" /></IconButton>}
+              {m.choices && m.source !== 'local' && m.source !== 'fork' && <IconButton label="Change its options" onClick={() => void chooseOptions(m)}><ListChecks className="size-4" /></IconButton>}
               <IconButton label="Look inside" onClick={() => setInspecting(m)}><ScanSearch className="size-4" /></IconButton>
               <IconButton label="Open its folder" onClick={() => void himo.openFolder(game.id, 'mod', m.key)}><FolderOpen className="size-4" /></IconButton>
               <IconButton label="Move" onClick={() => setMoving(m)}><FolderInput className="size-4" /></IconButton>

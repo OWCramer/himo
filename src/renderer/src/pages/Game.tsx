@@ -52,7 +52,9 @@ export function GamePage() {
 
   if (isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
   if (error || !data) return <Empty title="Game not found">{String(error ?? '')}</Empty>
-  const { game } = data
+  const { game } = data
+  const ext = data.bethesda?.extender
+  const withExtender = himo.platform === 'win32' && ext?.installed && ext.works ? ext.name : undefined
 
   return (
     <div className="pb-12">
@@ -85,7 +87,9 @@ export function GamePage() {
             <Button icon={forMe.data?.status === 'working' ? <Loader2 className="size-4 animate-spin" /> : <Wand2 className="size-4" />} title="Your Claude Code or Codex finds mods to your taste, and installs the ones you tick" onClick={() => navigate(`/game/${encodeURIComponent(game.id)}/for-me`)}>{forMe.data?.status === 'plan' ? 'See Its Picks' : forMe.data?.status === 'working' ? 'Modding…' : 'Mod It for Me'}</Button>
             <Button icon={<FolderOpen className="size-4" />} onClick={() => void himo.openFolder(game.id, 'game')}>Game Folder</Button>
             {game.store === 'custom' && <Button variant="ghost" icon={<Trash2 className="size-4" />} onClick={() => void removeGame()}>Remove</Button>}
-            {game.launch && <Button variant="primary" icon={<Play className="size-4" />} onClick={() => void himo.openUrl(game.launch!)}>Play</Button>}
+            {withExtender
+              ? <Button variant="primary" icon={<Play className="size-4" />} title={`Starts it with ${withExtender}, which your mods need`} onClick={() => void himo.playWithExtender(game.id).catch((e) => toast('error', errorText(e)))}>Play</Button>
+              : game.launch && <Button variant="primary" icon={<Play className="size-4" />} onClick={() => void himo.openUrl(game.launch!)}>Play</Button>}
           </div>
         </div>
       </header>

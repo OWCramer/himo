@@ -16,6 +16,7 @@ import { SettingsPage } from './pages/Settings'
 import { ModDrawer } from './components/ModDrawer'
 import { Onboarding } from './components/Sources'
 import { AgentRequests } from './components/Agents'
+import { Installers } from './components/InstallerDialog'
 
 const mac = himo.platform === 'darwin'
 
@@ -49,6 +50,7 @@ export function App() {
       </main>
       <ModDrawer />
       <ConfirmInstall />
+      <Installers />
       <AgentRequests />
       <Onboarding />
       <ScrollMemory />

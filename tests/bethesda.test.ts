@@ -41,7 +41,7 @@ describe('Bethesda plugins', () => {
   })
 
   it('sorts masters first, and each plugin after the ones it needs', () => {
-    const p = (name: string, masters: string[] = [], master = false): BethesdaPlugin => ({ name, mod: 'm', modName: 'M', on: true, masters, missing: [], master, light: false })
+    const p = (name: string, masters: string[] = [], master = false): BethesdaPlugin => ({ name, mod: 'm', modName: 'M', on: true, masters, missing: [], master, light: false, notes: [] })
     const sorted = sortPlugins([p('Patch.esp', ['Big.esp', 'Lib.esm']), p('Big.esp', ['Lib.esm']), p('Other.esp'), p('Lib.esm', [], true)])
     expect(sorted.map((x) => x.name)).toEqual(['Lib.esm', 'Big.esp', 'Patch.esp', 'Other.esp'])
   })

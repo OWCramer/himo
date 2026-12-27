@@ -23,13 +23,16 @@ Then ask it something like “find an ultrawide fix for FF7 Remake and install i
 | `set_mod_enabled` | Turns a mod on or off |
 | `update_mods` | Updates a game's mods |
 | `choose_version` | For a mod that comes in versions to pick from (colours, sizes): which one is in the game |
+| `choose_options` | For a mod whose own installer asks what to put in: answers it, or runs it again to choose differently |
+| `check_game` | Bethesda's games: the game's version, script extender, plugin count and load order, LOOT's notes, and what would stop mods from working |
+| `change_plugins` | Bethesda's games: sorts the load order by LOOT's rules, turns plugins on or off, moves one, allows loose files |
 | `list_mod_files` | The files each mod puts in the game, and where two mods clash |
 | `remove_mod` | Uninstalls a mod |
 | `request_status` | How installs, updates and removals are going, with progress and speed; it can wait for them to finish |
 
 A mod page often has several files. Each one installed is a mod of its own, with its own key, so it can be turned off, updated and removed by itself. Installing a file only replaces another when it's a newer version of it, or when the agent names the one to `replace`, and the answer says what was replaced.
 
-Patches with their own installer have to be installed by you, in Himo.
+Patches that come as a program of their own (an `.exe`) have to be installed by you, in Himo.
 
 With a free Nexus Mods account you click *Slow download* on the page Himo opens, once for each file. Himo doesn't do that for you, and tells agents not to: Nexus's [terms](https://help.nexusmods.com/article/18-terms-of-service) ban bots and automated tools from its site. With Nexus Premium, downloads start by themselves.
 
@@ -38,7 +41,7 @@ With a free Nexus Mods account you click *Slow download* on the page Himo opens,
 - **Ask** (how it starts): each install, update and removal comes up in Himo first. When an agent asks for several, one click allows them all.
 - **Auto:** Himo goes ahead, and shows a short message for each. The agent is told to ask you, in its own chat, before it installs a file from outside the mod sites or removes a mod that can't be downloaded again (your own file, or your edited copy). Himo can't check that it really asked.
 
-Turning a mod on or off never asks.
+Turning a mod on or off, and changing plugins, never asks.
 
 ## Safety
 

@@ -32,7 +32,7 @@ const MOD_MARKER = /^(manifest\.json|submodule\.xml)$/i
 
 function children(dir: string): string[] {
   try {
-    return readdirSync(dir).filter((n) => !n.startsWith('.') && n !== '__MACOSX' && n.toLowerCase() !== 'thumbs.db')
+    return readdirSync(dir).filter((n) => !n.startsWith('.') && n !== '__MACOSX' && !/^(thumbs\.db|fomod)$/i.test(n))
   } catch { return [] }
 }
 
@@ -120,7 +120,8 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
   }
   const top = children(root)
   const join2 = (prefix: string, rel: string): string => (prefix ? `${prefix}/${rel}` : rel)
-  const skip = (rel: string): boolean => rel.split('/').some((p) => p.startsWith('.') || p === '__MACOSX')
+  // fomod/ is for mod managers (the mod's name, its installer): nothing the game reads.
+  const skip = (rel: string): boolean => /^fomod\//i.test(rel) || rel.split('/').some((p) => p.startsWith('.') || p === '__MACOSX')
 
   if (bepinex) {
     // BepInEx itself (BepInExPack): its contents go to the game's root, beside the .exe.
@@ -179,6 +180,9 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
     const exe = unrealExeFolder(install)
     if (exe && besideExe(files, install)) return under(exe)
   }
+
+  // A script extender: beside the game's .exe, without its source code.
+  if (top.some((n) => /^(f4se|f4sevr|skse|skse64|sksevr|sfse|nvse|fose|obse)_loader\.exe$/i.test(n))) return { root, map: (rel) => (skip(rel) || /^src\//i.test(rel) ? null : rel) }
 
   // The archive mirrors the game's folders: it goes in at the root.
   const matchesRoot = top.some((n) => has(install, n) && isDir(join(root, n)))

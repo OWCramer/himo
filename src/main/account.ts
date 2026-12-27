@@ -138,12 +138,12 @@ function setupOf(gameId: string): SyncedSetup {
     appId: game.appId,
     name: game.name,
     links: { nexus: game.links.nexus, gamebanana: game.links.gamebanana, thunderstore: game.links.thunderstore },
-    mods: mods.map(({ source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url, dependency }) =>
+    mods: mods.map(({ source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url, dependency, choices }) =>
       // A pasted link can carry a key (MEGA's #…, a signed share link's ?…): it stays on this PC,
       // and the mod is listed by name only, like a mod from a file.
       source === 'link' && /[#?]/.test(sourceId)
         ? { source: 'local' as const, sourceId: '', name, version, enabled, priority, dependency }
-        : { source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url: source === 'link' && url && /[#?]/.test(url) ? undefined : url, dependency }),
+        : { source, sourceId, fileId, part, file, name, modName, fileName, version, enabled, priority, url: source === 'link' && url && /[#?]/.test(url) ? undefined : url, dependency, choices }),
     profiles: profiles && {
       active: profiles.active,
       list: profiles.list.map((p) => ({ id: p.id, name: p.name, mods: p.mods.filter((m) => index.has(m.key)).map((m) => ({ i: index.get(m.key)!, enabled: m.enabled, priority: m.priority })) })),
@@ -344,7 +344,8 @@ export async function restore(appIds: number[]): Promise<number> {
     void (async () => {
       for (const m of mods) {
         if (m.source === 'local' || m.source === 'fork') continue
-        const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId) : trackedInstall(game.id, m.source, m.sourceId, m.fileId, m.part ? { separate: '1' } : {})
+        const chosen: Record<string, string> = m.choices ? { choices: JSON.stringify(m.choices) } : {}
+        const { done } = m.source === 'link' ? trackedLink(game.id, m.sourceId, chosen) : trackedInstall(game.id, m.source, m.sourceId, m.fileId, { ...(m.part ? { separate: '1' } : {}), ...chosen })
         if (!(await done) || m.enabled) continue
         const installed = replacedBy(folderOf(game.id).load().mods, m)
         if (installed) await setEnabled(game.id, installed.key, false)

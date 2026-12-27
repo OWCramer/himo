@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- A made-up installer that uses what real ones do. -->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://qconsulting.ca/fo3/ModConfig5.0.xsd">
+  <moduleName>Vault Armor &amp; Clothes</moduleName>
+  <requiredInstallFiles>
+    <folder source="Core" destination="" priority="0" />
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Textures">
+      <optionalFileGroups order="Explicit">
+        <group name="Size" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="2K">
+              <description>Sharp enough for most computers, and light on memory.</description>
+              <image path="fomod\images\2k.png" />
+              <files><folder source="Textures 2K" destination="Textures" priority="1" /></files>
+              <conditionFlags><flag name="size">2k</flag></conditionFlags>
+              <typeDescriptor><type name="Recommended" /></typeDescriptor>
+            </plugin>
+            <plugin name="4K">
+              <description>For up close, with 8 GB of video memory or more.</description>
+              <files><folder source="Textures 4K" destination="Textures" priority="1" /></files>
+              <conditionFlags><flag name="size">4k</flag></conditionFlags>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Extras" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Glowing numbers">
+              <description>The vault’s number on the back glows in the dark.</description>
+              <files><file source="Extras\glow.dds" destination="Textures\glow.dds" priority="5" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+            <plugin name="Patch for Armorsmith">
+              <description>Makes the two work together.</description>
+              <files><file source="Extras\Patch.esp" /></files>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable" />
+                  <patterns>
+                    <pattern>
+                      <dependencies operator="And"><fileDependency file="Armorsmith.esp" state="Active" /></dependencies>
+                      <type name="Recommended" />
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="4K extras">
+      <visible><flagDependency flag="size" value="4k" /></visible>
+      <optionalFileGroups>
+        <group name="Normal maps" type="SelectAtMostOne">
+          <plugins>
+            <plugin name="Detailed">
+              <description />
+              <files><file source="Extras\normal.dds" destination="Textures\" /></files>
+              <typeDescriptor><type name="Optional" /></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+  <conditionalFileInstalls>
+    <patterns>
+      <pattern>
+        <dependencies operator="And"><flagDependency flag="size" value="2k" /></dependencies>
+        <files><file source="Extras\light.txt" destination="light.txt" /></files>
+      </pattern>
+    </patterns>
+  </conditionalFileInstalls>
+</config>

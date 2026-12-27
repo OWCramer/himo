@@ -27,7 +27,7 @@ Next:
 
 ## Next
 
-- **Bethesda load order, further:** sorting with LOOT’s masterlist (Himo sorts masters first and each plugin after what it needs), `loadorder.txt` and file times for the older games' order, and Morrowind. (Done: plugins.txt, missing masters, the loose-files .ini lines, script extender detection.)
+- **Bethesda load order, further:** your own sorting rules, `loadorder.txt` and file times for the older games' order, and Morrowind. (Done: plugins.txt, missing masters, the loose-files .ini lines, script extender and Address Library versions, FOMOD installers, sorting with LOOT’s masterlist.)
 - **Bethesda meshes, further:** Starfield's external `.mesh` files, Morrowind's meshes, and the normal maps of Skyrim's bodies (`_msn`, in the model's own directions). (Done: Oblivion, Fallout 3/New Vegas and Skyrim LE, and normal maps.)
 - **Sharing profiles:** a link to a profile that someone else can open to install the same mods (a small public read through the account backend).
 - **Mods outside the game folder:** Baldur’s Gate 3 (AppData `Mods` and `modsettings.lsx`), and games that read from Documents.

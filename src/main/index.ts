@@ -11,7 +11,7 @@ import { API_METHODS, type AgentRequest, type HimoApi, type HimoEvents } from '@
 import * as account from './account'
 import { customArtPath, findArt, findArtByName, imageType, saveSteamGridDbArt, steamGridDbChoices, steamGridDbKey, type ArtKind } from './art'
 import * as gamesApi from './games'
-import { cancel, cleanWork, handleNxm, installFiles, installMod, installWithRequirements, enableMappingsDump, jobs, mappingsDump, onJobs, retryMappingsDump, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
+import { answerInstaller, cancel, chooseAgain, cleanWork, handleNxm, installerImage, installFiles, installMod, installSetup, installWithRequirements, enableMappingsDump, jobs, mappingsDump, modInstaller, onJobs, retryMappingsDump, SOURCES, trackedLink, trackedLoader, updateMod } from './jobs'
 import { checkUpdates } from './modUpdates'
 import { modDetail, siteOn } from './modDetail'
 import { resolveModLink } from './links'
@@ -340,6 +340,8 @@ async function screenshots(dir: string): Promise<void> {
   if (list.some((g) => g.id === '3000001')) pages.push(['inspect', '/game/3000001'])
   // A Bethesda game's plugins and load order (the fake Skyrim's SkyUI).
   if (list.some((g) => g.id === '489830')) pages.push(['bethesda', '/game/489830'])
+  // Fallout 4, with everything that can be wrong with one, and a mod that asks what to install.
+  if (list.some((g) => g.id === '377160')) pages.push(['fallout', '/game/377160'])
   pages.push(['downloads', '/downloads'], ['settings', '/settings'])
   for (const [name, route] of pages) {
     await window!.webContents.executeJavaScript(`location.hash = ${JSON.stringify('#' + route)}`)
@@ -363,6 +365,26 @@ async function screenshots(dir: string): Promise<void> {
       await wait(1200)
       writeFileSync(join(dir, 'inspect.png'), (await capture()).toPNG())
       await window!.webContents.executeJavaScript('window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))')
+    }
+    if (name === 'fallout') {
+      const js = (code: string) => window!.webContents.executeJavaScript(code)
+      const press = (text: string) => js(`[...document.querySelectorAll('button')].filter((b) => b.textContent === ${JSON.stringify(text)}).pop()?.click()`)
+      await js(`[...document.querySelectorAll('button')].find((b) => b.textContent === 'Sort')?.scrollIntoView({ block: 'center' })`)
+      await wait(400)
+      writeFileSync(join(dir, 'fallout-plugins.png'), (await capture()).toPNG())
+      await press('Choose options')
+      await wait(1500)
+      writeFileSync(join(dir, 'installer.png'), (await capture()).toPNG())
+      if (!(await js('!!document.querySelector("dialog[open] fieldset")'))) log(new Error('A mod’s installer didn’t come up.'))
+      await js(`[...document.querySelectorAll('dialog[open] label')].find((l) => l.textContent.includes('4K'))?.click()`)
+      await wait(600)
+      await press('Next')
+      await wait(600)
+      writeFileSync(join(dir, 'installer-next.png'), (await capture()).toPNG())
+      if (!(await js('document.querySelector("dialog[open]")?.textContent.includes("Detailed")'))) log(new Error('A choice didn’t bring up the installer’s next step.'))
+      await js('document.querySelector(\'dialog[open] button[aria-label="Close"]\')?.click()')
+      await wait(600)
+      if (await js('!!document.querySelector("dialog[open]")')) log(new Error('The installer didn’t close.'))
     }
     if (name === 'settings') {
       // The user's own agents let in, and one asking to install something.
@@ -535,7 +557,7 @@ function keyringAvailable(): boolean {
 
 const api: HimoApi = {
   listGames: async (refresh) => (refresh || gamesApi.games().length === 0 ? gamesApi.scan() : gamesApi.games()),
-  getGame: async (id) => { void gamesApi.checkPickOne(id).catch(() => {}); return gamesApi.detail(id) },
+  getGame: async (id) => { void gamesApi.checkPickOne(id).catch(() => {}); void gamesApi.readyLoot(id).catch(() => {}); return gamesApi.detail(id) },
   setLinks: async (id, links) => gamesApi.setLinks(id, links),
   findSiteGames: async (id, source, query) => { siteOn(source); return SOURCES[source].findGames!(gamesApi.toGame(id).name, query) },
   browse: async (id, source, query) => { siteOn(source); return SOURCES[source].browse(gamesApi.toGame(id), query) },
@@ -576,6 +598,11 @@ const api: HimoApi = {
     const { spawn } = await import('node:child_process')
     spawn(loader, [], { cwd: dirname(loader), detached: true, stdio: 'ignore', windowsHide: false }).unref()
   },
+  installSetup: async (id, what) => installSetup(id, what === 'extender' ? 'extender' : 'address-library').id,
+  modInstaller: async (jobId, given) => modInstaller(jobId, given),
+  answerInstaller: async (jobId, given) => answerInstaller(jobId, given),
+  installerImage: async (jobId, optionId) => installerImage(jobId, String(optionId)),
+  chooseAgain: async (id, key) => chooseAgain(id, key).id,
   deploy: (id) => gamesApi.deployGame(id),
   purge: (id) => gamesApi.purgeGame(id),
   forkMod: (id, key) => gamesApi.forkMod(id, key),
