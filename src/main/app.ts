@@ -202,7 +202,7 @@ async function modFileHandler(request: Request): Promise<Response> {
 
 function previewType(path: string): string {
   const ext = path.toLowerCase().split('.').pop() ?? ''
-  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'text/plain', wav: 'audio/wav', ogg: 'audio/ogg', mp3: 'audio/mpeg', flac: 'audio/flac', gltf: 'model/gltf+json', glb: 'model/gltf-binary' } as Record<string, string>)[ext] ?? 'application/octet-stream'
+  return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', bmp: 'image/bmp', svg: 'text/plain', wav: 'audio/wav', ogg: 'audio/ogg', opus: 'audio/ogg', mp3: 'audio/mpeg', flac: 'audio/flac', gltf: 'model/gltf+json', glb: 'model/gltf-binary' } as Record<string, string>)[ext] ?? 'application/octet-stream'
 }
 
 async function exportStudioMod(projectId: string): Promise<string | null> {

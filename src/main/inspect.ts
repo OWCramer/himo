@@ -12,6 +12,7 @@ import { walk } from './studio/snapshots'
 import { paths, settings } from './store'
 import { inside } from './studio/studio'
 import { readRpa, readRpaFile } from './rpa'
+import { readXp3, readXp3File, xp3Encrypted } from './xp3'
 import { isUnityBundle, listUnity, previewUnity } from './unity'
 import { cyberpunkRoot, isRedArchive, listRed, previewRed } from './redengine'
 import { isBethArchive, listBeth, previewBeth } from './bethesda/preview'
@@ -52,10 +53,16 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
   if (/\.rpa$/i.test(file)) {
     try { return { entries: readRpa(file).map((e) => e.path) } } catch (e) { return { entries: [], error: (e as Error).message } }
   }
+  if (/\.xp3$/i.test(file)) {
+    try {
+      const entries = readXp3(file)
+      return { entries: entries.map((e) => e.path), ...(xp3Encrypted(file, entries) ? { note: 'The game encrypts what’s in this archive: Himo can list its files, but not show them.' } : {}) }
+    } catch (e) { return { entries: [], error: (e as Error).message } }
+  }
   if (isUnityBundle(file)) return listUnity(file, exportsDir())
   if (isRedArchive(file)) return listRed(file)
   if (isBethArchive(file)) return listBeth(file)
-  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .archive, .ba2, .bsa and Unity bundle files list their contents.')
+  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .xp3, .archive, .ba2, .bsa and Unity bundle files list their contents.')
   return listUnreal(file)
 }
 
@@ -117,6 +124,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
   const file = modFilePath(gameId, key, archive)
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
+  if (/\.xp3$/i.test(file)) return previewXp3File(file, asset)
   if (isUnityBundle(file)) return previewUnity(file, asset, exportsDir())
   if (isRedArchive(file)) return previewRed(file, asset, cyberpunkRoot(localGame(gameId).installPath), exportsDir())
   // Bethesda's: an archive's file, or a loose mesh (the mod's own path as both).
@@ -492,6 +500,26 @@ function previewRpaFile(file: string, path: string): AssetPreview {
     writeFileSync(join(out, name), readRpaFile(file, entry))
   }
   return { id, files: [name] }
+}
+
+/** A file out of a KiriKiri archive, as it is: pictures, sounds and scripts, unless the game encrypts them. */
+function previewXp3File(file: string, path: string): AssetPreview {
+  const st = statSync(file)
+  const id = createHash('sha256').update(['xp3', file, st.size, st.mtimeMs, path].join('|')).digest('hex').slice(0, 24)
+  const out = join(exportsDir(), id)
+  // Its names can have what Windows doesn't take in a file's name.
+  const name = path.split('/').pop()!.replace(/[<>:"|?*\x00-\x1f]/g, '_').slice(-120).replace(/^\.+/, '') || 'file'
+  if (existsSync(join(out, name))) return { id, files: [name] }
+  if (/\.tlg$/i.test(path)) return { files: [], error: 'This is a picture in KiriKiri’s own format (.tlg), which Himo can’t show yet.' }
+  try {
+    const entry = readXp3(file).find((e) => e.path === path)
+    if (!entry) return { files: [], error: 'That file isn’t in the archive.' }
+    const data = readXp3File(file, entry)
+    if (!data) return { files: [], error: 'The game encrypts this file, so Himo can’t show what’s in it.' }
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, name), data)
+    return { id, files: [name] }
+  } catch (e) { return { files: [], error: (e as Error).message } }
 }
 
 /** Models first, then pictures. */

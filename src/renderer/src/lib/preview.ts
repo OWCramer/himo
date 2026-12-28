@@ -6,7 +6,7 @@ export function previewKind(path: string): PreviewKind | null {
   if (['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp'].includes(ext)) return 'image'
   if (['dds', 'tga'].includes(ext)) return 'texture'
   if (['glb', 'gltf', 'obj', 'fbx', 'stl', 'ply'].includes(ext)) return 'model'
-  if (['wav', 'ogg', 'mp3', 'flac'].includes(ext)) return 'audio'
+  if (['wav', 'ogg', 'opus', 'mp3', 'flac'].includes(ext)) return 'audio'
   return null
 }
 
@@ -57,3 +57,16 @@ export function matchPictures(materials: string[], pictures: string[]): Record<s
 
 /** Pictures that are a colour, not a normal map or a mask, by their names. */
 export const isColourPicture = (name: string): boolean => !/_(n|nm|nrm|normal|m|mask|orm|rma|mra|s|spec|e|emissive|ao|r|rough(ness)?|h|height|id)$/i.test(name)
+
+/**
+ * A file as text; null when it isn't, or is too long to show. KiriKiri's scripts are often UTF-16, or in
+ * Japan's older encoding (Shift-JIS), which only those (.ks, .tjs) are tried as.
+ */
+export function textOf(buf: Uint8Array, name: string): string | null {
+  if (buf.length > 1_000_000) return null
+  if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder('utf-16le').decode(buf)
+  if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder('utf-16be').decode(buf)
+  if (buf.subarray(0, 8000).includes(0)) return null
+  if (/\.(ks|tjs)$/i.test(name)) try { return new TextDecoder('utf-8', { fatal: true }).decode(buf) } catch { return new TextDecoder('shift_jis').decode(buf) }
+  return new TextDecoder().decode(buf)
+}

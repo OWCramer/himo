@@ -5,7 +5,7 @@ import type { AssetPreview, GameDetail, InstalledMod } from '@shared/types'
 import { errorText, himo, useGame, useSettings } from '../lib/api'
 import { toast } from '../App'
 import { assetSummary, filesVersion, KIND_LABELS, pakAssets, type AssetKind, type PakAsset } from '../lib/assets'
-import { exportUrl, isColourPicture, modUrl, previewKind } from '../lib/preview'
+import { exportUrl, isColourPicture, modUrl, previewKind, textOf } from '../lib/preview'
 import { FileView } from './studio/Preview'
 import { ToolRow, useStudioTools } from './studio/Tools'
 import { Button, cx, Dialog, Input, Spinner } from './ui'
@@ -15,7 +15,7 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   sound: <Music className="size-3.5" />, blueprint: <Puzzle className="size-3.5" />, data: <Table className="size-3.5" />, other: <Shapes className="size-3.5" />,
 }
 
-const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|archive|ba2|bsa)$/i.test(path)
+const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|xp3|archive|ba2|bsa)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset; unity?: boolean }
@@ -190,7 +190,7 @@ function ArchiveGroup({ gameId, mod, version, path, unity, bytes, filter, open: 
             )
             : listing.data?.error ? <Failed error={listing.data.error} onRetry={() => void listing.refetch()} />
             : shown.length === 0 ? <p className="p-2 text-xs text-muted">{assets.length ? 'Nothing matches the filter.' : listing.data?.note ?? 'It’s empty.'}</p>
-            : shown.slice(0, most).map((a) => {
+            : <>{listing.data?.note && <p className="px-2 py-1.5 text-xs text-muted">{listing.data.note}</p>}{shown.slice(0, most).map((a) => {
               const on = pick?.type === 'asset' && pick.archive === path && pick.asset.path === a.path
               return (
                 <button key={a.path} data-row aria-current={on} onClick={() => onPick({ type: 'asset', archive: path, asset: a, unity })} className={cx('flex w-full min-w-0 items-center gap-2 rounded px-1.5 py-1 text-left text-xs', on ? 'bg-accent-soft/60' : 'hover:bg-surface-2')}>
@@ -199,7 +199,7 @@ function ArchiveGroup({ gameId, mod, version, path, unity, bytes, filter, open: 
                   <span className="shrink-0 truncate text-[10px] text-faint">{a.path.split('/').slice(-2, -1)[0]}</span>
                 </button>
               )
-            })}
+            })}</>}
           <More left={shown.length - most} onMore={() => setMost((n) => n + ROWS)} />
         </div>
       )}
@@ -232,7 +232,7 @@ async function readText(url: string): Promise<string | null> {
   const res = await fetch(url)
   if (!res.ok) throw new Error('That file couldn’t be opened. It may have been changed or deleted meanwhile.')
   const buf = new Uint8Array(await res.arrayBuffer())
-  return buf.length > 1_000_000 || buf.subarray(0, 8000).includes(0) ? null : new TextDecoder().decode(buf)
+  return textOf(buf, url)
 }
 
 const ENGINES: Array<[string, string]> = [
@@ -246,8 +246,8 @@ function AssetPane({ gameId, mod, version, archive, asset, unity }: { gameId: st
   const settings = useSettings()
   const tools = useStudioTools()
   const options = settings.data?.inspect?.[gameId] ?? {}
-  // A Ren'Py archive's files are plain files: shown as they are, at once.
-  const rpa = /\.rpa$/i.test(archive)
+  // A Ren'Py or KiriKiri archive's files are plain files: shown as they are, at once.
+  const rpa = /\.(rpa|xp3)$/i.test(archive)
   // A Unity bundle's assets come out as they are (its models with their textures on), read by
   // Himo itself, or by AssetStudio for the few kinds it doesn't.
   // Cyberpunk's .archive: its meshes and textures (WolvenKit).

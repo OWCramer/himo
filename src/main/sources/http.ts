@@ -11,7 +11,7 @@ export class SourceError extends Error {
   constructor(message: string, readonly status?: number, readonly detail?: string) { super(message) }
 }
 
-export async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20_000): Promise<T> {
+export async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs = 20_000, again = true): Promise<T> {
   let response: Response
   try {
     response = await fetch(url, {
@@ -31,7 +31,15 @@ export async function getJson<T>(url: string, init: RequestInit = {}, timeoutMs 
     }
     throw new SourceError(`${new URL(url).hostname} answered ${response.status}${detail ? `: ${detail}` : ''}`, response.status, detail)
   }
-  return (await response.json()) as T
+  const text = await response.text().catch((e: Error) => { throw new SourceError(`${new URL(url).hostname} stopped answering halfway: ${e.message}`) })
+  try { return JSON.parse(text) as T } catch {
+    // Sites now and then answer with nothing, or half of it: asked once more (only what just reads).
+    if (again && (init.method ?? 'GET') === 'GET' && !init.signal?.aborted) {
+      await new Promise((next) => setTimeout(next, 500))
+      return getJson<T>(url, init, timeoutMs, false)
+    }
+    throw new SourceError(`${new URL(url).hostname} gave an answer Himo couldn’t read. Try again in a moment.`)
+  }
 }
 
 /** A JSON value kept on disk for `maxAgeMs`; the stale copy is used when the site is down. */

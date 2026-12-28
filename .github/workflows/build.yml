@@ -28,7 +28,26 @@ permissions:
   contents: read
 
 jobs:
+  # The draft every platform uploads into, made before they start: each would make its own if there
+  # were none, and two at the same moment leave the files split over two releases.
+  draft:
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Make the draft release
+        if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag="v$(node scripts/dev-version.mjs)"; fi
+          # There already when the job is run again.
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --title "${tag#v}" --notes "" --target main
+
   build:
+    needs: draft
     permissions:
       contents: write
       # Signs in to Azure for Windows code signing with GitHub's own short-lived token (OIDC),
@@ -169,10 +188,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then tag="$GITHUB_REF_NAME"; else tag="v$(node scripts/dev-version.mjs)"; fi
+          # Every platform's update list has to be in it, or its updater would find nothing.
+          files="$(gh release view "$tag" --json assets --jq '.assets[].name')"
+          for f in latest.yml latest-mac.yml latest-linux.yml latest-linux-arm64.yml; do
+            grep -qx "$f" <<< "$files" || { echo "::error::$f is missing from the draft, so it wasn't published."; exit 1; }
+          done
           if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            gh release edit "$tag" --draft=false --latest
           else
-            gh release edit "v$(node scripts/dev-version.mjs)" --draft=false --prerelease --latest=false
+            gh release edit "$tag" --draft=false --prerelease --latest=false
           fi
 
   # Dev builds pile up: keep the newest five pre-releases.
