@@ -60,7 +60,7 @@ export function safeFileName(name: string | null | undefined): string | null {
   return last === '' || last === '.' || last === '..' ? null : last
 }
 
-export async function hashFile(path: string, algorithm: 'sha256' | 'md5' = 'sha256'): Promise<string> {
+export async function hashFile(path: string, algorithm: 'sha256' | 'sha512' | 'md5' = 'sha256'): Promise<string> {
   const hash = createHash(algorithm)
   for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
   return hash.digest('hex')

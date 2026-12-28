@@ -5,6 +5,7 @@
 import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import type { GameProfile, SourceId } from '@shared/types'
+import { reloadedDirs, reloadedIn } from './reloaded'
 import { isBlueprintMod, isScriptMod, placeUnreal, type UnrealGame } from './unreal'
 
 /** What the source says about where a mod's files go. */
@@ -62,6 +63,20 @@ export function pakDocs(files: string[]): string[] {
   // Custom Nanosuit System's .json files can name a picture; nothing reads a readme.
   const outfits = files.some((f) => /\.json$/i.test(f))
   return files.filter((f) => (outfits ? /\.(txt|md|pdf|url|html?)$/i : DOCS).test(f))
+}
+
+const DOC_NAME = /(^|[\s._-])(read[\s._-]?me|licen[cs]es?|copying|install(ation)?([\s._-]?(guide|instructions?|notes?))?|change[\s._-]?logs?|release[\s._-]?notes|third[\s._-]?party([\s._-]?\w+)*|notices?)([\s._-].*)?$/i
+
+/** A mod's readme, licences and the like, beside its own files: they'd only litter the game's folder. */
+export function strayDocs(files: string[]): string[] {
+  if (reloadedDirs(files).length) return []
+  const top = Math.min(...files.map((f) => f.split('/').length))
+  const docs = files.filter((f) => {
+    const parts = f.split('/')
+    const name = parts.at(-1)!
+    return parts.length === top && (/\.(txt|md|rtf|pdf)$/i.test(name) || !name.includes('.')) && DOC_NAME.test(name.replace(/\.(txt|md|rtf|pdf)$/i, ''))
+  })
+  return docs.length < files.length ? docs : []
 }
 
 /** An Unreal Engine game's project folder: the one with Content/Paks (not Engine/). */
@@ -133,6 +148,15 @@ export function planLayout(unpacked: string, install: string, profile: GameProfi
   const bepinex = profile.loader === 'bepinex' || hints.source === 'thunderstore'
   const unreal = bepinex || hints.source === 'shiori' ? undefined : unrealGame(install, profile, hints.scripts)
   const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : []), ...(profile.modRoot?.toLowerCase() === 'data' ? DATA_DIRS : []), ...(bepinex ? BEPINEX_DIRS : []), ...(unreal ? [unreal.project, ...UNREAL_DIRS] : [])]
+  // Reloaded-II's mods stay as they are: one with its ModConfig.json at the top, several each in its folder.
+  if (!hints.prefix) {
+    const files = allFiles(unpacked)
+    if (reloadedDirs(files).length && reloadedIn(unpacked, files).length) {
+      const dirs = reloadedDirs(files).map((d) => d.split('/').filter(Boolean))
+      const above = dirs.length === 1 ? dirs[0]! : dirs[0]!.slice(0, dirs[0]!.findIndex((p, i) => dirs.some((d) => d[i] !== p)))
+      return { root: join(unpacked, ...above), map: (rel) => (rel.split('/').some((p) => p === '__MACOSX' || p === '.git') || rel.startsWith('../') ? null : rel) }
+    }
+  }
   let root = contentRoot(unpacked, install, keep, bepinex ? undefined : profile.modRoot, unreal)
   if (hints.strip) {
     const inner = has(root, hints.strip)

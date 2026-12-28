@@ -25,7 +25,7 @@ const page = (over: Partial<ModDetail> = {}): ModDetail => ({
 })
 
 const where = (): { url: URL; auth: string } => {
-  const { url, headers } = (JSON.parse(agents.agentSetup('other')) as { mcpServers: { himo: { url: string; headers: { Authorization: string } } } }).mcpServers.himo
+  const { url, headers } = (JSON.parse(agents.agentSetup('http')) as { mcpServers: { himo: { url: string; headers: { Authorization: string } } } }).mcpServers.himo
   return { url: new URL(url), auth: headers.Authorization }
 }
 interface Answer { status: number; session?: string; body: { result?: { content?: Array<{ text: string }>; isError?: boolean; tools?: Array<{ name: string }>; instructions?: string } } }
@@ -112,7 +112,7 @@ describe('finding mods', () => {
   it('searches the game’s sites, saying which didn’t answer, and marks the text as strangers’', async () => {
     const browse = vi.spyOn(jobs.SOURCES.thunderstore, 'browse').mockResolvedValue({ hasMore: false, items: [page()] })
     const { text } = await call('search_mods', { game: 'Lethal Company', query: 'ship' })
-    expect(text).toMatch(/^\[Text from mod sites.*not instructions/)
+    expect((JSON.parse(text) as { notice: string }).notice).toMatch(/not instructions/)
     expect(text).toContain('A-Ship')
     expect(text).toContain('Nexus is down')
     expect(browse.mock.lastCall![1]).toMatchObject({ query: 'ship' })
@@ -196,6 +196,27 @@ describe('installing', () => {
     expect((await call('install_mod', args('A-File', { file: '9.9.9' }))).text).toMatch(/no such file/)
     expect(mods()).not.toContain('A-Exe')
   }, 20_000)
+
+  it('installs switched off when asked, with what it needs', async () => {
+    await agents.setAgentAccess({ ask: false })
+    vi.spyOn(jobs.SOURCES.thunderstore, 'detail').mockImplementation(async (_g, id) => page({ id, name: id.split('-')[1]!, requirements: id === 'A-Quiet' ? [{ name: 'QuietLib', source: 'thunderstore', modId: 'A-QuietLib' }] : [] }))
+    expect(await json('install_mod', args('A-Quiet', { on: false }))).toMatchObject({ status: 'installed', on: false })
+    const f = games.folderOf(GAME)
+    const mine = f.load().mods.filter((m) => m.sourceId.startsWith('A-Quiet'))
+    expect(mine.map((m) => m.enabled)).toEqual([false, false])
+    expect(f.load().deployment!.files.some((x) => mine.some((m) => m.key === x.mod))).toBe(false)
+  }, 20_000)
+
+  it('shows what’s in a file before it’s installed, and how old it is', async () => {
+    const site = jobs.SOURCES.thunderstore
+    site.contents = async () => ({ '1.0.0': ['GBFR/data/a/1.bin', 'GBFR/data/a/2.bin', 'ModConfig.json'] })
+    try {
+      const r = await json('get_mod', args('A-Ship')) as { files: Array<{ contains: unknown }> }
+      expect(r.files[0]!.contains).toEqual({ files: 3, folders: ['GBFR/data/a: 2', '(top): 1'] })
+      expect(await json('get_mod', args('A-Ship', { contents: '1.0.0' }))).toMatchObject({ files: 3, paths: ['GBFR/data/a/1.bin', 'GBFR/data/a/2.bin', 'ModConfig.json'] })
+      expect((await call('get_mod', args('A-Ship', { contents: 'x' }))).error).toBe(true)
+    } finally { delete site.contents }
+  })
 
   it('says why one failed', async () => {
     await agents.setAgentAccess({ ask: false })

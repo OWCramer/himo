@@ -7,6 +7,7 @@ import * as games from './games'
 import { SOURCES } from './jobs'
 import { resolveModLink } from './links'
 import { loaderNamed, loaderRequirement, withStatus } from './loaders'
+import { isReloadedII, knownPage } from './mods/reloaded'
 import { sourceOn } from './store'
 
 /** A mod site the user turned off: not shown, not asked, nothing installed from it. */
@@ -29,7 +30,8 @@ export async function modDetail(id: string, source: RemoteSource, modId: string)
     return target?.gameId === id ? r : { name: r.name, url: r.url, notes: r.notes }
   }))
   let requirements = own.map((r) => {
-    const named = !r.source && !r.loader ? loaderNamed(`${r.name} ${r.url ?? ''}`, here.engine) : null
+    r = knownPage(r, games.toGame(id).links.nexus || undefined)
+    const named = r.source || r.loader ? null : isReloadedII(r) ? 'reloaded' : loaderNamed(`${r.name} ${r.url ?? ''}`, here.engine)
     return named ? { ...r, ...loaderRequirement(named), notes: r.notes } : r
   })
   // The same loader listed twice (by the author and again by another name) is one requirement.

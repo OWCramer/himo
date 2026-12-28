@@ -31,7 +31,7 @@ export function perFile<T>(read: (path: string) => T): (path: string) => T | und
 }
 
 /** A Windows program's headers and sections, read a part at a time (a game's .exe is large). */
-interface Pe { built: number; bits64: boolean; at(rva: number, length: number): Buffer; exports: [number, number]; resources: [number, number] }
+interface Pe { built: number; bits64: boolean; at(rva: number, length: number): Buffer; exports: [number, number]; imports: [number, number]; resources: [number, number] }
 function withPe<T>(path: string, use: (pe: Pe) => T): T {
   const fd = openSync(path, 'r')
   try {
@@ -49,7 +49,7 @@ function withPe<T>(path: string, use: (pe: Pe) => T): T {
     const table = read(start + 24 + head.readUInt16LE(20), count * 40)
     const sections = Array.from({ length: Math.floor(table.length / 40) }, (_, i) => ({ rva: table.readUInt32LE(i * 40 + 12), size: table.readUInt32LE(i * 40 + 16), raw: table.readUInt32LE(i * 40 + 20) }))
     return use({
-      built: head.readUInt32LE(8), bits64, exports: dir(0), resources: dir(2),
+      built: head.readUInt32LE(8), bits64, exports: dir(0), imports: dir(1), resources: dir(2),
       at(rva, length) {
         const s = sections.find((x) => rva >= x.rva && rva < x.rva + x.size)
         return s ? read(s.raw + rva - s.rva, Math.min(length, s.size - (rva - s.rva), 64 * 1024 * 1024)) : Buffer.alloc(0)
@@ -57,6 +57,20 @@ function withPe<T>(path: string, use: (pe: Pe) => T): T {
     })
   } finally { closeSync(fd) }
 }
+
+/** Whether a program is 64-bit, and the .dll files Windows loads for it at its start (in lower case). */
+export const programInfo = perFile((path): { bits64: boolean; imports: string[] } => withPe(path, (pe) => {
+  const imports: string[] = []
+  const table = pe.at(pe.imports[0], Math.max(pe.imports[1], 20))
+  for (let i = 0; i + 20 <= table.length; i += 20) {
+    const at = table.readUInt32LE(i + 12)
+    if (!at) break
+    const name = pe.at(at, 260)
+    const end = name.indexOf(0)
+    imports.push(name.toString('latin1', 0, end < 0 ? 0 : end).toLowerCase())
+  }
+  return { bits64: pe.bits64, imports }
+}))
 
 /** A program's file version, "1.10.163.0". */
 export const fileVersion = perFile((path): string | undefined => withPe(path, (pe) => {

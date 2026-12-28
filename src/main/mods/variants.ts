@@ -3,6 +3,7 @@
 // https://mozilla.org/MPL/2.0/.
 
 import type { InstalledMod, VariantGroup } from '@shared/types'
+import { reloadedDirs } from './reloaded'
 
 /**
  * Mods that come with versions of the same thing, meant to be used one at a time ("includes
@@ -145,6 +146,8 @@ export function differences(names: string[]): string[] | null {
 
 /** Folders for a runtime or platform: a program's builds, which it picks from itself. */
 const BUILD_FOLDER = /^(net(standard|coreapp)?\d[\d.]*|net\d+-\w+|x86|x64|x86_64|amd64|arm64|aarch64|win(32|64|-x64|-x86|-arm64)?|linux(64|-x64)?|mac(os)?|osx|32-?bit|64-?bit|bin|lib|runtimes?|native|managed)$/i
+/** How games name their own folders: levels of detail, and models by number (np1300, pl0100). */
+const GAME_FOLDER = /^(lod_?\d+|[a-z]{1,3}\d{3,})$/i
 /** Files a program is made of, rather than a mod's content: the same names in two folders don't
  *  make them versions of each other. */
 const PROGRAM_FILE = /\.(dll|so|dylib|exe|pdb|xml|json|config|deps|runtimeconfig|ini|txt|md|log|cfg|toml|yaml|yml)$/i
@@ -164,9 +167,12 @@ function siblingFolders(files: string[]): VariantGroup[] {
     }
   }
   const out: VariantGroup[] = []
+  const whole = reloadedDirs(files)
   for (const [parent, kids] of tree) {
     if (kids.size < 2) continue
-    const names = [...kids.keys()].filter((n) => !BUILD_FOLDER.test(n))
+    // A Reloaded-II mod's own folders are how its game keeps things: 2k and 4k textures, one for each model.
+    if (whole.some((d) => d === '' || parent === d || parent.startsWith(`${d}/`))) continue
+    const names = [...kids.keys()].filter((n) => !BUILD_FOLDER.test(n) && !GAME_FOLDER.test(n))
     // Folders are versions of each other when most of what's in them has the same names.
     const alike = names.filter((a) => names.some((b) => b !== a && overlap(kids.get(a)!, kids.get(b)!) >= 0.5))
     if (alike.length < 2) continue

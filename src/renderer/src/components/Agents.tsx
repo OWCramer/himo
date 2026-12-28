@@ -95,7 +95,7 @@ export function AgentAccessRows() {
       <div className="flex items-center gap-4 px-4 py-3.5">
         <div className="min-w-0 flex-1">
           <div className="text-sm font-medium">Let AI agents use Himo</div>
-          <div className="mt-0.5 text-xs text-muted">Agents on this PC, like Claude Code and Codex, can see your games and mods, search the mod sites, and install, update, turn off and remove mods for you. Himo has to be open.</div>
+          <div className="mt-0.5 text-xs text-muted">Agents on this PC, like Claude Code and Codex, can see your games and mods, search the mod sites, and install, update, turn off and remove mods for you. Himo opens when one needs it.</div>
         </div>
         <Switch label="Let AI agents use Himo" checked={!!a?.on} disabled={busy || !a} onChange={(on) => void act(() => himo.setAgentAccess({ on }))} />
       </div>

@@ -135,6 +135,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
       <DeployBar detail={detail} busy={busy} onDeploy={() => run('deploy', () => himo.deploy(game.id), 'Deployed.')} onPurge={() => run('purge', () => himo.purge(game.id), 'Mods removed from the game.')} onInstallFile={installFile} onInstallLink={() => setLinking(true)} />
       <LinkInstall gameId={game.id} open={linking} onClose={() => setLinking(false)} />
       <UpdatesBar gameId={game.id} count={Object.keys(detail.updates).length} />
+      {detail.reloaded && !detail.reloaded.withGame && (
+        <Card className="flex items-center gap-2 px-4 py-3 text-sm">
+          <AlertTriangle className="size-4 shrink-0 text-warn" />
+          <span className="min-w-0 flex-1">These mods only load when you start the game from Reloaded-II.</span>
+          <Button size="sm" onClick={() => void fixRequirement({ name: 'Reloaded-II', loader: 'reloaded' })}>Load Them from Steam Too</Button>
+        </Card>
+      )}
       {detail.bethesda && <Setup info={detail.bethesda} detail={detail} />}
 
       <Card className="overflow-hidden">
@@ -181,6 +188,12 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn" title={detail.notLoaded[m.key]!.flatMap((l) => l.files).slice(0, 20).join('\n')}>
                   <AlertTriangle className="size-3.5 shrink-0" />
                   <span className="truncate">The game won’t load {plural(detail.notLoaded[m.key]!.reduce((n, l) => n + l.files.length, 0), 'file')} from where {detail.notLoaded[m.key]!.reduce((n, l) => n + l.files.length, 0) === 1 ? 'it is' : 'they are'}. Belongs in {detail.notLoaded[m.key]!.map((l) => l.belongs).join(', ')}</span>
+                </div>
+              )}
+              {detail.blocked?.[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn" title={detail.blocked[m.key]}>
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">{detail.blocked[m.key]}</span>
                 </div>
               )}
               {detail.notSetUp?.[m.key] && (

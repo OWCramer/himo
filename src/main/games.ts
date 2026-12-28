@@ -17,6 +17,7 @@ import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, goTogether, PICK_ONE, variantsToPick } from './mods/variants'
 import { ofPage, onePackage, replacedBy } from './mods/same'
 import { besideExe, pakDocs, unrealExeFolder, unrealGame } from './mods/layout'
+import { adopt, appIn, gameExe, plan, reloadedDirs, reloadedHome, reloadedInStep, startsWithGame, syncReloaded } from './mods/reloaded'
 import { enabledFiles, isBlueprintMod, outfitIds, placeUnreal, strays } from './mods/unreal'
 import { perFile } from './bethesda/versions'
 import { isRunning, patiently } from './files'
@@ -153,7 +154,9 @@ export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
   const engine = engineOf(e.game.installPath)
-  const locations = Object.fromEntries(state.mods.map((m) => [m.key, commonFolder(e.folder.files(m.key))]))
+  const home = reloadedHome()
+  const inReloaded = home && state.mods.some((m) => reloadedDirs(e.folder.files(m.key)).length) ? plan(e.folder, state, home) : undefined
+  const locations = Object.fromEntries(state.mods.map((m) => [m.key, reloadedDirs(e.folder.files(m.key)).length ? 'Reloaded-II’s Mods' : commonFolder(e.folder.files(m.key))]))
   // Unreal games only load .pak mods from under Content/Paks, and .dll ones from beside the real .exe.
   const exeFolder = engine.unreal ? unrealExeFolder(e.game.installPath) : undefined
   const misplaced: Record<string, string> = {}
@@ -167,7 +170,7 @@ export function detail(id: string): GameDetail {
   }
   const unreal = engine.unreal ? unrealGame(e.game.installPath, toGame(id).profile, e.folder.scripts().scripts) : undefined
   const notLoaded: GameDetail['notLoaded'] = {}
-  if (unreal) for (const m of state.mods) { const lost = m.enabled ? strays(e.folder.activeFiles(m), unreal) : []; if (lost.length) notLoaded[m.key] = lost }
+  if (unreal) for (const m of state.mods) { const lost = m.enabled ? strays(e.folder.gameFiles(m), unreal) : []; if (lost.length) notLoaded[m.key] = lost }
   const profiles = currentProfiles(state)
   // Counted from the disk: the user may have added or deleted files in a mod's folder.
   const onDisk = new Map(state.mods.map((m) => [m.key, e.folder.files(m.key)]))
@@ -180,14 +183,18 @@ export function detail(id: string): GameDetail {
   const b = bethesdaOf(id)
   const bethesda = b ? setupInfo(look(e.folder, state, b.game, b.file), b.file, b.ini) : undefined
   const updates = updatesFor(id, state.mods)
+  const deployed = deployState(e.folder, state)
+  const app = home && inReloaded ? appIn(home, e.game.installPath) : null
   return {
     game: toGame(id),
     mods: [...state.mods].map((m) => ({ ...m, files: onDisk.get(m.key)!.filter((f) => !(m.off ?? []).includes(f)).length })).sort((a, b) => b.priority - a.priority),
     variants,
     profiles: { active: profiles.active, list: profiles.list.map((p) => ({ id: p.id, name: p.name, enabled: p.mods.filter((m) => m.enabled).length })) },
-    deploy: deployState(e.folder, state),
+    deploy: home && deployed.inSync && !reloadedInStep(e.folder, state, inReloaded ?? plan(e.folder, state, home), home) ? { ...deployed, inSync: false } : deployed,
     engine,
-    unmet: unmetRequirements(e.folder, state.mods, engine),
+    unmet: unmetRequirements(e.folder, state.mods, engine, state),
+    reloaded: inReloaded?.use.length ? { withGame: !!app && startsWithGame(app.exe) } : undefined,
+    blocked: inReloaded?.blocked ?? {},
     locations,
     misplaced,
     notLoaded,
@@ -233,6 +240,12 @@ function bethesdaOf(id: string): { game: BethesdaGame; file: string | null; ini:
     ini: folders && game.looseIni ? join(folders.documents, 'My Games', game.looseIni.dir, game.looseIni.file) : null,
   }
 }
+
+// So does Reloaded-II, which has its mods in a folder of its own.
+afterDeploy.push((folder, state) => {
+  const e = [...entries.values()].find((x) => x.folder.root === folder.root)
+  if (e) syncReloaded(folder, state, e.game.name)
+})
 
 // plugins.txt follows every deploy and purge.
 afterDeploy.push((folder, state) => {
@@ -713,6 +726,7 @@ export function moveMod(id: string, key: string, folder: string, remember: boole
     const deployed = !!state.deployment
     if (deployed) state = purge(f, state)
     const files = f.files(key)
+    if (reloadedDirs(files).length) throw new Error('Reloaded-II loads this mod from its own folder, so it can’t be moved.')
     const base = commonFolder(files)
     const dir = f.modDir(key)
     // In an order where no file lands on one that hasn't moved yet (Foo/a to Foo/Foo/a, where the mod
@@ -772,6 +786,7 @@ export function layAgain(id: string): Promise<number | 'later'> {
     const plan = new Map<string, Map<string, string>>()
     for (const m of state.mods.filter((x) => !x.loader)) {
       const files = f.files(m.key)
+      if (reloadedDirs(files).length) continue
       const has = new Set(files.map((x) => x.toLowerCase()))
       let to: Map<string, string> | null
       try { to = placeUnreal(files, unreal, { name: m.modName ?? m.name, taken, blueprint: (x) => isBlueprintMod(join(f.modDir(m.key), ...x.split('/'))) }) } catch { continue }
@@ -809,6 +824,42 @@ export function layAgain(id: string): Promise<number | 'later'> {
     }
     notify('game-changed', id)
     return plan.size
+  })
+}
+
+/**
+ * Reloaded-II mods from before Himo knew them: ones linked into Reloaded-II by hand are taken over as they are,
+ * and ones an older Himo put loose in the game's folder come out of it, to where they're loaded. Once for each
+ * game; says how many came out, or 'later' while the game is running.
+ */
+export function settleReloaded(id: string): Promise<number | 'later'> {
+  return serial(id, () => {
+    const f = folderOf(id)
+    let state = f.load()
+    if (!state.reloaded) {
+      state = { ...(adopt(f, state) ?? state), reloaded: true }
+      f.save(state)
+      notify('game-changed', id)
+    }
+    const theirs = new Set(state.mods.filter((m) => reloadedDirs(f.files(m.key)).length).map((m) => m.key))
+    const loose = new Set((state.deployment?.files ?? []).filter((x) => theirs.has(x.mod)).map((x) => x.mod))
+    if (!loose.size) return 0
+    const home = reloadedHome()
+    const exe = (home && appIn(home, f.install)?.exe) ?? gameExe(f.install, [])
+    if (exe && isRunning(exe)) return 'later'
+    deploy(f, state)
+    notify('game-changed', id)
+    return loose.size
+  })
+}
+
+/** Puts Reloaded-II in step with a game's mods, once it's been set up. */
+export function redeploy(id: string): Promise<void> {
+  return serial(id, () => {
+    const f = folderOf(id)
+    const state = f.load()
+    if (state.deployment || settings().autoDeploy) deploy(f, state)
+    notify('game-changed', id)
   })
 }
 

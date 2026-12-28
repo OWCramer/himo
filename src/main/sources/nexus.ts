@@ -412,17 +412,19 @@ export async function nexusPages(domain: string, modIds: string[]): Promise<Map<
   return new Map(ids.map((id) => [id, { name: data.names?.nodes.find((n) => String(n.modId) === id)?.name, files: toFiles((data[`m${id}`] as GqlFile[] | undefined) ?? []) }]))
 }
 
-/** The paths inside each of a mod's files, as Nexus lists them (none for a mod with very many). */
+/** The paths inside each of a mod's files, as Nexus lists them, 500 at a time (none for a mod with very many). */
 async function modContents(gameId: number, modId: string): Promise<Record<string, string[]>> {
-  const most = 500
-  const data = await gql<{ modFileContents: { totalCount: number; nodes: Array<{ fileId: number; filePath: string }> } }>(
-    'query($f: ModFileContentSearchFilter, $n: Int){ modFileContents(filter: $f, count: $n){ totalCount nodes { fileId filePath } } }',
-    { f: { modId: [{ value: Number(modId), op: 'EQUALS' }], gameId: [{ value: gameId, op: 'EQUALS' }] }, n: most },
-  )
-  const out: Record<string, string[]> = {}
-  if (data.modFileContents.totalCount > most) return out
-  for (const n of data.modFileContents.nodes) (out[String(n.fileId)] ??= []).push(n.filePath.replaceAll('\\', '/'))
-  return out
+  const page = 500
+  const get = async (offset: number) => (await gql<{ modFileContents: { totalCount: number; nodes: Array<{ fileId: number; filePath: string }> } }>(
+    'query($f: ModFileContentSearchFilter, $n: Int, $o: Int){ modFileContents(filter: $f, count: $n, offset: $o){ totalCount nodes { fileId filePath } } }',
+    { f: { modId: [{ value: Number(modId), op: 'EQUALS' }], gameId: [{ value: gameId, op: 'EQUALS' }] }, n: page, o: offset },
+  )).modFileContents
+  const first = await get(0)
+  if (first.totalCount > page * 12) return {}
+  const rest = await Promise.all(Array.from({ length: Math.max(0, Math.ceil(first.totalCount / page) - 1) }, (_, i) => get((i + 1) * page)))
+  const out: Record<string, Set<string>> = {}
+  for (const n of [first, ...rest].flatMap((p) => p.nodes)) (out[String(n.fileId)] ??= new Set()).add(n.filePath.replaceAll('\\', '/'))
+  return Object.fromEntries(Object.entries(out).map(([id, paths]) => [id, [...paths]]))
 }
 
 /** A game's categories and how many mods each has. */

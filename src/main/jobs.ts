@@ -3,21 +3,23 @@
 // https://mozilla.org/MPL/2.0/.
 
 import { createHash, randomUUID } from 'node:crypto'
-import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { basename, dirname, join } from 'node:path'
 import { LOADER_NAMES, SOURCE_NAMES, type InstalledMod, type InstallerChoices, type Job, type Loader, type ModInstaller, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
 import { installerLeft } from './bethesda/setup'
 import { fileVersion, madeFor } from './bethesda/versions'
 import { LOADER_RELEASES, ue4ssFolder } from './loaders'
-import { sourceOn } from './store'
+import { devEnv, readJson, sourceOn, writeJson } from './store'
 import { friendlyError } from './errors'
 import { removeTree } from './files'
 import { extract, isArchive, isLaterPart } from './archive'
 import { download, DownloadError, hashFile, resolveHost, safeFileName } from './download/downloader'
-import { addMod, bethesdaHere, envFor, folderOf, localGame, modEdited, serial, toGame } from './games'
+import { addMod, bethesdaHere, envFor, folderOf, localGame, modEdited, redeploy, serial, toGame } from './games'
 import { deploy } from './mods/deploy'
 import { decide, findInstaller, lay, optionImage, recall, type Env, type Given, type Installer } from './mods/fomod'
-import { pakDocs, resolveCaseInsensitive } from './mods/layout'
+import { pakDocs, resolveCaseInsensitive, strayDocs } from './mods/layout'
+import { addApp, BOOTSTRAPPER, LIBRARIES, librariesMissing, reloadedDirs, reloadedHome, reloadedIn, runtimeHere, runtimeNeeded, settingsFile, starter, startsWithGame } from './mods/reloaded'
 import { ofPage, othersOf, replacedBy } from './mods/same'
 import { newKey } from './mods/staging'
 import { othersOff, versionsIn } from './mods/variants'
@@ -371,7 +373,9 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     }
     // A readme beside .pak files stays in the mod's own folder: the game has no use for it. With one
     // of the mod's versions chosen, the others stay out as well.
+    // Nor of the readme and licences beside any other mod's files.
     let off = pakDocs(folder.files(key))
+    if (!off.length && !loader && !resolved.installer) off = strayDocs(folder.files(key))
     if (variant) {
       try { off = [...new Set([...off, ...othersOff(folder.files(key), variant, versionsIn(folder.files(key)))])] } catch (e) { folder.removeMod(key); throw e }
     }
@@ -389,7 +393,7 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       version: resolved.version,
       author: resolved.author,
       url: resolved.url,
-      enabled: true,
+      enabled: extra.off !== '1',
       priority: 0,
       installedAt: new Date().toISOString(),
       files,
@@ -405,11 +409,147 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
       r.job.placed = [...(r.job.placed ?? []), { key, replaced: old?.key }]
       r.job.replaced = old && { key: old.key, name: old.modName ?? old.name, fileId: old.fileId, fileName: old.fileName, version: old.version }
     })
+    if (mod.enabled && !(resolved.sourceId in OF_RELOADED) && reloadedDirs(folder.files(key)).length) await addLibraries(r, gameId)
   } finally {
     for (const p of partials) writing.delete(p)
     // What's left of it goes at the next start, if it can't now: the mod is in (or its own error matters more).
     try { removeTree(work) } catch (e) { console.warn('Work folder:', (e as Error).message) }
   }
+}
+
+/** The releases of Reloaded-II's libraries, by what they're installed as. */
+const OF_RELOADED: Record<string, string> = Object.fromEntries(Object.entries(LIBRARIES).map(([id, l]) => [`https://github.com/${l.repo}/releases/tag/${l.tag}`, id]))
+
+/** Installs the libraries a game's Reloaded-II mods need and don't have, as part of a job. What can't be is
+ *  said on the mod that needs it, so it never fails the install. */
+async function addLibraries(r: Running, gameId: string): Promise<void> {
+  const next = (needing.get(gameId) ?? Promise.resolve()).catch(() => {}).then(async () => {
+    const { title, modKey, replaced } = r.job
+    const tried = new Set<string>()
+    try {
+      // A library can need another.
+      for (let id: string | undefined; (id = librariesMissing(folderOf(gameId), folderOf(gameId).load()).find((x) => !tried.has(x)));) {
+        tried.add(id)
+        const l = LIBRARIES[id]!
+        r.abort.signal.throwIfAborted()
+        update(r.job, { title: l.name })
+        const url = `https://github.com/${l.repo}`
+        await stageDownloads(r, gameId, 'link', { sourceId: `${url}/releases/tag/${l.tag}`, name: l.name, version: l.version, author: l.repo.split('/')[0], url, downloads: [{ host: 'direct', url: `${url}/releases/download/${l.tag}/${l.asset}`, name: l.asset, sha256: l.sha256 }], hints: {} }, undefined, true)
+      }
+    } catch (e) { console.warn('Reloaded-II libraries:', (e as Error).message) } finally {
+      Object.assign(r.job, { modKey, replaced })
+      update(r.job, { title })
+    }
+  })
+  needing.set(gameId, next)
+  await next
+}
+
+const run = (file: string, args: string[]): Promise<number> => new Promise((done, fail) => {
+  execFile(file, args, { windowsHide: true }, (e) => { if (e && typeof e.code !== 'number') fail(e); else done(e ? (e.code as unknown as number) : 0) })
+})
+
+/** Microsoft's .NET Desktop Runtime, from Microsoft: its installer asks for an administrator's yes itself. */
+async function installRuntime(r: Running, major: number, work: string): Promise<void> {
+  update(r.job, { status: 'downloading', message: undefined, title: `.NET ${major} Desktop Runtime` })
+  const res = await fetch(`https://builds.dotnet.microsoft.com/dotnet/release-metadata/${major}.0/releases.json`, { signal: AbortSignal.any([r.abort.signal, AbortSignal.timeout(60_000)]) })
+  if (!res.ok) throw new Error(`Microsoft’s list of .NET versions couldn’t be fetched (${res.status}). Try again later.`)
+  const { releases } = (await res.json()) as { releases: Array<{ windowsdesktop?: { files?: Array<{ name: string; url: string; hash: string }> } }> }
+  const file = releases.flatMap((x) => x.windowsdesktop?.files ?? []).find((f) => f.name === 'windowsdesktop-runtime-win-x64.exe')
+  if (!file || !/^https:\/\/([\w-]+\.)*(microsoft\.com|visualstudio\.com)\//i.test(file.url)) throw new Error(`Microsoft has no .NET ${major} Desktop Runtime to download.`)
+  const got = await download('direct', file.url, join(work, 'dotnet.part'), (w, t) => update(r.job, { status: 'downloading', written: w, total: t }, false), r.abort.signal)
+  if ((await hashFile(got.file, 'sha512')) !== file.hash.toLowerCase()) throw new Error('The .NET Desktop Runtime didn’t match its checksum, so it wasn’t installed.')
+  const exe = join(work, 'windowsdesktop-runtime-win-x64.exe')
+  renameSync(got.file, exe)
+  update(r.job, { status: 'installing', message: 'Windows asks whether .NET may be installed: say yes there' })
+  const code = await run(exe, ['/install', '/passive', '/norestart'])
+  if (!runtimeHere(major)) throw new Error([1602, 1223].includes(code) ? `Reloaded-II needs Microsoft’s .NET ${major} Desktop Runtime, and its installation was cancelled.` : `Microsoft’s .NET ${major} Desktop Runtime didn’t install (${code}). Install it from dotnet.microsoft.com, then try again.`)
+}
+
+/** Installs Reloaded-II, if it isn't here, and has it start with the game. */
+export function trackedReloaded(gameId: string): { id: string; done: Promise<boolean> } {
+  const what = `reloaded|${gameId}`
+  const same = already(what)
+  if (same) return same
+  const r = start(gameId, 'Installing Reloaded-II')
+  r.what = what
+  const done = (async () => {
+    const folder = folderOf(gameId)
+    const work = join(folder.root, `.work-${randomUUID().slice(0, 8)}`)
+    try {
+      const file = settingsFile()
+      if (!file || (process.platform !== 'win32' && !devEnv('HIMO_STEAM_ROOT'))) throw new Error('Himo can only set up Reloaded-II on Windows. Its own site says how to use it elsewhere: reloaded-project.github.io/Reloaded-II')
+      mkdirSync(work, { recursive: true })
+      let home = reloadedHome()
+      // The runtime first: with a no to it, nothing is left half done.
+      const needs = home ? runtimeNeeded(home) : { major: 9, here: runtimeHere(9) }
+      if (!needs.here) await installRuntime(r, needs.major, work)
+      update(r.job, { title: LOADER_NAMES.reloaded, message: undefined })
+      if (!home) {
+        await placeReloaded(r, join(dirname(folder.root), 'Reloaded-II'), file, work)
+        home = reloadedHome()
+        if (!home) throw new Error('Reloaded-II didn’t install as it should. Try again.')
+      }
+      update(r.job, { status: 'installing', message: undefined })
+      const mods = folder.load().mods
+      const app = addApp(home, folder.install, toGame(gameId).name, mods.flatMap((m) => reloadedIn(folder.modDir(m.key), folder.files(m.key))).flatMap((m) => m.apps))
+      const at = app && !startsWithGame(app.exe) ? starter(app.exe) : null
+      if (app && at) {
+        const unpacked = join(work, 'starter')
+        const beside = join(unpacked, dirname(app.exe).slice(folder.install.length).replace(/^[\\/]+/, ''))
+        mkdirSync(join(beside, at.asiDir), { recursive: true })
+        copyFileSync(join(home.dir, 'Loader', at.bits === 64 ? 'X64' : 'X86', 'Bootstrapper', 'Reloaded.Mod.Loader.Bootstrapper.dll'), join(beside, at.asiDir, BOOTSTRAPPER))
+        if (at.loader) {
+          const asi = join(work, 'asi')
+          mkdirSync(asi)
+          await extract(join(home.dir, 'Loader', 'Asi', 'UltimateAsiLoader.7z'), asi, () => {}, r.abort.signal)
+          copyFileSync(join(asi, `ASILoader${at.bits}.dll`), join(beside, at.loader))
+        }
+        const key = newKey()
+        const { files } = folder.stageWith((target) => { cpSync(unpacked, target, { recursive: true }); return at.loader ? 2 : 1 }, key)
+        const rel = LOADER_RELEASES.reloaded
+        await addMod(gameId, { key, source: 'link', sourceId: `${rel.url}/releases/tag/${rel.tag}`, name: 'Reloaded-II (starts with the game)', version: rel.tag, author: 'Reloaded-Project', url: rel.url, enabled: true, priority: 0, installedAt: new Date().toISOString(), files, loader: 'reloaded' }, mods.find((m) => m.loader === 'reloaded')?.key)
+        // Started by the game, its own launcher mustn't start it a second time.
+        writeJson(app.file, { ...readJson(app.file, app.config), DontInject: true })
+      }
+      await addLibraries(r, gameId)
+      await redeploy(gameId)
+      finish(r, { status: 'done' })
+      return true
+    } catch (e) {
+      finish(r, r.abort.signal.aborted ? { status: 'cancelled' } : { status: 'failed', error: friendlyError(e) })
+      return false
+    } finally { try { removeTree(work) } catch { /* the next start */ } }
+  })()
+  r.done = done
+  return { id: r.job.id, done }
+}
+
+/** Reloaded-II's own files, in a folder of its own, with the settings its launcher would write. */
+async function placeReloaded(r: Running, dir: string, settings: string, work: string): Promise<void> {
+  if (!existsSync(join(dir, 'Reloaded-II.exe'))) {
+    if (existsSync(dir) && readdirSync(dir).length) throw new Error(`There’s a folder at ${dir} that isn’t Reloaded-II’s. Move it, then try again.`)
+    const rel = LOADER_RELEASES.reloaded
+    const got = await download('direct', `${rel.url}/releases/download/${rel.tag}/${rel.asset}`, join(work, 'reloaded.part'), (w, t) => update(r.job, { status: 'downloading', written: w, total: t }, false), r.abort.signal)
+    if ((await hashFile(got.file)) !== rel.sha256) throw new Error('Reloaded-II didn’t match its checksum, so it wasn’t installed.')
+    const zip = join(work, rel.asset)
+    renameSync(got.file, zip)
+    update(r.job, { status: 'extracting', written: 0, total: 1 })
+    const unpacked = join(work, 'reloaded')
+    mkdirSync(unpacked)
+    await extract(zip, unpacked, (f) => update(r.job, { written: f, total: 1 }, false), r.abort.signal)
+    if (existsSync(dir)) rmdirSync(dir)
+    renameSync(unpacked, dir)
+  }
+  const at = (...p: string[]): string => join(dir, ...p)
+  for (const d of [at('Apps'), at('Mods'), at('Plugins'), at('User', 'Mods'), at('User', 'Misc')]) mkdirSync(d, { recursive: true })
+  const loader = (bits: string): { l: string; b: string } => ({ l: at('Loader', bits, 'Reloaded.Mod.Loader.dll'), b: at('Loader', bits, 'Bootstrapper', 'Reloaded.Mod.Loader.Bootstrapper.dll') })
+  writeJson(settings, {
+    ...readJson(settings, {}),
+    LoaderPath32: loader('X86').l, LoaderPath64: loader('X64').l, LauncherPath: at('Reloaded-II.exe'), Bootstrapper32Path: loader('X86').b, Bootstrapper64Path: loader('X64').b,
+    ApplicationConfigDirectory: at('Apps'), ModConfigDirectory: at('Mods'), ModUserConfigDirectory: at('User', 'Mods'), MiscConfigDirectory: at('User', 'Misc'), PluginConfigDirectory: at('Plugins'),
+    EnabledPlugins: [], LanguageFile: 'en-GB.xaml', ThemeFile: 'Default.xaml', FirstLaunch: false, ShowConsole: false,
+  })
 }
 
 /** Bytes a second over the last few seconds of a download, given how much of it there is so far. */
@@ -512,6 +652,7 @@ export function trackedLink(gameId: string, url: string, extra: Record<string, s
 /** Installs a mod loader (BepInEx, MelonLoader) from its project's releases, as a mod Himo
  *  manages: turning it off or removing it takes it out of the game again. */
 export function trackedLoader(gameId: string, loader: Loader): { id: string; done: Promise<boolean> } {
+  if (loader === 'reloaded') return trackedReloaded(gameId)
   const what = `${gameId}|loader|${loader}`
   const same = already(what)
   if (same) return same
@@ -659,7 +800,7 @@ export async function trackedWithRequirements(gameId: string, source: RemoteSour
     if (r) onJob(r.job)
     return t.done
   }
-  const agent: Record<string, string> = extra.agent ? { agent: extra.agent } : {}
+  const agent: Record<string, string> = { ...(extra.agent ? { agent: extra.agent } : {}), ...(extra.off ? { off: extra.off } : {}) }
   for (const q of requirements.filter(canInstall)) {
     if (q.loader) await follow(trackedLoader(gameId, q.loader))
     else if (q.source && q.modId) await follow(trackedInstall(gameId, q.source, q.modId, undefined, agent))

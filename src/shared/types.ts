@@ -106,13 +106,14 @@ export interface ModFile {
 }
 
 /** A mod loader Himo can install from its project's own releases. */
-export type Loader = 'bepinex5' | 'bepinex6' | 'melonloader' | 'ue4ss'
+export type Loader = 'bepinex5' | 'bepinex6' | 'melonloader' | 'ue4ss' | 'reloaded'
 
 export const LOADER_NAMES: Record<Loader, string> = {
   bepinex5: 'BepInEx 5',
   bepinex6: 'BepInEx 6 (IL2CPP)',
   melonloader: 'MelonLoader',
   ue4ss: 'UE4SS',
+  reloaded: 'Reloaded-II',
 }
 
 /** Something a mod needs: another mod, a mod loader, or something from another site. */
@@ -143,6 +144,8 @@ export interface GameEngine {
   unreal?: string
   /** UE4SS (Unreal's script loader) is in the game's Binaries folder. */
   ue4ss?: boolean
+  /** Reloaded-II is on this computer and can run (it's one program for all games). */
+  reloaded?: boolean
   /** A Ren'Py game (visual novels): its files are in game/, often packed in .rpa archives. */
   renpy?: boolean
 }
@@ -292,6 +295,10 @@ export interface GameDetail {
   misplaced: Record<string, string>
   /** Files of an Unreal game's mods that are on, where neither the game nor a loader reads them, and where that kind belongs, by key. */
   notLoaded: Record<string, Array<{ files: string[]; belongs: string }>>
+  /** For a game with Reloaded-II mods on: whether it starts with the game, or the game has to be started from it. */
+  reloaded?: { withGame: boolean }
+  /** Why a mod that's on isn't in use, by key. */
+  blocked: Record<string, string>
   /** Newer versions found for its mods, by key. */
   updates: Record<string, ModUpdate>
   /** Mods that come with look-alike versions of the same thing side by side (white and black

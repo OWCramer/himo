@@ -9,6 +9,7 @@ import type { GameProfile, InstalledMod, Profiles } from '@shared/types'
 import { writeJson } from '../store'
 import { patiently, removeTree } from '../files'
 import { planLayout, unrealGame, unrealProject, type LayoutHints } from './layout'
+import { reloadedDirs } from './reloaded'
 import { enabledFiles } from './unreal'
 
 /**
@@ -51,6 +52,8 @@ export interface GameState {
   profiles?: Profiles
   /** Which of Himo's ways of laying out an Unreal game's mods these have been through (games.ts, layAgain). */
   layout?: number
+  /** Set once mods linked into Reloaded-II by hand were taken over (reloaded.ts, adopt). */
+  reloaded?: boolean
 }
 
 export class GameFolder {
@@ -74,10 +77,10 @@ export class GameFolder {
   }
 
   load(): GameState {
-    if (!existsSync(this.stateFile)) return { mods: [], deployment: null }
+    if (!existsSync(this.stateFile)) return { mods: [], deployment: null, reloaded: true }
     try {
       const state = JSON.parse(readFileSync(this.stateFile, 'utf8')) as GameState
-      return { mods: state.mods ?? [], deployment: state.deployment ?? null, ...(state.profiles?.list?.length ? { profiles: state.profiles } : {}), ...(state.layout ? { layout: state.layout } : {}) }
+      return { mods: state.mods ?? [], deployment: state.deployment ?? null, ...(state.profiles?.list?.length ? { profiles: state.profiles } : {}), ...(state.layout ? { layout: state.layout } : {}), ...(state.reloaded || !state.mods?.length ? { reloaded: true } : {}) }
     } catch {
       // Unreadable (a crash mid-write, a bad edit): set it aside rather than lose track of
       // every mod and the game files they replaced.
@@ -99,13 +102,20 @@ export class GameFolder {
    *  now (read from the disk, so a file the user deleted there counts too). */
   signature(state: GameState): string {
     // The same text as before files could be turned off, so existing deployments still match.
-    return this.enabledInOrder(state).map((m) => `${m.key}:${this.activeFiles(m).length}:${m.installedAt}${m.off?.length ? `:off${m.off.length}` : ''}`).join('|')
+    // Reloaded-II's mods don't go into the game (reloaded.ts looks after those).
+    return this.enabledInOrder(state).map((m) => ({ m, files: this.files(m.key) })).filter(({ files }) => !reloadedDirs(files).length).map(({ m, files }) => `${m.key}:${this.activeFiles(m, files).length}:${m.installedAt}${m.off?.length ? `:off${m.off.length}` : ''}`).join('|')
   }
 
-  /** The mod's files that go into the game: all but those the user turned off. */
-  activeFiles(mod: InstalledMod): string[] {
+  /** The mod's files that are in use: all but those the user turned off. */
+  activeFiles(mod: InstalledMod, files = this.files(mod.key)): string[] {
     const off = new Set(mod.off ?? [])
-    return this.files(mod.key).filter((f) => !off.has(f))
+    return files.filter((f) => !off.has(f))
+  }
+
+  /** The mod's files that go into the game's folder: none of a Reloaded-II mod's, which it loads from a folder of its own. */
+  gameFiles(mod: InstalledMod): string[] {
+    const files = this.files(mod.key)
+    return reloadedDirs(files).length ? [] : this.activeFiles(mod, files)
   }
 
   /** Files of a mod's folder, relative to it with forward slashes. */
