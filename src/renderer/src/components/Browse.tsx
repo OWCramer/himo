@@ -102,7 +102,8 @@ function ModCard({ mod, installed, onOpen }: { mod: ModSummary; installed: boole
           : <div className="flex size-full items-center justify-center p-4 text-center text-sm font-semibold text-faint">{mod.name}</div>}
         <div className="absolute top-2 right-2 flex gap-1">
           {mod.adult && <Badge tone="warn">18+</Badge>}
-          {installed && <Badge tone="ok">Installed</Badge>}
+          {mod.dlc && mod.dlc.state !== 'installed' && <Badge>{mod.dlc.state === 'off' ? 'Off in Steam' : 'Steam DLC'}</Badge>}
+          {(installed || mod.dlc?.state === 'installed') && <Badge tone="ok">{installed ? 'Installed' : 'Installed by Steam'}</Badge>}
         </div>
       </div>
       <div className="flex flex-1 flex-col gap-1 p-3">

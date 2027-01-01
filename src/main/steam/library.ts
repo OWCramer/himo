@@ -5,10 +5,11 @@
 import { execFile } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 import { block, parseVdf, str } from './vdf'
 import { devEnv, windowsProgram } from '../store'
+import type { SteamDlc } from '@shared/types'
 
 /** A Steam install: the native one, or one inside a CrossOver/Whisky bottle on macOS. */
 export interface SteamRoot {
@@ -130,6 +131,22 @@ export function readManifest(library: string, file: string, root: SteamRoot): St
     bottle: root.bottle,
     steamRoot: root.path,
   }
+}
+
+/**
+ * Whether one of a Steam game's DLCs is installed, from the game's manifest as it is now: each depot
+ * there names the DLC it belongs to, and the ones switched off in Steam are listed apart.
+ */
+export function dlcState(installPath: string, appId: number, dlc: number): SteamDlc['state'] {
+  let dir = dirname(installPath)
+  while (basename(dir).toLowerCase() !== 'steamapps') { if (dir === dirname(dir)) return undefined; dir = dirname(dir) }
+  let text: string
+  try { text = readFileSync(join(dir, `appmanifest_${appId}.acf`), 'utf8') } catch { return undefined }
+  const state = block(parseVdf(text), 'AppState')
+  if (!state) return undefined
+  if ((str(state, 'UserConfig', 'DisabledDLC') ?? '').split(',').some((id) => Number(id) === dlc)) return 'off'
+  const depots = Object.values(block(state, 'InstalledDepots') ?? {})
+  return depots.some((d) => typeof d === 'object' && Number(str(d, 'dlcappid')) === dlc) ? 'installed' : 'unseen'
 }
 
 /** Tools and runtimes Steam installs as apps; nobody mods these. */

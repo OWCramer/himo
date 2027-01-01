@@ -230,6 +230,22 @@ export function ModDrawer() {
                     </div>
                   )}
 
+                  {d.dlc && (
+                    <div className="rounded-xl border border-line p-3">
+                      <div className="mb-1 flex items-center gap-2 text-sm font-semibold">
+                        Steam DLC
+                        {d.dlc.state === 'installed' && <Badge tone="ok"><CheckCircle2 className="size-3" />Installed by Steam</Badge>}
+                        {d.dlc.state === 'off' && <Badge tone="warn"><CircleSlash className="size-3" />Off in Steam</Badge>}
+                      </div>
+                      <div className="text-sm text-muted">
+                        {d.dlc.state === 'installed' ? 'This patch is already in your game. To turn it off, open the game’s Properties in Steam, then DLC.'
+                          : d.dlc.state === 'off' ? 'It’s switched off. To turn it on, open the game’s Properties in Steam, then DLC.'
+                          : d.dlc.state === 'unseen' ? 'Himo doesn’t see it in your game. Get it on Steam, and Steam installs it. Some DLC has no files of its own; Himo can’t see those even when you have them.'
+                          : 'Steam installs this patch, into the Steam version of the game.'}
+                      </div>
+                    </div>
+                  )}
+
                   {d.requirements.length > 0 && (
                     <div className="rounded-xl border border-line p-3">
                       <div className="mb-2 text-sm font-semibold">Requires</div>
@@ -284,9 +300,11 @@ export function ModDrawer() {
               {installed && <span className="mr-auto text-sm text-ok">Installed</span>}
               {!installed && withIt.length > 0 && <span className="mr-auto text-sm text-muted">Also installs {withIt.map((r) => r.name).join(', ')}</span>}
               <Button onClick={() => viewer.close()}>Close</Button>
-              <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId || (!!d.files.length && chosen.length === 0)} onClick={askInstall}>
+              {head?.dlc ? (
+                <Button variant={head.dlc.state === 'installed' ? undefined : 'primary'} icon={<ExternalLink className="size-4" />} onClick={() => void himo.openUrl(`https://store.steampowered.com/app/${head.dlc!.appId}/`)}>View on Steam</Button>
+              ) : <Button variant="primary" icon={<Download className="size-4" />} busy={installing} disabled={!d || !current.gameId || (!!d.files.length && chosen.length === 0)} onClick={askInstall}>
                 {chosen.length > 1 ? `Install ${chosen.length} files` : updating ? 'Update' : again ? 'Reinstall' : 'Install'}
-              </Button>
+              </Button>}
             </div>
           </>
         )}

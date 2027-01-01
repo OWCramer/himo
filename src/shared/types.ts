@@ -88,6 +88,15 @@ export interface ModSummary {
   version?: string
   url: string
   adult?: boolean
+  /** It's DLC on Steam, which Steam installs, not Himo. */
+  dlc?: SteamDlc
+}
+
+/** A Steam DLC, and what the game's Steam files say of it: `unseen` is not installed, or one with no
+ *  files of its own, which Steam doesn't note there. No state for a game that isn't from Steam. */
+export interface SteamDlc {
+  appId: number
+  state?: 'installed' | 'off' | 'unseen'
 }
 
 export interface ModFile {

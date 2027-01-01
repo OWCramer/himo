@@ -5,7 +5,7 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import type { Server } from 'node:http'
-import { SOURCE_NAMES, type AgentAccess, type AgentRequest, type Game, type GameDetail, type InstalledMod, type Job, type RemoteSource, type Requirement } from '@shared/types'
+import { SOURCE_NAMES, type AgentAccess, type AgentRequest, type Game, type GameDetail, type InstalledMod, type Job, type RemoteSource, type Requirement, type SteamDlc } from '@shared/types'
 import { friendlyError } from './errors'
 import { allowLooseFiles, changePlugins, checkPickOne, detail, folderOf, games, readyLoot, setEnabled, setFilesOff, toGame, uninstall } from './games'
 import { answerInstaller, canInstall, chooseAgain, jobs, modInstaller, SOURCES, trackedLink, trackedWithRequirements, updateMod } from './jobs'
@@ -484,6 +484,14 @@ const MOD_ARGS = {
   url: { type: 'string', description: 'Instead of site and id: a link to the mod’s page.' },
 }
 
+/** A patch that's DLC on Steam, in words: agents can't install those. */
+function steamDlc(dlc: SteamDlc): { app_id: number; status: string; store: string } {
+  const status = dlc.state === 'installed' ? 'Steam has already installed it: there’s nothing to do.'
+    : dlc.state === 'off' ? 'The user has it switched off in Steam: they can turn it on in the game’s Properties, under DLC.'
+    : 'Himo doesn’t see it installed (Steam doesn’t note DLC without files of its own). The user gets it from its store page, and Steam installs it.'
+  return { app_id: dlc.appId, status, store: `https://store.steampowered.com/app/${dlc.appId}/` }
+}
+
 const some = <T>(list: T[]): T[] | undefined => (list.length ? list : undefined)
 
 /** Whether a file on a mod's page is installed, or would take the place of one that is. */
@@ -580,7 +588,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
             const r = await SOURCES[site].browse(game, { query: query || undefined, sort: sort === 'trending' && site !== 'nexus' ? 'popular' : sort, page: page - 1, days, category })
             if (r.unavailable) return { site, note: r.unavailable, mods: [] }
             const note = [sort === 'trending' && site !== 'nexus' ? 'This site has no trending list, so these are the popular ones.' : '', page > 1 && !r.items.length ? 'There are no more pages.' : '', !settings().showAdult ? '18+ mods are left out: they’re off in Himo’s Settings.' : ''].filter(Boolean).join(' ')
-            return { site, note: note || undefined, more: r.hasMore || undefined, mods: r.items.map((m) => ({ id: m.id, name: m.name, author: m.author, summary: plainText(m.summary, 240), version: m.version, downloads: m.downloads, likes: m.likes, updated: m.updated, url: m.url, adult: m.adult || undefined, installed: ofPage(mods, site, m.id).length > 0 || undefined })) }
+            return { site, note: note || undefined, more: r.hasMore || undefined, mods: r.items.map((m) => ({ id: m.id, name: m.name, author: m.author, summary: plainText(m.summary, 240), version: m.version, downloads: m.downloads, likes: m.likes, updated: m.updated, url: m.url, adult: m.adult || undefined, installed: ofPage(mods, site, m.id).length > 0 || undefined, steam_dlc: m.dlc && steamDlc(m.dlc) })) }
           } catch (e) { return { site, error: friendlyError(e) } }
         }))
         return untrustedJson({ game: game.name, page, results: found })
@@ -606,6 +614,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
         return untrustedJson({
           game: game.name, game_id: game.id, site: source, id: modId, name: d.name, author: d.author, version: d.version, url: d.url, downloads: d.downloads, updated: d.updated, adult: d.adult || undefined,
           installed: here.length ? here.map((m) => ({ key: m.key, file: m.fileId, ...named(m), version: m.version, on: m.enabled })) : undefined,
+          steam_dlc: d.dlc && steamDlc(d.dlc),
           runs_its_own_installer: d.runs ? 'Yes, so only the user can install it, from its page in Himo.' : undefined,
           requirements: d.requirements.map((r) => ({ name: r.name, status: r.status, optional: r.optional, notes: r.notes, url: r.url })),
           files: d.files.slice(0, 60).map((f) => ({
@@ -637,6 +646,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
         const { game, source, modId } = await whichMod(a)
         const [d, main] = await Promise.all([modDetail(game.id, source, modId), mainVersionOf(game.appId)])
         if (d.adult && !(settings().showAdult && (who.adult?.() ?? true))) throw new Error('That’s an 18+ mod, and 18+ content is off in Himo’s Settings or not wanted here.')
+        if (d.dlc) throw new Error(`${d.name} is DLC on Steam, so Himo can’t install it. ${steamDlc(d.dlc).status}`)
         if (d.runs) throw new Error(`${d.name} runs its own installer, so only the user can install it, from its page in Himo.`)
         const many = Array.isArray(a.files) && a.files.length ? [...new Set(a.files.map(String))] : undefined
         const one = a.file === undefined || a.file === '' ? undefined : String(a.file)

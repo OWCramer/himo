@@ -5,6 +5,7 @@
 import type { BrowseQuery, BrowseResult, Game, ModDetail, ModSummary } from '@shared/types'
 import { resolveHost } from '../download/downloader'
 import { adultOk, settings } from '../store'
+import { dlcState } from '../steam/library'
 import { cached, getJson, SourceError } from './http'
 import { NeedsBrowser, type ModSource, type ResolvedInstall } from './types'
 
@@ -59,20 +60,30 @@ async function patches(appId: number): Promise<Patch[]> {
 }
 
 const KINDS: Record<string, string> = {
-  restoration: '18+ restoration', translation: 'Translation', fix: 'Fix', update: 'Update', voice: 'Voice patch', uncensor: 'Uncensor', other: 'Patch',
+  adult: '18+ patch', restoration: '18+ restoration', translation: 'Translation', fix: 'Fix', update: 'Update', voice: 'Voice patch', uncensor: 'Uncensor', other: 'Patch',
 }
 
-function summary(appId: number, p: Patch): ModSummary {
+/** The Steam DLC a patch is, if it's one. */
+function dlcOf(game: Game, p: Patch): ModSummary['dlc'] {
+  const appId = p.files.find((f) => f.dlc)?.dlc
+  return appId ? { appId, state: game.store === 'steam' ? dlcState(game.installPath, game.appId, appId) : undefined } : undefined
+}
+
+const storePage = (dlc: number): string => `https://store.steampowered.com/app/${dlc}/`
+
+function summary(game: Game, p: Patch): ModSummary {
+  const dlc = dlcOf(game, p)
   const size = p.files.every((f) => f.size) ? p.files.reduce((s, f) => s + (f.size ?? 0), 0) : undefined
   return {
     source: 'shiori',
     id: p.id,
     name: p.name,
     author: p.by,
-    summary: [KINDS[p.kind] ?? p.kind, p.languages?.join(', '), p.official ? 'Official' : undefined, size ? `${(size / 1e6).toFixed(0)} MB` : undefined].filter(Boolean).join(' · '),
+    summary: [KINDS[p.kind] ?? p.kind, p.languages?.join(', '), p.official ? 'Official' : undefined, dlc ? 'Steam DLC' : undefined, size ? `${(size / 1e6).toFixed(0)} MB` : undefined].filter(Boolean).join(' · '),
     version: p.version,
-    url: p.source.page || `${REPO}/blob/main/patches/${appId}.json`,
+    url: p.source.page || `${REPO}/blob/main/patches/${game.appId}.json`,
     adult: p.adult,
+    dlc,
   }
 }
 
@@ -115,7 +126,7 @@ export const shiori: ModSource = {
     if (shown.length === 0) {
       return { items: [], hasMore: false, unavailable: `${list.length === 1 ? 'One 18+ patch is' : `${list.length} 18+ patches are`} hidden. ${settings().showAdult ? 'Turn on 18+ above to see them.' : 'Turn on 18+ content in Settings.'}` }
     }
-    return { items: shown.map((p) => summary(game.appId, p)).filter((s) => !q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)), hasMore: false }
+    return { items: shown.map((p) => summary(game, p)).filter((s) => !q || s.name.toLowerCase().includes(q) || s.author.toLowerCase().includes(q)), hasMore: false }
   },
 
   async detail(game: Game, modId: string): Promise<ModDetail> {
@@ -127,7 +138,7 @@ export const shiori: ModSource = {
       `**From:** [${p.source.site || 'source'}](${p.source.page})`,
     ].filter(Boolean)
     return {
-      ...summary(game.appId, p),
+      ...summary(game, p),
       description: lines.join('\n\n'),
       descriptionFormat: 'markdown',
       images: [],
@@ -139,10 +150,10 @@ export const shiori: ModSource = {
 
   async resolve(game: Game, modId: string): Promise<ResolvedInstall> {
     const p = await patch(game.appId, modId)
-    const blocked = p.files.find((f) => f.dlc !== undefined || f.price !== undefined || resolveHost(f.host, f.url) === 'page' && !(f.mirrors ?? []).some((m) => resolveHost(m.host, m.url) !== 'page'))
+    const blocked = p.files.find((f) => f.dlc || f.price !== undefined || resolveHost(f.host, f.url) === 'page' && !(f.mirrors ?? []).some((m) => resolveHost(m.host, m.url) !== 'page'))
     if (blocked) {
-      const url = blocked.dlc !== undefined ? `https://store.steampowered.com/app/${blocked.dlc}/` : blocked.url
-      throw new NeedsBrowser(url, blocked.dlc !== undefined
+      if (dlcOf(game, p)?.state === 'installed') throw new SourceError('This patch is Steam DLC, and Steam has already installed it.')
+      throw new NeedsBrowser(blocked.dlc ? storePage(blocked.dlc) : blocked.url, blocked.dlc
         ? 'This patch is Steam DLC. Get it from its store page.'
         : 'Download this patch from its page, then use From File.', '')
     }
