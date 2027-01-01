@@ -534,7 +534,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
       async run(a) {
         const q = plain(String(a.query ?? ''))
         const all = games().filter((g) => plain(g.name).includes(q))
-        return JSON.stringify(all.map((g) => ({ id: g.id, name: g.name, store: g.store, sites: sitesOf(g), mods: g.mods, mods_on: g.enabled })), null, 1)
+        return JSON.stringify(all.map((g) => ({ id: g.id, name: g.name, store: g.store, sites: sitesOf(g), mods: g.mods, mods_on: g.enabled, steam_dlc_patches: g.steamPatches })), null, 1)
       },
     },
     {

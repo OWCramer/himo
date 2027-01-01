@@ -59,6 +59,11 @@ async function patches(appId: number): Promise<Patch[]> {
   return game.patches ?? []
 }
 
+/** A game's patches that are Steam DLC. */
+export async function dlcPatches(appId: number): Promise<Array<{ dlc: number; adult: boolean }>> {
+  return (await patches(appId)).flatMap((p) => { const dlc = p.files.find((f) => f.dlc)?.dlc; return dlc ? [{ dlc, adult: !!p.adult }] : [] })
+}
+
 const KINDS: Record<string, string> = {
   adult: '18+ patch', restoration: '18+ restoration', translation: 'Translation', fix: 'Fix', update: 'Update', voice: 'Voice patch', uncensor: 'Uncensor', other: 'Patch',
 }

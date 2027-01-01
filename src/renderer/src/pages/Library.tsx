@@ -20,7 +20,7 @@ export function LibraryPage() {
     const q = query.trim().toLowerCase()
     return (games ?? [])
       .filter((g) => !q || g.name.toLowerCase().includes(q))
-      .filter((g) => filter === 'all' || (filter === 'modded' ? g.mods > 0 : sources(g) > 0))
+      .filter((g) => filter === 'all' || (filter === 'modded' ? g.mods > 0 || !!g.steamPatches : sources(g) > 0))
   }, [games, query, filter])
 
   async function refresh() {
@@ -105,10 +105,10 @@ function GameTile({ game }: { game: Game }) {
     <Link to={`/game/${encodeURIComponent(game.id)}`} className="group flex flex-col gap-2 outline-none">
       <div className="relative aspect-[2/3] overflow-hidden rounded-xl border border-line bg-surface-2 shadow-sm transition-all group-hover:-translate-y-0.5 group-hover:shadow-lg group-focus-visible:ring-2 group-focus-visible:ring-accent">
         <GameArt game={game} className="size-full" />
-        {game.mods > 0 && (
+        {(game.mods > 0 || !!game.steamPatches) && (
           <div className="absolute top-2 left-0">
             {/* A ribbon bookmark on games that have mods. */}
-            <div className="rounded-r-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-white shadow">{game.enabled}/{game.mods}</div>
+            <div className="rounded-r-md bg-accent px-2 py-0.5 text-[11px] font-semibold text-white shadow">{game.enabled + (game.steamPatches ?? 0)}/{game.mods + (game.steamPatches ?? 0)}</div>
           </div>
         )}
       </div>

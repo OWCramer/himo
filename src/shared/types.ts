@@ -61,6 +61,8 @@ export interface Game {
   profile: GameProfile
   mods: number
   enabled: number
+  /** Shiori patches Steam has installed as DLC: not among `mods`, which are Himo's own. */
+  steamPatches?: number
 }
 
 /** A game as a mod site lists it, offered when linking a Steam game to that site. */

@@ -24,9 +24,9 @@ import { isRunning, patiently } from './files'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
-import { shioriIndex } from './sources/shiori'
+import { dlcPatches, shioriIndex } from './sources/shiori'
 import { thunderstore } from './sources/thunderstore'
-import { findSteamRoots, gameId, installedGames } from './steam/library'
+import { dlcState, findSteamRoots, gameId, installedGames } from './steam/library'
 import { otherLaunchers } from './launchers/others'
 import { steamAppIdFor } from './launchers/steamMatch'
 import { addProfile, applyProfile, currentProfiles, removeProfile, renameProfile } from './profiles'
@@ -40,6 +40,8 @@ interface Entry { game: LocalGame; folder: GameFolder }
 
 const entries = new Map<string, Entry>()
 let shiori: Record<string, unknown> = {}
+/** By app id: the Shiori patches that are Steam DLC, for the games here. */
+const steamDlc = new Map<number, Array<{ dlc: number; adult: boolean }>>()
 let notify: (event: 'game-changed' | 'games-changed', gameId?: string) => void = () => {}
 
 export function onGamesChanged(fn: typeof notify): void { notify = fn }
@@ -125,6 +127,20 @@ function links(e: Entry, id: string): GameLinks {
   return { ...base, ...user, shiori: e.game.appId > 0 && String(e.game.appId) in shiori }
 }
 
+/** How many of a game's Shiori patches Steam has installed (18+ ones only when those are shown). */
+function steamPatches(game: LocalGame): number | undefined {
+  const known = game.store === 'steam' && sourceOn('shiori') ? steamDlc.get(game.appId) : undefined
+  return known?.filter((p) => (!p.adult || settings().showAdult) && dlcState(game.installPath, game.appId, p.dlc) === 'installed').length || undefined
+}
+
+/** Learns which patches of the games here are Steam DLC, from the Shiori list (kept for a while). */
+export async function readSteamPatches(): Promise<void> {
+  if (!sourceOn('shiori')) return
+  const ids = new Set([...entries.values()].filter((e) => e.game.store === 'steam' && String(e.game.appId) in shiori).map((e) => e.game.appId))
+  await Promise.all([...ids].map(async (appId) => { try { steamDlc.set(appId, await dlcPatches(appId)) } catch { /* offline: next time */ } }))
+  if ([...ids].some((appId) => steamDlc.get(appId)?.length)) notify('games-changed')
+}
+
 export function toGame(id: string): Game {
   const e = entry(id)
   const state = e.folder.load()
@@ -145,6 +161,7 @@ export function toGame(id: string): Game {
     profile: { ...(known(e.game.appId)?.profile ?? {}), ...(settings().modRoots?.[id] !== undefined ? { modRoot: settings().modRoots[id] || undefined } : {}) },
     mods: state.mods.length,
     enabled: state.mods.filter((m) => m.enabled).length,
+    steamPatches: steamPatches(e.game),
   }
 }
 
@@ -313,6 +330,7 @@ export function setLinks(id: string, value: GameLinks): Game {
 export async function matchMissing(): Promise<void> {
   // Nothing is asked of a site before the user chose which they use.
   if (!settings().onboarded) return
+  void readSteamPatches()
   const tried = readJson<Record<string, number>>(join(paths.cache, 'matched-v3.json'), {})
   for (const [id, e] of entries) {
     if (tried[id] && Date.now() - tried[id]! < 30 * 86_400_000) continue

@@ -99,7 +99,7 @@ function Sidebar() {
   const { data: jobs } = useJobs()
   const { data: account } = useAccount()
   const active = jobs?.filter((j) => !['done', 'failed', 'cancelled'].includes(j.status)).length ?? 0
-  const modded = (games ?? []).filter((g) => g.mods > 0)
+  const modded = (games ?? []).filter((g) => g.mods > 0 || g.steamPatches)
   const item = ({ isActive }: { isActive: boolean }) =>
     cx('flex h-9 items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors', isActive ? 'bg-surface text-text shadow-sm dark:bg-surface-3' : 'text-muted hover:bg-surface/60 hover:text-text')
   return (
@@ -132,7 +132,7 @@ function Sidebar() {
               <NavLink key={g.id} to={`/game/${encodeURIComponent(g.id)}`} className={({ isActive }) => cx('flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors', isActive ? 'bg-surface text-text shadow-sm dark:bg-surface-3' : 'text-muted hover:bg-surface/60 hover:text-text')}>
                 <GameArt game={g} label={false} kind="header" className="h-6 w-12 shrink-0 rounded" />
                 <span className="truncate">{g.name}</span>
-                <span className="ml-auto text-xs text-faint">{g.enabled}</span>
+                <span className="ml-auto text-xs text-faint">{g.enabled + (g.steamPatches ?? 0)}</span>
               </NavLink>
             ))}
           </div>

@@ -9,7 +9,7 @@ export function useHimoEvent<K extends keyof HimoEvents>(event: K, listener: (pa
 }
 
 export function useGames() {
-  return useQuery({ queryKey: ['games'], queryFn: () => himo.listGames() })
+  return useQuery({ queryKey: ['games'], queryFn: () => himo.listGames(), refetchOnWindowFocus: 'always' })
 }
 
 export function useGame(id: string | undefined) {

@@ -9,7 +9,7 @@ vi.mock('../src/main/sources/http', async (original) => ({
   cached: (_key: string, _ms: number, get: () => unknown) => get(),
   getJson: async (url: string) => url.endsWith('index.json')
     ? { games: { 100: { title: 'A Novel', patches: 1 } } }
-    : { patches: [{ id: 'dlc', name: '18+ DLC on Steam', kind: 'adult', official: true, by: 'Steam', source: { site: 'x', page: 'https://example.com' }, files: [{ host: 'steam', url: 'https://store.steampowered.com/app/200', dlc: 200, name: null, size: null }] }] },
+    : { patches: [{ id: 'dlc', name: '18+ DLC on Steam', kind: 'adult', adult: true, official: true, by: 'Steam', source: { site: 'x', page: 'https://example.com' }, files: [{ host: 'steam', url: 'https://store.steampowered.com/app/200', dlc: 200, name: null, size: null }] }] },
 }))
 const { shiori } = await import('../src/main/sources/shiori')
 
@@ -25,6 +25,23 @@ beforeEach(() => {
   apps = join(mkdtempSync(join(tmpdir(), 'himo-dlc-')), 'steamapps')
   mkdirSync(join(apps, 'common', 'A Novel'), { recursive: true })
   game = { id: '100', store: 'steam', appId: 100, name: 'A Novel', installPath: join(apps, 'common', 'A Novel') } as Game
+})
+
+describe('the sidebar’s count', () => {
+  it('has patches Steam installed, apart from Himo’s own mods', async () => {
+    manifest(OURS + '}\n"installdir" "A Novel"\n"name" "A Novel"\n"Rest"\n{\n')
+    process.env.HIMO_STEAM_ROOT = join(apps, '..')
+    const store = await import('../src/main/store')
+    store.paths.data = mkdtempSync(join(tmpdir(), 'himo-data-'))
+    const games = await import('../src/main/games')
+    await games.scan()
+    expect(games.toGame('100').steamPatches).toBeUndefined()
+    store.updateSettings({ onboarded: true, showAdult: true })
+    await games.readSteamPatches()
+    expect(games.toGame('100')).toMatchObject({ steamPatches: 1, mods: 0, enabled: 0 })
+    store.updateSettings({ showAdult: false })
+    expect(games.toGame('100').steamPatches).toBeUndefined()
+  })
 })
 
 describe('a Shiori patch that’s Steam DLC', () => {
