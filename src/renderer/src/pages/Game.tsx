@@ -10,6 +10,7 @@ import { Backdrop } from '../components/Backdrop'
 import { ModList } from '../components/ModList'
 import { Browse } from '../components/Browse'
 import { Plugins } from '../components/Plugins'
+import { SteamPatches, useSteamPatches } from '../components/SteamPatches'
 import { Badge, Button, cx, Dialog, Empty, Segmented, Spinner } from '../components/ui'
 import { FindOnSites, LinkDialog, type Site } from '../components/SitePicker'
 
@@ -41,6 +42,7 @@ export function GamePage() {
 
   const navigate = useNavigate()
   const client = useQueryClient()
+  const steamPatches = useSteamPatches(data?.game)
   const forMe = useQuery({ queryKey: ['mod-for-me', id], queryFn: () => himo.modForMe(id) })
   async function removeGame() {
     try {
@@ -53,6 +55,8 @@ export function GamePage() {
   if (isLoading) return <div className="flex justify-center py-24"><Spinner /></div>
   if (error || !data) return <Empty title="Game not found">{String(error ?? '')}</Empty>
   const { game } = data
+  const installed = data.mods.length + steamPatches.filter((m) => m.dlc?.state === 'installed').length
+  const fromSteam = <SteamPatches game={game} patches={steamPatches} />
   const ext = data.bethesda?.extender
   const withExtender = himo.platform === 'win32' && ext?.installed && ext.works ? ext.name : undefined
 
@@ -104,9 +108,9 @@ export function GamePage() {
           <FindOnSites game={game} onSearch={(site) => setLinking({ site })} />
         )}
         <div className="mt-5 mb-5">
-          <Segmented value={tab} onChange={setTab} options={[{ value: 'mods', label: `Installed${data.mods.length ? ` · ${data.mods.length}` : ''}` }, { value: 'browse', label: 'Browse' }]} />
+          <Segmented value={tab} onChange={setTab} options={[{ value: 'mods', label: `Installed${installed ? ` · ${installed}` : ''}` }, { value: 'browse', label: 'Browse' }]} />
         </div>
-        {tab === 'mods' ? <><ModList detail={data} onBrowse={() => setTab('browse')} />{data.bethesda && <Plugins detail={data} />}</> : <Browse game={game} installed={data.mods} view={params} onView={view} />}
+        {tab === 'mods' ? <>{!data.mods.length && fromSteam}<ModList detail={data} onBrowse={() => setTab('browse')} />{data.mods.length > 0 && fromSteam}{data.bethesda && <Plugins detail={data} />}</> : <Browse game={game} installed={data.mods} view={params} onView={view} />}
       </div>
       <LinkDialog game={game} open={!!linking} start={linking?.site} onClose={() => setLinking(null)} />
       <ArtworkDialog game={game} open={artwork} onClose={() => setArtwork(false)} />
