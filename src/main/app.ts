@@ -608,6 +608,7 @@ const api: HimoApi = {
   deploy: (id) => gamesApi.deployGame(id),
   purge: (id) => gamesApi.purgeGame(id),
   forkMod: (id, key) => gamesApi.forkMod(id, key),
+  repairPatch: (id, key) => gamesApi.repairPatch(id, key),
   moveMod: (id, key, folder, remember) => gamesApi.moveMod(id, key, folder, remember),
   checkModUpdates: async (id) => {
     const n = await checkUpdates(id ? [id] : undefined)

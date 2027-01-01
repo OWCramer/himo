@@ -196,6 +196,13 @@ export function ModList({ detail, onBrowse }: { detail: GameDetail; onBrowse: ()
                   <span className="truncate">{detail.blocked[m.key]}</span>
                 </div>
               )}
+              {detail.unopened?.[m.key] && (
+                <div className="mt-1 flex items-center gap-2 text-xs text-warn">
+                  <AlertTriangle className="size-3.5 shrink-0" />
+                  <span className="truncate">Incomplete: some of its files are still inside {detail.unopened[m.key]}</span>
+                  <button className="shrink-0 font-medium text-accent hover:underline" disabled={!!busy} onClick={() => run(m.key, () => himo.repairPatch(game.id, m.key), `Repaired ${titleOf(m)}.`)}>Repair</button>
+                </div>
+              )}
               {detail.notSetUp?.[m.key] && (
                 <div className="mt-1 flex items-center gap-2 text-xs text-warn">
                   <AlertTriangle className="size-3.5 shrink-0" />

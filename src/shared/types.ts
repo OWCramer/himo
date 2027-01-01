@@ -320,6 +320,9 @@ export interface GameDetail {
   /** Mods whose own installer never ran (from before Himo could): every option's files are in the
    *  game's folder as they came, by key. */
   notSetUp: Record<string, boolean>
+  /** Patches with files still inside an installer that was put in the game as it came (from before
+   *  Himo could open them): its name, by key. repairPatch takes them out. */
+  unopened: Record<string, string>
 }
 
 /** A plugin one of the game's mods brings (.esp, .esm, .esl). */
@@ -613,6 +616,7 @@ export interface HimoApi {
   restore(appIds: number[]): Promise<number>
   forkMod(gameId: string, key: string): Promise<GameDetail>
   /** Moves a mod's files to another folder under the game's (and, if asked, its new mods too). */
+  repairPatch(gameId: string, key: string): Promise<GameDetail>
   moveMod(gameId: string, key: string, folder: string, remember: boolean): Promise<GameDetail>
   /** Looks for newer versions of installed mods (one game's, or every modded game's). */
   checkModUpdates(gameId?: string): Promise<number>
@@ -732,7 +736,7 @@ export const API_METHODS = [
   'reorder', 'uninstall', 'deploy', 'purge', 'openFolder', 'openUrl', 'jobs', 'cancelJob', 'getSettings',
   'setSettings', 'nexusStatus', 'setNexusKey', 'nexusSignIn', 'hasSteamGridDbKey', 'setSteamGridDbKey', 'installFromUrl', 'installLoader', 'confirmInstall', 'resolveModLink', 'account', 'signIn', 'signOut', 'syncNow', 'deleteSyncedData', 'restorePlan', 'keepLocalSetup',
   'agentAccess', 'setAgentAccess', 'copyAgentSetup', 'newAgentKey', 'agentRequests', 'answerAgent', 'modForMe', 'modForMeStart', 'modForMeInstall', 'modForMeSay', 'modForMeStop', 'modForMeUndo', 'modForMeClose', 'pcSummary',
-  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'installSetup', 'modInstaller', 'answerInstaller', 'installerImage', 'chooseAgain', 'version', 'forkMod', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
+  'restore', 'changePlugins', 'allowLooseFiles', 'playWithExtender', 'installSetup', 'modInstaller', 'answerInstaller', 'installerImage', 'chooseAgain', 'version', 'forkMod', 'repairPatch', 'moveMod', 'setCustomArt', 'clearCustomArt', 'steamGridDbArt', 'setCustomArtFromSteamGridDb', 'switchProfile', 'createProfile', 'renameProfile', 'deleteProfile', 'studioAgents', 'studioProjects', 'studioProject', 'studioCreate', 'studioSend', 'studioAddImage', 'studioStop', 'studioAnswer', 'studioUndo', 'studioApply', 'studioDiff', 'studioDelete', 'studioSetPermission', 'studioSuggestion', 'studioFiles', 'studioExport', 'studioTools', 'studioInstallTool', 'modFiles', 'listModArchive', 'setModFilesOff', 'deleteModFiles', 'previewModAsset', 'setInspectOptions', 'pickMappings', 'foundMappings', 'detectedEngine', 'mappingsDump', 'enableMappingsDump', 'retryMappingsDump', 'pickFolder', 'addCustomGame', 'removeCustomGame', 'keyringAvailable', 'checkModUpdates', 'updateMod', 'updateAll', 'modFolders', 'chooseGameFolder', 'checkForUpdates', 'installUpdate',
 ] as const satisfies ReadonlyArray<keyof HimoApi>
 
 /** The app's own updates (electron-updater, from GitHub Releases). */

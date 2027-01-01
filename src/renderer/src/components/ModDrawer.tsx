@@ -313,11 +313,11 @@ export function ModDrawer() {
       <Dialog
         open={runAsk}
         onClose={() => setRunAsk(false)}
-        title={`${d?.name ?? 'This patch'} runs a program`}
-        footer={<><Button onClick={() => setRunAsk(false)}>Cancel</Button><Button variant="primary" onClick={() => askInstall()}>Run It and Install</Button></>}
+        title={`${d?.name ?? 'This patch'} may run a program`}
+        footer={<><Button onClick={() => setRunAsk(false)}>Cancel</Button><Button variant="primary" onClick={() => askInstall()}>Install</Button></>}
       >
-        <p className="mb-2 text-sm">Installing it runs <span className="font-mono">{d?.runs}</span>, the patch’s own installer. It installs into the game’s folder by itself, without its windows if it can.</p>
-        <p className="text-sm text-muted">Himo checks it’s the exact file the Shiori list was made with, and keeps track of the files it adds so the patch can be removed like any other. Only run programs from people you trust.</p>
+        <p className="mb-2 text-sm">It comes as an installer: <span className="font-mono">{d?.runs}</span>. Himo takes the patch’s files out of it if it can. If it can’t, it runs the installer, which puts them in the game’s folder by itself.</p>
+        <p className="text-sm text-muted">Himo checks it’s the exact file the Shiori list was made with, and keeps track of the files added so the patch can be removed like any other. Only run programs from people you trust.</p>
       </Dialog>
 
       <Dialog

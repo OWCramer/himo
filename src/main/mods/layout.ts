@@ -10,6 +10,8 @@ import { isBlueprintMod, isScriptMod, placeUnreal, type UnrealGame } from './unr
 
 /** What the source says about where a mod's files go. */
 export interface LayoutHints {
+  /** The files are laid out as in the game already (a patch's installer said where they go). */
+  exact?: boolean
   source: SourceId
   /** Thunderstore's Namespace-Name: the folder BepInEx plugins get. */
   packageName?: string
@@ -145,6 +147,7 @@ function contentRoot(unpacked: string, install: string, keep: string[], modRoot?
  * Returns the folder inside `unpacked` the mod starts at, and the mapping.
  */
 export function planLayout(unpacked: string, install: string, profile: GameProfile, hints: LayoutHints): { root: string; map: Layout } {
+  if (hints.exact) return { root: unpacked, map: (rel) => (rel.split('/').some((p) => p.startsWith('.') || p === '__MACOSX') ? null : rel) }
   const bepinex = profile.loader === 'bepinex' || hints.source === 'thunderstore'
   const unreal = bepinex || hints.source === 'shiori' ? undefined : unrealGame(install, profile, hints.scripts)
   const keep = ['game', 'BepInEx', ...(profile.modRoot ? [profile.modRoot] : []), ...(profile.modRoot?.toLowerCase() === 'data' ? DATA_DIRS : []), ...(bepinex ? BEPINEX_DIRS : []), ...(unreal ? [unreal.project, ...UNREAL_DIRS] : [])]

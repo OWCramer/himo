@@ -22,11 +22,17 @@ const FILES = {
     { file: '7z2606-mac.tar.xz', sha256: 'b6f17920b4240940461dac8ef4009891881ac44d2a5ead625ede2ec8472185dd', take: '7zz', to: 'mac/7zz' },
   ],
   win32: [
-    // The standalone console 7-Zip (7za.exe) from the "extra" package, one per architecture.
-    { file: '7z2606-extra.7z', sha256: '396c180f12d2247c24b0b1fcd482c6fc2a2700f61211ffede1061dd971f5e104', take: 'x64/7za.exe', to: 'win/x64/7za.exe' },
-    { file: '7z2606-extra.7z', sha256: '396c180f12d2247c24b0b1fcd482c6fc2a2700f61211ffede1061dd971f5e104', take: 'arm64/7za.exe', to: 'win/arm64/7za.exe' },
+    // The full 7-Zip (7z.exe with its 7z.dll), one per architecture: the standalone 7za.exe can't
+    // read installers (NSIS), which some visual novel patches come in.
+    ...['7z.exe', '7z.dll', 'License.txt'].flatMap((take) => [
+      { file: '7z2606-x64.exe', sha256: '9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec', take, to: `win/x64/${take}` },
+      { file: '7z2606-arm64.exe', sha256: '036a00d478ef81f4b4b85fb37b0f934d558341f3f51aa7d36d2a26454740e625', take, to: `win/arm64/${take}` },
+    ]),
   ],
 }
+
+/** Its standalone 7za.exe unpacks the two above: the one in node_modules is too old for them. */
+const STANDALONE = { file: '7z2606-extra.7z', sha256: '396c180f12d2247c24b0b1fcd482c6fc2a2700f61211ffede1061dd971f5e104' }
 
 const root = join(import.meta.dirname, '..', 'vendor', '7zip')
 const work = mkdtempSync(join(tmpdir(), 'himo-7zip-'))
@@ -48,16 +54,20 @@ async function download(file, sha256) {
 try {
   const list = FILES[process.platform]
   if (!list) throw new Error(`No 7-Zip for ${process.platform}.`)
+  let unpacker
+  if (process.platform === 'win32') {
+    const { path7za } = createRequire(import.meta.url)('7zip-bin')
+    execFileSync(path7za, ['x', await download(STANDALONE.file, STANDALONE.sha256), `-o${join(work, 'standalone')}`, 'x64/7za.exe', '-y'], { stdio: 'ignore' })
+    unpacker = join(work, 'standalone', 'x64', '7za.exe')
+    // Only what's listed here goes into the package.
+    rmSync(join(root, 'win'), { recursive: true, force: true })
+  }
   for (const f of list) {
     const archive = await download(f.file, f.sha256)
-    const out = join(work, `x-${f.to.replace(/\//g, '-')}`)
+    const out = join(work, `x-${f.to.replace(/\W/g, '-')}`)
     mkdirSync(out, { recursive: true })
     if (f.file.endsWith('.tar.xz')) execFileSync('tar', ['-xJf', archive, '-C', out, f.take])
-    else {
-      // The .7z itself is opened with the 7-Zip in node_modules (only here, at build time).
-      const { path7za } = createRequire(import.meta.url)('7zip-bin')
-      execFileSync(path7za, ['x', archive, `-o${out}`, f.take, '-y'], { stdio: 'ignore' })
-    }
+    else execFileSync(unpacker, ['x', archive, `-o${out}`, f.take, '-y'], { stdio: 'ignore' })
     const from = join(out, ...f.take.split('/'))
     if (!existsSync(from)) throw new Error(`${f.file} had no ${f.take} in it.`)
     const to = join(root, ...f.to.split('/'))

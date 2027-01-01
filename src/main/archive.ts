@@ -35,10 +35,11 @@ export function isLaterPart(name: string): boolean {
 /**
  * The 7-Zip Himo ships: a current release (scripts/fetch-7zip.mjs, pinned by hash) in the app's
  * resources, or in vendor/ when running from the source. The old one in node_modules (7zip-bin's,
- * from 2016 on Linux and macOS) only when neither is there, which is development without it.
+ * from 2016 on Linux and macOS) only when neither is there, which is development without it; that
+ * one can't open installers.
  */
 export function sevenZip(): string {
-  const name = process.platform === 'win32' ? '7za.exe' : '7zz'
+  const name = process.platform === 'win32' ? '7z.exe' : '7zz'
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64'
   const vendored = process.platform === 'win32' ? join('win', arch, name) : process.platform === 'darwin' ? join('mac', name) : join('linux', arch, name)
   const candidates = [
@@ -58,7 +59,7 @@ export async function extract(source: string, target: string, progress?: (fracti
   else {
     // Looked at first: links, and paths that lead outside, are how an archive writes where it
     // shouldn't. A mod has no need of either.
-    const bad = unsafeEntries(await list7z(source, signal))
+    const bad = unsafeEntries(await listing(source, signal))
     if (bad.length) throw new ArchiveError(`This archive has ${bad.length === 1 ? 'an entry' : 'entries'} that would land outside its folder or link elsewhere (${bad.slice(0, 2).join(', ')}), so Himo won’t unpack it.`)
     await run7z(source, target, progress, signal)
   }
@@ -87,7 +88,8 @@ function run7z(source: string, target: string, progress?: (fraction: number) => 
 
 export interface ArchiveEntry { path: string; link: boolean }
 
-function list7z(source: string, signal?: AbortSignal): Promise<ArchiveEntry[]> {
+/** What's in an archive (or an installer 7-Zip can open), without unpacking it. */
+export function listing(source: string, signal?: AbortSignal): Promise<ArchiveEntry[]> {
   return new Promise((done, fail) => {
     const child = spawn(sevenZip(), ['l', '-slt', '-p-', source], { windowsHide: true, signal })
     let out = ''

@@ -37,8 +37,10 @@ export interface ResolvedInstall {
   requirements?: Requirement[]
   /** Other mods this one needs (Thunderstore dependencies), installed first. */
   dependencies?: Array<{ modId: string; fileId?: string }>
-  /** A Windows installer (.exe) to run instead of unpacking (Shiori patches). */
+  /** The download is a Windows installer (.exe) that may be run, once the user agrees, if Himo can't unpack it (Shiori patches). */
   installer?: boolean
+  /** The patch is known to come in an installer, alone or in its archive. */
+  patcher?: boolean
   /** The file's name without its version, when it isn't the page's main one (see files.ts). */
   file?: string
   /** Which of the mod's files this is, when several are installed side by side (see partKey). */

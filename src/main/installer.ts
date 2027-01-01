@@ -9,7 +9,7 @@ import { windowsProgram } from './store'
 
 /** inno, nsis or other, from the markers each setup builder leaves in the .exe. */
 export function installerType(path: string): 'inno' | 'nsis' | 'other' {
-  const markers: Array<[Buffer, 'inno' | 'nsis']> = [[Buffer.from('Inno Setup Setup Data'), 'inno'], [Buffer.from('NullsoftInst'), 'nsis']]
+  const markers: Array<[Buffer, 'inno' | 'nsis']> = [[Buffer.from('Inno Setup Setup Data'), 'inno'], [Buffer.from('\xef\xbe\xad\xdeNullsoftInst', 'latin1'), 'nsis']]
   const fd = openSync(path, 'r')
   try {
     const buffer = Buffer.alloc(8 << 20)

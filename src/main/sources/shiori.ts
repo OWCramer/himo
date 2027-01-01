@@ -109,11 +109,17 @@ export async function shioriFileId(appId: number, id: string): Promise<string | 
   return p ? fingerprint(p) : undefined
 }
 
-const isProgram = (f: { installer?: boolean; url: string; name?: string }): boolean => !!f.installer || /\.exe$/i.test(f.url) || /\.exe$/i.test(f.name ?? '')
+const isProgram = (f: { url: string; name?: string }): boolean => /\.exe$/i.test(f.url) || /\.exe$/i.test(f.name ?? '')
 
-/** The program a patch runs when installed, and where it comes from, for the user to agree to. */
+const checked = (f: PatchFile): boolean => /^[a-f0-9]{64}$/i.test(f.sha256 ?? '')
+
+/** Whether Himo may run a patch's installer, when it can't unpack it: the download itself, exactly the
+ *  one the list was checked with. One inside an archive is never run. */
+const mayRun = (p: Patch): boolean => process.platform === 'win32' && p.files.some(isProgram) && p.files.filter(isProgram).every(checked)
+
+/** The program a patch may run when installed, and where it comes from, for the user to agree to. */
 function runsOf(p: Patch): string | undefined {
-  const f = p.files.find(isProgram)
+  const f = mayRun(p) ? p.files.find(isProgram) : undefined
   if (!f) return undefined
   let host = f.host
   try { host = new URL(f.url).hostname.replace(/^www\./, '') } catch { /* keep the list's name */ }
@@ -138,7 +144,7 @@ export const shiori: ModSource = {
     const p = await patch(game.appId, modId)
     const lines = [
       p.notes,
-      p.status && p.status !== 'ok' ? `**Status:** ${p.status}` : undefined,
+      p.status && !['ok', 'unsupported'].includes(p.status) ? `**Status:** ${p.status}` : undefined,
       p.languages?.length ? `**Languages:** ${p.languages.join(', ')}` : undefined,
       `**From:** [${p.source.site || 'source'}](${p.source.page})`,
     ].filter(Boolean)
@@ -162,14 +168,6 @@ export const shiori: ModSource = {
         ? 'This patch is Steam DLC. Get it from its store page.'
         : 'Download this patch from its page, then use From File.', '')
     }
-    const installer = p.files.some((f) => f.installer || f.url.toLowerCase().endsWith('.exe') || f.name?.toLowerCase().endsWith('.exe'))
-    if (installer && process.platform !== 'win32') {
-      throw new SourceError('This patch is a Windows installer and only installs on Windows.')
-    }
-    // A program Himo runs has to be exactly the one the list was checked with.
-    if (installer && p.files.some((f) => isProgram(f) && !/^[a-f0-9]{64}$/i.test(f.sha256 ?? ''))) {
-      throw new SourceError('This patch runs an installer, and its entry in the Shiori list has no checksum to make sure it’s the right file, so Himo won’t run it. Get it from its page instead.')
-    }
     return {
       sourceId: p.id,
       fileId: fingerprint(p),
@@ -179,7 +177,8 @@ export const shiori: ModSource = {
       url: p.source.page,
       downloads: p.files.map((f) => ({ host: f.host, url: f.url, mirrors: f.mirrors, name: f.name, size: f.size, sha256: f.sha256 })),
       hints: { into: p.install?.into, strip: p.install?.strip },
-      installer,
+      installer: mayRun(p),
+      patcher: p.files.some((f) => f.installer || isProgram(f)),
     }
   },
 }

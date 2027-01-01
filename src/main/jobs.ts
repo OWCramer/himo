@@ -5,7 +5,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, unlinkSync, renameSync, writeFileSync } from 'node:fs'
 import { execFile } from 'node:child_process'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, join, relative, sep } from 'node:path'
 import { LOADER_NAMES, SOURCE_NAMES, type InstalledMod, type InstallerChoices, type Job, type Loader, type ModInstaller, type RemoteSource, type Requirement, type SourceId } from '@shared/types'
 import { installerLeft } from './bethesda/setup'
 import { fileVersion, madeFor } from './bethesda/versions'
@@ -20,6 +20,7 @@ import { deploy } from './mods/deploy'
 import { decide, findInstaller, lay, optionImage, recall, type Env, type Given, type Installer } from './mods/fomod'
 import { pakDocs, resolveCaseInsensitive, strayDocs } from './mods/layout'
 import { addApp, BOOTSTRAPPER, LIBRARIES, librariesMissing, reloadedDirs, reloadedHome, reloadedIn, runtimeHere, runtimeNeeded, settingsFile, starter, startsWithGame } from './mods/reloaded'
+import { byHand, InstallerError, openInstallers, patchLike } from './mods/patchInstaller'
 import { ofPage, othersOf, replacedBy } from './mods/same'
 import { newKey } from './mods/staging'
 import { othersOff, versionsIn } from './mods/variants'
@@ -152,9 +153,6 @@ async function installInner(r: Running, gameId: string, source: RemoteSource, mo
     resolved = await adapter.resolve(game, modId, fileId, { ...extra, ...more })
   }
   update(r.job, { title: resolved.name })
-  // A patch's own installer runs only when the user said yes to it (in the mod's page), not from
-  // a restore, an update of everything, or a link.
-  if (resolved.installer && extra.runProgram !== '1') throw new Error(`${resolved.name} runs its own installer. Install it from its page in Himo, where you can see what it runs and say yes.`)
 
   // Thunderstore dependencies first, unless a version of each is already installed.
   const needs = async (): Promise<void> => {
@@ -344,17 +342,33 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     let files: number
     let choices: InstallerChoices | undefined
 
-    if (resolved.installer && process.platform === 'win32') {
-      files = await runWindowsInstaller(r, gameId, got, key, replacing)
-    } else {
-      for (const path of got.filter((p) => !isLaterPart(basename(p)))) {
-        if (isArchive(basename(path))) await extract(path, unpacked, (f) => update(r.job, { written: f, total: 1 }, false), r.abort.signal)
-        else renameSync(path, join(unpacked, basename(path))) // A loose .esp, .pak, .dll or .rpa.
+    let run: string | undefined
+    let asInGame: string | undefined
+    for (const path of got.filter((p) => !isLaterPart(basename(p)))) {
+      if (isArchive(basename(path))) await extract(path, unpacked, (f) => update(r.job, { written: f, total: 1 }, false), r.abort.signal)
+      else renameSync(path, join(unpacked, basename(path))) // A loose .esp, .pak, .dll or .rpa.
+    }
+    if (from) cpSync(from, unpacked, { recursive: true })
+    update(r.job, { status: 'installing' })
+    if (patchLike(source, game)) {
+      try {
+        asInGame = await openInstallers(unpacked, filesUnder(unpacked), folder.install, work, !!(resolved.installer || resolved.patcher), r.abort.signal)
+      } catch (e) {
+        if (!(e instanceof InstallerError)) throw e
+        // Only a download that is the installer, and only when the user said yes to it in the patch's
+        // page: not from a restore, an update of everything, or a link.
+        const exe = resolved.installer && process.platform === 'win32' ? got.map((p) => join(unpacked, basename(p))).find((p) => /\.exe$/i.test(p) && existsSync(p)) : undefined
+        if (exe && extra.runProgram !== '1') throw new Error(`${resolved.name} has to run its own installer. Install it from its page in Himo, where you can see what it runs and say yes.`)
+        if (!exe) throw new Error(byHand(e, folder.install, resolved.url))
+        run = exe
       }
-      if (from) cpSync(from, unpacked, { recursive: true })
-      update(r.job, { status: 'installing' })
+    }
+    if (run) files = await runWindowsInstaller(r, gameId, [run], key, replacing)
+    else {
       const { modRoot } = game.profile
-      const hints = { ...resolved.hints, source, modName: resolved.modName ?? resolved.name }
+      // The Shiori list's own word on where a patch goes comes first.
+      const exact = !!asInGame && !resolved.hints.into && !resolved.hints.strip
+      const hints = { ...resolved.hints, exact, source, modName: resolved.modName ?? resolved.name }
       const old = replacing ?? replacedBy(folder.load().mods, { source, sourceId: resolved.sourceId, fileId: resolved.fileId }, resolved.older)?.key
       const plan = loader || source === 'thunderstore' || source === 'shiori' ? null : findInstaller(unpacked, modRoot?.toLowerCase() === 'data')
       if (plan) {
@@ -369,13 +383,13 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
           lay(plan, out.files, chosen, '')
           files = folder.stage(chosen, game.profile, hints, key, old).files
         }
-      } else files = folder.stage(unpacked, game.profile, hints, key, old).files
+      } else files = folder.stage(exact ? asInGame! : unpacked, game.profile, hints, key, old).files
     }
     // A readme beside .pak files stays in the mod's own folder: the game has no use for it. With one
     // of the mod's versions chosen, the others stay out as well.
     // Nor of the readme and licences beside any other mod's files.
     let off = pakDocs(folder.files(key))
-    if (!off.length && !loader && !resolved.installer) off = strayDocs(folder.files(key))
+    if (!off.length && !loader && !run) off = strayDocs(folder.files(key))
     if (variant) {
       try { off = [...new Set([...off, ...othersOff(folder.files(key), variant, versionsIn(folder.files(key)))])] } catch (e) { folder.removeMod(key); throw e }
     }
@@ -416,6 +430,8 @@ async function stageDownloads(r: Running, gameId: string, source: SourceId, reso
     try { removeTree(work) } catch (e) { console.warn('Work folder:', (e as Error).message) }
   }
 }
+
+const filesUnder = (dir: string): string[] => readdirSync(dir, { recursive: true, withFileTypes: true }).filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath, e.name)).split(sep).join('/'))
 
 /** The releases of Reloaded-II's libraries, by what they're installed as. */
 const OF_RELOADED: Record<string, string> = Object.fromEntries(Object.entries(LIBRARIES).map(([id, l]) => [`https://github.com/${l.repo}/releases/tag/${l.tag}`, id]))

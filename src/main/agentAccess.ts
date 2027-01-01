@@ -548,6 +548,7 @@ export function tools(who: Access = OUTSIDE): McpTool[] {
           mods: d.mods.map((m) => ({
             key: m.key, ...named(m), version: m.version, author: m.author, on: m.enabled, site: m.source, id: m.sourceId, file: m.fileId, url: m.url, files: m.files,
             update: d.updates[m.key] ? d.updates[m.key]!.version ?? true : undefined, needs: d.unmet[m.key]?.map((r) => `${r.name} (${r.status})`), choose_one: versions(d, m.key), warning: notLoaded(d, m.key),
+            incomplete: d.unopened[m.key] ? `Some of this patch’s files are still inside ${d.unopened[m.key]}, so it likely doesn’t work. The user can press Repair beside it in Himo.` : undefined,
             options: optionsOf(m), not_set_up: d.notSetUp[m.key] ? 'This mod’s own installer never ran, so it likely doesn’t work. Run it with choose_options, with game and mod.' : undefined,
           })),
           clashes: clashList(d, fileClashes(d.deploy.conflicts)),

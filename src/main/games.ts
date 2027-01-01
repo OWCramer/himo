@@ -15,12 +15,13 @@ import { around, installerEnv, installerLeft, keepFitting, look, setupInfo } fro
 import type { Env } from './mods/fomod'
 import { GameFolder, newKey, type GameState } from './mods/staging'
 import { couldBeVariants, goTogether, PICK_ONE, variantsToPick } from './mods/variants'
+import { InstallerError, installersIn, openInstallers, patchLike } from './mods/patchInstaller'
 import { ofPage, onePackage, replacedBy } from './mods/same'
 import { besideExe, pakDocs, unrealExeFolder, unrealGame } from './mods/layout'
 import { adopt, appIn, gameExe, plan, reloadedDirs, reloadedHome, reloadedInStep, startsWithGame, syncReloaded } from './mods/reloaded'
 import { enabledFiles, isBlueprintMod, outfitIds, placeUnreal, strays } from './mods/unreal'
 import { perFile } from './bethesda/versions'
-import { isRunning, patiently } from './files'
+import { isRunning, patiently, removeTree } from './files'
 import { stagingRoot } from './mods/location'
 import { gamebanana } from './sources/gamebanana'
 import { nexus } from './sources/nexus'
@@ -170,6 +171,7 @@ const idsIn = perFile(outfitIds)
 export function detail(id: string): GameDetail {
   const e = entry(id)
   const state = e.folder.load()
+  const game = toGame(id)
   const engine = engineOf(e.game.installPath)
   const home = reloadedHome()
   const inReloaded = home && state.mods.some((m) => reloadedDirs(e.folder.files(m.key)).length) ? plan(e.folder, state, home) : undefined
@@ -203,7 +205,7 @@ export function detail(id: string): GameDetail {
   const deployed = deployState(e.folder, state)
   const app = home && inReloaded ? appIn(home, e.game.installPath) : null
   return {
-    game: toGame(id),
+    game,
     mods: [...state.mods].map((m) => ({ ...m, files: onDisk.get(m.key)!.filter((f) => !(m.off ?? []).includes(f)).length })).sort((a, b) => b.priority - a.priority),
     variants,
     profiles: { active: profiles.active, list: profiles.list.map((p) => ({ id: p.id, name: p.name, enabled: p.mods.filter((m) => m.enabled).length })) },
@@ -217,6 +219,7 @@ export function detail(id: string): GameDetail {
     notLoaded,
     updates: b && bethesda ? keepFitting(updates, state.mods, bethesda, b.game) : updates,
     bethesda,
+    unopened: Object.fromEntries(state.mods.flatMap((m) => { const [exe] = unopened(e.folder, m, game, onDisk.get(m.key)!); return exe ? [[m.key, exe.split('/').pop()!]] : [] })),
     notSetUp: Object.fromEntries(state.mods.filter((m) => installerLeft(onDisk.get(m.key)!)).map((m) => [m.key, true])),
   }
 }
@@ -367,6 +370,46 @@ function change(id: string, edit: (state: GameState, folder: GameFolder) => Game
     let state = edit(folder.load(), folder)
     folder.save(state)
     if (redeploy && settings().autoDeploy) state = deploy(folder, state)
+    notify('game-changed', id)
+    return detail(id)
+  })
+}
+
+/** Installers a patch brought that were put in the game as they came (from before Himo could open them). */
+const unopened = (folder: GameFolder, m: InstalledMod, game: Game, files = folder.files(m.key)): string[] =>
+  patchLike(m.source, game) ? installersIn(folder.modDir(m.key), files.filter((f) => !(m.off ?? []).includes(f))) : []
+
+/**
+ * Completes such a patch from the installer it has: what's inside goes into the patch's own folder and
+ * from there into the game, like any mod's files. Nothing the patch has is replaced, and the installer
+ * stays in its folder, turned off. If it can't be done, nothing has changed.
+ */
+export function repairPatch(id: string, key: string): Promise<GameDetail> {
+  return serial(id, async () => {
+    const folder = folderOf(id)
+    const state = folder.load()
+    const mod = state.mods.find((m) => m.key === key)
+    if (!mod) throw new Error('That mod isn’t installed.')
+    const files = folder.files(key)
+    const exes = unopened(folder, mod, toGame(id), files)
+    if (!exes.length) return detail(id)
+    const work = join(folder.root, `.work-${newKey()}`)
+    const unpacked = join(work, 'unpacked')
+    try {
+      for (const f of exes) { const to = join(unpacked, ...f.split('/')); mkdirSync(dirname(to), { recursive: true }); copyFileSync(join(folder.modDir(key), ...f.split('/')), to) }
+      await openInstallers(unpacked, exes, folder.install, work, true, undefined, files)
+      const had = new Set(files.map((f) => f.toLowerCase()))
+      const added = readdirSync(unpacked, { recursive: true, withFileTypes: true }).filter((x) => x.isFile()).map((x) => relative(unpacked, join(x.parentPath, x.name)).split(sep).join('/')).filter((f) => !had.has(f.toLowerCase()))
+      for (const f of added) {
+        const to = join(folder.modDir(key), ...f.split('/'))
+        mkdirSync(dirname(to), { recursive: true })
+        patiently(() => renameSync(join(unpacked, ...f.split('/')), to))
+      }
+      settle(folder, { ...state, mods: state.mods.map((m) => (m.key === key ? { ...m, files: files.length + added.length, off: [...new Set([...(m.off ?? []), ...exes])] } : m)) }, !!state.deployment)
+    } catch (e) {
+      if (e instanceof InstallerError) throw new Error(`${mod.name} couldn’t be completed: ${e.installer} can’t be unpacked (${e.why}). Run it yourself from the mod’s folder, and choose the game’s folder: ${folder.install}`)
+      throw e
+    } finally { removeTree(work) }
     notify('game-changed', id)
     return detail(id)
   })
