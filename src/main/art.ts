@@ -190,11 +190,13 @@ export async function steamGridDbChoices(kind: ArtKind, appId: number, name: str
     if (!best || best.score < 0.5) return []
     game = `game/${best.id}`
   }
-  const path = kind === 'hero' ? `heroes/${game}` : kind === 'capsule' ? `grids/${game}?dimensions=600x900` : `grids/${game}?dimensions=460x215,920x430`
+  // SteamGridDB leaves out 18+ pictures unless it's asked for them too.
+  const adult = settings().showAdult
+  const path = `${kind === 'hero' ? `heroes/${game}?` : `grids/${game}?dimensions=${kind === 'capsule' ? '600x900' : '460x215,920x430'}&`}nsfw=${adult ? 'any' : 'false'}`
   try {
     const r = await getJson<{ data?: Array<{ id: number; url: string; thumb: string; nsfw?: boolean; author?: { name?: string } }> }>(`${SGDB}/${path}`, { headers })
     return (r.data ?? [])
-      .filter((x) => settings().showAdult || !x.nsfw)
+      .filter((x) => adult || !x.nsfw)
       .filter((x) => isSgdbImage(x.url) && isSgdbImage(x.thumb))
       .slice(0, 60)
       .map((x) => ({ id: x.id, url: x.url, thumb: x.thumb, author: x.author?.name }))

@@ -24,7 +24,7 @@ const BROWSER_AGENT = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537
 /** How a link downloads: a plain file, Google Drive, MEGA or WeTransfer; `page` opens in the browser. */
 export type Host = 'direct' | 'gdrive' | 'mega' | 'wetransfer' | 'page'
 
-const FILE_EXTENSIONS = ['.zip', '.7z', '.rar', '.exe', '.rpa', '.xp3', '.001', '.pak']
+const FILE_EXTENSIONS = ['.zip', '.7z', '.rar', '.exe', '.rpa', '.xp3', '.arc', '.001', '.pak']
 
 /** The host a link really downloads through, whatever a list calls it. */
 export function resolveHost(host: string, url: string): Host {

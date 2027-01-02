@@ -15,7 +15,7 @@ const KIND_ICONS: Record<AssetKind, React.ReactNode> = {
   sound: <Music className="size-3.5" />, blueprint: <Puzzle className="size-3.5" />, data: <Table className="size-3.5" />, other: <Shapes className="size-3.5" />,
 }
 
-const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|xp3|archive|ba2|bsa)$/i.test(path)
+const isArchive = (path: string): boolean => /\.(pak|utoc|rpa|xp3|arc|archive|ba2|bsa)$/i.test(path)
 const size = (n: number): string => (n < 1024 ? `${n} B` : n < 1 << 20 ? `${(n / 1024).toFixed(0)} KB` : `${(n / (1 << 20)).toFixed(1)} MB`)
 
 type Pick = { type: 'file'; path: string } | { type: 'asset'; archive: string; asset: PakAsset; unity?: boolean }
@@ -246,8 +246,8 @@ function AssetPane({ gameId, mod, version, archive, asset, unity }: { gameId: st
   const settings = useSettings()
   const tools = useStudioTools()
   const options = settings.data?.inspect?.[gameId] ?? {}
-  // A Ren'Py or KiriKiri archive's files are plain files: shown as they are, at once.
-  const rpa = /\.(rpa|xp3)$/i.test(archive)
+  // A Ren'Py, KiriKiri or BGI archive's files are plain files: shown as they are, at once.
+  const rpa = /\.(rpa|xp3|arc)$/i.test(archive)
   // A Unity bundle's assets come out as they are (its models with their textures on), read by
   // Himo itself, or by AssetStudio for the few kinds it doesn't.
   // Cyberpunk's .archive: its meshes and textures (WolvenKit).

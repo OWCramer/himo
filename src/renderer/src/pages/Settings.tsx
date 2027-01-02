@@ -17,7 +17,7 @@ export function SettingsPage() {
   async function set(patch: Partial<Settings>) {
     client.setQueryData(['settings'], await himo.setSettings(patch))
     // What each site lists depends on the 18+ setting.
-    if ('showAdult' in patch) { void client.invalidateQueries({ queryKey: ['browse'] }); void client.invalidateQueries({ queryKey: ['games'] }) }
+    if ('showAdult' in patch) { void client.invalidateQueries({ queryKey: ['browse'] }); void client.invalidateQueries({ queryKey: ['games'] }); void client.invalidateQueries({ queryKey: ['sgdb-art'] }) }
     // Turning a site on or off changes what each game shows.
     if ('sources' in patch) { void client.invalidateQueries({ queryKey: ['browse'] }); void client.invalidateQueries({ queryKey: ['games'] }) }
   }

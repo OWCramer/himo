@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { crc32 } from 'node:zlib'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ArchiveError, extract } from '../src/main/archive'
 import { deploy, deployState, purge } from '../src/main/mods/deploy'
 import { GameFolder, type GameState } from '../src/main/mods/staging'
@@ -219,5 +219,35 @@ describe('SteamGridDB artwork picks', () => {
     await expect(saveSteamGridDbArt('413150', 'capsule', 'https://evil.example/x.png')).rejects.toThrow(/isn’t from SteamGridDB/)
     await expect(saveSteamGridDbArt('413150', '../../x' as 'capsule', 'https://cdn2.steamgriddb.com/x.png')).rejects.toThrow(/Unknown artwork/)
     await expect(steamGridDbChoices('capsule', 413150, 'Stardew Valley')).rejects.toThrow(/SteamGridDB API key/)
+  })
+
+  it('asks for 18+ pictures too when they’re on', async () => {
+    const { steamGridDbChoices, steamGridDbKey } = await import('../src/main/art')
+    const { paths, settings, updateSettings } = await import('../src/main/store')
+    const data = paths.data
+    paths.data = root
+    const before = settings().showAdult
+    vi.spyOn(steamGridDbKey, 'get').mockReturnValue('key')
+    const asked: URL[] = []
+    const picture = (id: number, nsfw: boolean) => ({ id, nsfw, url: `https://cdn2.steamgriddb.com/${id}.png`, thumb: `https://cdn2.steamgriddb.com/${id}t.png` })
+    // As SteamGridDB answers: none of them, unless asked.
+    vi.stubGlobal('fetch', async (url: string) => {
+      const u = new URL(url)
+      asked.push(u)
+      return Response.json({ data: [picture(1, false), ...(u.searchParams.get('nsfw') === 'any' ? [picture(2, true)] : [])] })
+    })
+    try {
+      for (const [adult, ids] of [[true, [1, 2]], [false, [1]]] as const) {
+        updateSettings({ showAdult: adult })
+        for (const kind of ['capsule', 'header', 'hero'] as const) expect((await steamGridDbChoices(kind, 1233270, 'OshiRabu')).map((c) => c.id)).toEqual(ids)
+      }
+      expect(asked.slice(0, 3).map((u) => u.pathname.split('/')[3])).toEqual(['grids', 'grids', 'heroes'])
+      expect(asked[0]!.searchParams.get('dimensions')).toBe('600x900')
+    } finally {
+      updateSettings({ showAdult: before })
+      paths.data = data
+      vi.unstubAllGlobals()
+      vi.restoreAllMocks()
+    }
   })
 })

@@ -581,7 +581,7 @@ const api: HimoApi = {
     const result = await dialog.showOpenDialog(window!, {
       title: 'Install a mod from a file',
       properties: ['openFile', 'multiSelections'],
-      filters: [{ name: 'Mods', extensions: ['zip', '7z', 'rar', 'esp', 'esm', 'esl', 'pak', 'dll', 'rpa', 'xp3', '*'] }],
+      filters: [{ name: 'Mods', extensions: ['zip', '7z', 'rar', 'esp', 'esm', 'esl', 'pak', 'dll', 'rpa', 'xp3', 'arc', '*'] }],
     })
     return result.canceled || result.filePaths.length === 0 ? null : installFiles(id, result.filePaths)
   },

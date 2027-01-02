@@ -13,6 +13,7 @@ import { paths, settings } from './store'
 import { inside } from './studio/studio'
 import { readRpa, readRpaFile } from './rpa'
 import { readXp3, readXp3File, xp3Encrypted } from './xp3'
+import { readBgi, readBgiFile } from './bgi'
 import { isUnityBundle, listUnity, previewUnity } from './unity'
 import { cyberpunkRoot, isRedArchive, listRed, previewRed } from './redengine'
 import { isBethArchive, listBeth, previewBeth } from './bethesda/preview'
@@ -59,10 +60,13 @@ export async function listArchive(gameId: string, key: string, path: string): Pr
       return { entries: entries.map((e) => e.path), ...(xp3Encrypted(file, entries) ? { note: 'The game encrypts what’s in this archive: Himo can list its files, but not show them.' } : {}) }
     } catch (e) { return { entries: [], error: (e as Error).message } }
   }
+  if (/\.arc$/i.test(file)) {
+    try { return { entries: readBgi(file).map((e) => e.path) } } catch (e) { return { entries: [], error: (e as Error).message } }
+  }
   if (isUnityBundle(file)) return listUnity(file, exportsDir())
   if (isRedArchive(file)) return listRed(file)
   if (isBethArchive(file)) return listBeth(file)
-  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .xp3, .archive, .ba2, .bsa and Unity bundle files list their contents.')
+  if (!/\.(pak|utoc)$/i.test(file)) throw new Error('Only .pak, .utoc, .rpa, .xp3, .arc, .archive, .ba2, .bsa and Unity bundle files list their contents.')
   return listUnreal(file)
 }
 
@@ -125,6 +129,7 @@ async function previewOnce(gameId: string, key: string, archive: string, asset: 
   if (!file) throw new Error('No such file.')
   if (/\.rpa$/i.test(file)) return previewRpaFile(file, asset)
   if (/\.xp3$/i.test(file)) return previewXp3File(file, asset)
+  if (/\.arc$/i.test(file)) return previewBgiFile(file, asset)
   if (isUnityBundle(file)) return previewUnity(file, asset, exportsDir())
   if (isRedArchive(file)) return previewRed(file, asset, cyberpunkRoot(localGame(gameId).installPath), exportsDir())
   // Bethesda's: an archive's file, or a loose mesh (the mod's own path as both).
@@ -507,8 +512,7 @@ function previewXp3File(file: string, path: string): AssetPreview {
   const st = statSync(file)
   const id = createHash('sha256').update(['xp3', file, st.size, st.mtimeMs, path].join('|')).digest('hex').slice(0, 24)
   const out = join(exportsDir(), id)
-  // Its names can have what Windows doesn't take in a file's name.
-  const name = path.split('/').pop()!.replace(/[<>:"|?*\x00-\x1f]/g, '_').slice(-120).replace(/^\.+/, '') || 'file'
+  const name = safeName(path)
   if (existsSync(join(out, name))) return { id, files: [name] }
   if (/\.tlg$/i.test(path)) return { files: [], error: 'This is a picture in KiriKiri’s own format (.tlg), which Himo can’t show yet.' }
   try {
@@ -521,6 +525,27 @@ function previewXp3File(file: string, path: string): AssetPreview {
     return { id, files: [name] }
   } catch (e) { return { files: [], error: (e as Error).message } }
 }
+
+/** A file out of a BGI (Ethornell) archive: its pictures as .png, its sounds as .ogg. */
+function previewBgiFile(file: string, path: string): AssetPreview {
+  const st = statSync(file)
+  const id = createHash('sha256').update(['bgi', file, st.size, st.mtimeMs, path].join('|')).digest('hex').slice(0, 24)
+  const out = join(exportsDir(), id)
+  const name = safeName(path)
+  if (existsSync(join(out, name))) return { id, files: [name] }
+  try {
+    const entry = readBgi(file).find((e) => e.path === path)
+    if (!entry) return { files: [], error: 'That file isn’t in the archive.' }
+    if (entry.kind === 'script') return { files: [], error: 'This is one of the game’s scripts, compiled for its engine, so there’s no plain text to show.' }
+    const data = readBgiFile(file, entry)
+    mkdirSync(out, { recursive: true })
+    writeFileSync(join(out, name), data)
+    return { id, files: [name] }
+  } catch (e) { return { files: [], error: (e as Error).message } }
+}
+
+/** A file's name for the disk: an archive's can have what Windows doesn't take in one. */
+const safeName = (path: string): string => path.split('/').pop()!.replace(/[<>:"|?*\x00-\x1f]/g, '_').slice(-120).replace(/^\.+/, '') || 'file'
 
 /** Models first, then pictures. */
 const rank = (f: string): number => (/\.glb$/i.test(f) ? 0 : /\.gltf$/i.test(f) ? 1 : 2)
